@@ -20,6 +20,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   input across the move. The partition of every character/rig-named line as base mechanism or
   domain content is written down *before* any file moves.
 
+- Claude Code packaging: the repository is now also a standard Claude Code marketplace/plugin.
+  The plugin bundles the root skill and adds `/img2threejs:setup`, `/img2threejs:plugins`, and
+  `/img2threejs:update` for explicit img2 harness/domain-plugin maintenance; a SessionStart hook
+  notices version changes without installing or updating machine state silently. Stable and beta
+  release automation keeps the plugin and marketplace versions synchronized with `SKILL.md`.
+
 ## [2.0.1] — 2026-11-05
 
 Ships the `SKILL.md` guidance that landed on `main` after v2.0.0, so that `npx img2threejs install`

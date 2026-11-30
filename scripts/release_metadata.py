@@ -104,6 +104,23 @@ def replace_once(pattern: re.Pattern[str], text: str, replacement: str, descript
     return updated
 
 
+def write_json_version(path: Path, version: Version) -> None:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["version"] = str(version)
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
+def write_marketplace_version(path: Path, version: Version) -> None:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["version"] = str(version)
+    plugins = data.get("plugins")
+    matches = [entry for entry in plugins or [] if isinstance(entry, dict) and entry.get("name") == "img2threejs"]
+    if len(matches) != 1:
+        raise ValueError(".claude-plugin/marketplace.json must contain exactly one img2threejs plugin entry")
+    matches[0]["version"] = str(version)
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
 def update_changelog(changelog: str, plan: ReleasePlan, release_date: str, repository_url: str) -> str:
     heading = f"## [{plan.next}] — {release_date}\n\n{change_sections(plan.commits)}\n\n"
     heading_match = HEADING_PATTERN.search(changelog)
@@ -137,6 +154,8 @@ def apply_release(request: ReleaseRequest) -> ReleasePlan | None:
     skill_path.write_text(updated_skill, encoding="utf-8")
     readme_path.write_text(updated_readme, encoding="utf-8")
     changelog_path.write_text(updated_changelog, encoding="utf-8")
+    write_json_version(request.root / ".claude-plugin" / "plugin.json", plan.next)
+    write_marketplace_version(request.root / ".claude-plugin" / "marketplace.json", plan.next)
     return plan
 
 

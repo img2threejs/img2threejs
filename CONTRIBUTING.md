@@ -68,6 +68,20 @@ Install the resulting tarball in a disposable project with
 containing the host config roots so the smoke run cannot touch your real host skills.
 A real install requires network access to GitHub.
 
+### Skill releases and Claude plugin metadata
+
+Skill tags remain `vX.Y.Z`, matching `SKILL.md`. Stable skill-release preparation must use
+`scripts/release_metadata.py`; besides the skill, README badge, and changelog, it writes the same
+version to `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, and the single
+marketplace plugin entry. Before tagging, verify the result with:
+
+```bash
+python3 scripts/ci/plugin_version_sync.py
+```
+
+The same check runs in pull-request CI and before the governed tag-release workflow publishes a
+GitHub Release. An inconsistent tag fails validation instead of publishing a stale Claude plugin.
+
 ### Automatic CLI releases
 
 `.github/workflows/cli-publish.yml` publishes npm CLI releases through the reviewed,

@@ -8,7 +8,17 @@ permissions:
   contents: write
 
 jobs:
+  plugin-version-sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - run: python3 scripts/ci/plugin_version_sync.py
+
   release:
+    needs: plugin-version-sync
     # ci-workflows v1.1.0. Update this SHA through a reviewed PR.
     uses: img2threejs/ci-workflows/.github/workflows/governed-tag-release.yml@dd3a7730cacb6ab00cc853be606ce72de389a54c
     with:

@@ -1,0 +1,23 @@
+{
+  "name": "img2threejs",
+  "displayName": "img2threejs",
+  "version": "2.0.1",
+  "description": "Rebuild a reference image as a quality-gated procedural Three.js model, with img2 harness and domain-plugin maintenance commands.",
+  "author": {
+    "name": "img2threejs",
+    "url": "https://github.com/img2threejs"
+  },
+  "homepage": "https://github.com/img2threejs/img2threejs#readme",
+  "repository": "https://github.com/img2threejs/img2threejs",
+  "license": "Apache-2.0",
+  "keywords": [
+    "image-to-3d",
+    "threejs",
+    "procedural-generation",
+    "reconstruction",
+    "claude-code"
+  ],
+  "skills": [
+    "."
+  ]
+}
