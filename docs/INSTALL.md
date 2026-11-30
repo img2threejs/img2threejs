@@ -1,7 +1,32 @@
 # Install img2threejs
 
-One command installs the skill into every supported coding agent on your machine. Plugins are
+One command installs the skill into every supported coding agent on your machine. img2 domain plugins are
 optional and only needed for specific domains, for example CS2 skins.
+
+## Claude Code plugin
+
+Claude Code 2.1.275 or newer can install img2threejs as a standard plugin in one step:
+
+```text
+/plugin install img2threejs --marketplace img2threejs/img2threejs
+/reload-plugins
+```
+
+The plugin bundles the same root `SKILL.md` and reference material and adds three maintenance commands:
+
+- `/img2threejs:setup` — install the img2 harness after confirmation;
+- `/img2threejs:plugins` — compare the live catalog with installed plugins and recommend only relevant ids;
+- `/img2threejs:update` — update the img2 harness and already-registered plugins after a Claude plugin update.
+
+The plugin does not install or update machine state silently: a SessionStart hook only reports that the plugin version changed and points to `/img2threejs:update`. Installing a domain plugin still requires explicit confirmation. If you use the Claude Code plugin, do not also install the legacy `~/.claude/skills/img2threejs` link; use one Claude installation route or the other. To migrate from the legacy link, first confirm the plugin works, then remove only the symlink (this command does nothing when the path is not a symlink):
+
+```bash
+test -L ~/.claude/skills/img2threejs && rm ~/.claude/skills/img2threejs
+```
+
+Do not delete `~/.img2threejs/releases/` while Codex, OpenCode, or Hermes still links into it.
+
+The rest of this page documents the multi-agent symlink installer, which remains the supported route for Codex, OpenCode, Hermes, and custom setups.
 
 You need **Node.js ≥ 18**, **Git**, and **Python ≥ 3.10**, plus one of: Claude Code, Codex,
 OpenCode, Hermes. Other agents: [§7](#7-other-coding-agents). The CLI supports macOS and Linux;
@@ -19,7 +44,7 @@ https://github.com/img2threejs/img2threejs/blob/main/docs/INSTALL.md
    Always use the npx form, never a bare `img2threejs` command.
    Exit 2 means an existing skill is in the way: show me the path and stop.
 2. If ~/.hermes exists, run the Hermes step in §1.
-3. Install the plugin harness only if I asked for something a plugin provides (§3; `img2 plugins` lists them).
+3. Install the img2 harness only if I asked for something an img2 domain plugin provides (§3; `img2 plugins` lists them).
 4. Re-running any step is safe. Do not edit dotfiles by hand.
 5. Tell me which agents were linked and that I must restart them.
 ```
@@ -61,7 +86,8 @@ project:
 
 | Agent | Type |
 |---|---|
-| Claude Code | `/img2threejs Rebuild the object in ./reference.png as a procedural Three.js model.` |
+| Claude Code plugin | `/img2threejs:img2threejs Rebuild the object in ./reference.png as a procedural Three.js model.` |
+| Claude Code legacy symlink | `/img2threejs Rebuild the object in ./reference.png as a procedural Three.js model.` |
 | Codex, OpenCode, Hermes | `Use the img2threejs skill to rebuild the object in ./reference.png as a procedural Three.js model.` |
 
 That is all a generic object needs. More prompts: [README §4](../README.md#4-run-a-reconstruction-in-your-agent).
@@ -102,7 +128,16 @@ Why a run cannot see an installed plugin, and how plugins reach the pipeline:
 
 ## 4. Update an existing install
 
-A person only needs to paste this to their agent:
+A Claude Code plugin install has two layers. Claude Code updates the plugin itself:
+
+```bash
+claude plugin marketplace update img2threejs
+claude plugin update img2threejs@img2threejs
+```
+
+Then restart Claude Code or run `/reload-plugins`, and run `/img2threejs:update`. That command updates only the img2 harness and already-registered img2 domain plugins, then suggests relevant missing catalog plugins without installing them.
+
+For the legacy multi-agent symlink install, a person only needs to paste this to their agent:
 
 ```text
 Update img2threejs for me: follow
@@ -169,7 +204,7 @@ npx --yes img2threejs@latest update --host <agent>
 | exit 2 (e.g. `refusing to replace …`, `host … not detected`) | stop for this agent; continue with the next |
 | any other exit code or message | stop for this agent; continue with the next |
 
-**3. Update the plugin harness and plugins**, only if `${IMG2_HOME:-$HOME/.img2}/plugins.json` or
+**3. Update the img2 harness and domain plugins**, only if `${IMG2_HOME:-$HOME/.img2}/plugins.json` or
 `${IMG2_HOME:-$HOME/.img2}/harness` exists:
 
 ```bash

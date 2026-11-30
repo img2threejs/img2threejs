@@ -8,7 +8,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test, after } from 'node:test'
 
-const cli = fileURLToPath(new URL('./img2threejs.mjs', import.meta.url))
+const cli = fileURLToPath(new URL('../bin/img2threejs.mjs', import.meta.url))
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'img2threejs-test-')))
 after(() => fs.rmSync(root, { recursive: true, force: true }))
 const realGit = execFileSync('which', ['git'], { encoding: 'utf8' }).trim()

@@ -23,15 +23,23 @@ This file is the always-loaded router: it holds the order of operations and ever
 line. The full contract behind each rule lives in the `grimoire/` or `docs/` file that rule names —
 read the named file at the moment you reach that stage, not before.
 
-## Canonical shared checkout
+## Canonical shared checkout or Claude plugin copy
 
-Keep one checkout of this repository and let every host enter it through a symlink, so the hosts
-execute the same code instead of drifting apart. `npx --yes img2threejs@latest install` does this
-for the hosts it detects (`hermes`, `claude`, `codex`, `opencode`); it refuses (exit 2) to replace a
-link it does not manage, so a hand-made link is never silently swapped for a release copy.
-**Hermes** reads skills per profile: also link `~/.hermes/profiles/<profile>/skills/img2threejs`
-(the installer writes only `~/.hermes/skills/`). Install, manual symlinks, and troubleshooting:
-[`docs/INSTALL.md`](docs/INSTALL.md).
+For the multi-agent symlink install, keep one checkout of this repository and let every host enter
+it through a symlink, so the hosts execute the same code instead of drifting apart.
+`npx --yes img2threejs@latest install` does this for the hosts it detects (`hermes`, `claude`,
+`codex`, `opencode`); it refuses (exit 2) to replace a link it does not manage, so a hand-made link
+is never silently swapped for a release copy. **Hermes** reads skills per profile: also link
+`~/.hermes/profiles/<profile>/skills/img2threejs` (the installer writes only `~/.hermes/skills/`).
+Claude Code can instead install this repository as a standard plugin; in that case the plugin cache
+is the complete skill copy and no legacy Claude symlink is needed. Install, manual symlinks, and
+troubleshooting: [`docs/INSTALL.md`](docs/INSTALL.md).
+
+The skill root is the directory containing this `SKILL.md`, not the user's project directory. In a
+Claude Code plugin session it is `${CLAUDE_PLUGIN_ROOT}`; otherwise resolve the host skill symlink.
+When a command below shows `forge/...` or a reference below names `grimoire/...` or `docs/...`,
+resolve it under that root (or run the script with that root as its working directory) while keeping
+user images, specs, state, and outputs in the project workspace.
 
 ## When To Use
 
@@ -41,7 +49,7 @@ action-ready props, game objects, botanical/mechanical parts, and stylized recon
 
 ## Profile preflight (once per run, before `forge/next.py`)
 
-Domain knowledge (CS2 skins, animated characters, emission targets) lives in plugins, not in this
+Domain knowledge (CS2 skins, animated characters, emission targets) lives in img2 domain plugins, not in this
 checkout. Pick the profile from the subject, then confirm this environment can start it:
 
 ```bash
@@ -50,9 +58,10 @@ python3 forge/state.py init --help | grep -- --profile   # profiles available he
 
 - `generic` / `character` are built in: no harness, no plugin, nothing else to check.
 - A missing domain profile (e.g. `cs2`) is a setup gap: never downgrade to
-  `generic` silently. Installing it edits the user's machine, so give them the commands in
-  [`docs/INSTALL.md` §3](docs/INSTALL.md#3-add-a-plugin-only-if-you-need-one), get their go-ahead,
-  re-check, and continue.
+  `generic` silently. Installing it edits the user's machine, so get their go-ahead, re-check, and
+  continue. In the Claude Code plugin, use `/img2threejs:plugins` to recommend the minimal id and
+  ask the user to run `/img2threejs:setup` for approved installation; outside it, give them the commands in
+  [`docs/INSTALL.md` §3](docs/INSTALL.md#3-add-a-plugin-only-if-you-need-one).
 - Installed but not listed (wrong `$IMG2_HOME`), or a Hermes plugin link: [`docs/PLUGINS.md`](docs/PLUGINS.md).
 - Then read what the profile's own steps name, at the moment you reach them: the plugin's
   `SKILL.md` and contracts govern that domain.
