@@ -135,7 +135,7 @@ claude plugin marketplace update img2threejs
 claude plugin update img2threejs@img2threejs
 ```
 
-Then restart Claude Code or run `/reload-plugins`, and run `/img2threejs:update`. That command updates only the img2 harness and already-registered img2 domain plugins, then suggests relevant missing catalog plugins without installing them.
+Then restart Claude Code or run `/reload-plugins`, and run `/img2threejs:update`. That command refreshes existing legacy img2threejs links only when safe, updates the img2 harness and already-registered img2 domain plugins, then suggests relevant missing catalog plugins without installing them.
 
 For the legacy multi-agent symlink install, a person only needs to paste this to their agent:
 

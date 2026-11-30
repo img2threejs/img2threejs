@@ -118,7 +118,7 @@ Needs **Node.js ≥ 18, Git and Python ≥ 3.10**, and one of Claude Code, Codex
 /reload-plugins
 ```
 
-The plugin bundles the same `SKILL.md`, `forge/`, and `grimoire/` material, and adds maintenance commands: `/img2threejs:setup` installs the img2 harness, `/img2threejs:plugins` recommends domain plugins without installing them silently, and `/img2threejs:update` updates the harness plus already-registered plugins after a plugin update. If you use the plugin, do not also install the legacy Claude skill link.
+The plugin bundles the same `SKILL.md`, `forge/`, and `grimoire/` material, and adds maintenance commands: `/img2threejs:setup` installs the img2 harness, `/img2threejs:plugins` recommends domain plugins without installing them silently, and `/img2threejs:update` safely refreshes existing legacy links, updates the harness plus already-registered plugins after a plugin update. If you use the plugin, do not also install the legacy Claude skill link.
 
 **Multi-agent or non-Claude installs:** use the existing symlink installer. It is still the supported route for Codex, OpenCode, and Hermes:
 
