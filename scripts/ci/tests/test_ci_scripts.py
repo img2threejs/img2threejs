@@ -110,6 +110,21 @@ class PluginVersionSyncTests(unittest.TestCase):
             self.assertTrue(any("exactly one" in problem for problem in problems))
 
 
+    def test_marketplace_version_mismatches_fail(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.write_project(d)
+            marketplace_path = Path(d) / ".claude-plugin" / "marketplace.json"
+            marketplace = json.loads(marketplace_path.read_text(encoding="utf-8"))
+            marketplace["version"] = "0.0.0"
+            marketplace_path.write_text(json.dumps(marketplace), encoding="utf-8")
+            self.assertTrue(any("marketplace.json version" in problem for problem in plugin_version_sync.check(Path(d))))
+
+            marketplace["version"] = "2.0.1"
+            marketplace["plugins"][0]["version"] = "0.0.0"
+            marketplace_path.write_text(json.dumps(marketplace), encoding="utf-8")
+            self.assertTrue(any("plugin entry version" in problem for problem in plugin_version_sync.check(Path(d))))
+
+
 class ScopeTests(unittest.TestCase):
     def test_type(self):
         self.assertEqual(pr_scope.commit_type("docs(readme): x"), "docs")
