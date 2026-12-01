@@ -1467,9 +1467,11 @@ class HostModelRoutingTests(unittest.TestCase):
 
             def tree():
                 return {str(p.relative_to(sentinel)): p.read_bytes() for p in sorted(sentinel.rglob("*"))
-                        if p.is_file() and "/.git/logs/" not in str(p)}
+                        if p.is_file()}
 
             before = tree()
+            # The complete snapshot includes reflogs; prove the fixture really has one so it cannot go unnoticed.
+            self.assertIn(".git/logs/HEAD", before)
             overrides = {"GIT_DIR": str(sentinel / ".git"), "GIT_WORK_TREE": str(sentinel),
                          "GIT_COMMON_DIR": str(sentinel / ".git"), "GIT_INDEX_FILE": str(sentinel / ".git/index"),
                          "GIT_OBJECT_DIRECTORY": str(sentinel / ".git/objects"),
