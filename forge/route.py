@@ -811,7 +811,7 @@ def main(argv=None):
         parser.error("child operations require --harness-root, --harness-sha, --harness-executable and --harness-sha256")
     if any(value is not None for value in pins) and any(value is None for value in pins):
         parser.error("harness approval requires all four --harness-* pins")
-    consent, result, harness, factory = None, None, None, None
+    consent, result, harness, factory, router, usage_rows = None, None, None, None, None, []
     try:
         workspace = args.workspace.resolve(strict=True)
         second_proposals, second_proposal_binding = None, None
@@ -874,6 +874,7 @@ def main(argv=None):
             result = router.route(image=args.image, objects=objects, expected_output=args.expected_output,
                                   intent=args.intent, explicit_route=args.explicit_route)
             value = _output(reason=consent.last_failure, result=result)
+            usage_rows = router.host_usage if host_model else []
             decisions = fallback_decisions(workspace, result.get("decision"), attempted=fallback is not None)
             if decisions:
                 value["fallbackDecisions"] = decisions
@@ -894,6 +895,9 @@ def main(argv=None):
             value["questionsRef"] = factory.pending
             if host_model or args.command == "questions":
                 value["status"] = "questions-ready"
+            if host_model and router is not None and reason == "model-answers-required":
+                # Only the ordinary pending path keeps earlier validated receipts; any other error shows none.
+                usage_rows = router.host_usage
     completed_host = (args.complete_child and value["status"] == "child-completed"
                       and _model_decided(result)
                       and result["decision"].get("decisionMode") == "host-model")
@@ -908,6 +912,7 @@ def main(argv=None):
                 reason = error.reason_code if error.reason_code in _SAFE_ERRORS else "invalid-routing-input"
                 value = _output(reason=reason)
                 value["decisionMode"] = "host-model-pending" if host_model else "no-jev-account-pending"
+                usage_rows = []
             else:
                 if completed_host and args.no_jev_account:
                     value["lifecycleAuthority"] = metadata
@@ -927,6 +932,8 @@ def main(argv=None):
             value.setdefault("childrenCreated", False)
             if value["childrenCreated"]:
                 value["mode"] = "children-initialized"
+    if usage_rows:
+        value["hostUsage"] = usage_rows
     print(json.dumps(value, sort_keys=True))
     return 0 if value["status"] in {"decided", "questions-ready", "children-initialized", "child-completed"} else 3
 

@@ -21,6 +21,7 @@ if __package__ in {None, ""}:
     __package__ = "stage0_route"
 
 from decision_control import DecisionController, DecisionError
+from host_model_routing import HostModelRouting
 from route_eligibility import evaluate_candidate
 from .discovery import Discovery, read_only_probes
 from .decomposition import decompose, distinct_count, route_key
@@ -34,6 +35,19 @@ _ROLES = {"scene-container", "subject", "prop", "set-dressing"}
 _GENERIC_CARD = {"kind": "img2.route-card", "version": 1, "outputKind": "3d-object",
                  "costClass": "local", "requires": {}, "notFor": {}, "deps": [],
                  "display": {"appliesTo": "Base procedural Three.js object workflow.", "notFor": "Explicit 2D."}}
+
+
+def _host_usage_row(record):
+    """Detached disclosure for a consumed host receipt; never stored and never an accounting result."""
+    usage = record.get("usage")
+    if (record.get("decisionMode") != "host-model" or record.get("group") != "routing"
+            or type(usage) is not dict or set(usage) != {"input_tokens", "output_tokens"}):
+        return None
+    return {"decisionRef": f".img2threejs/decisions/routing/{record['recordId']}.json",
+            "usageBasis": "host-claim-unverified",
+            "usageStatus": ("reported-unverified" if usage["input_tokens"] + usage["output_tokens"]
+                            else "unavailable-or-unverified"),
+            "capBasis": "supplied-counters-only"}
 
 
 def route_identity(candidate):
@@ -62,8 +76,14 @@ class Router:
         self.second_proposal_binding = copy.deepcopy(second_proposal_binding)
         self._second_proposal_source()
         self.requested_model = requested_model
+        self._host_usage = {}
         self.latest = f".img2threejs/route/latest-{run_id}.json"
         safe_path(self.workspace, self.latest)
+
+    @property
+    def host_usage(self):
+        """Invocation-scoped presentation rows from validated host receipts, in consultation order."""
+        return copy.deepcopy(list(self._host_usage.values()))
 
     def _second_proposal_source(self):
         source = self.second_proposal_binding
@@ -167,7 +187,11 @@ class Router:
             # consume also invokes the live consent callback under the same
             # non-reentrant lock, after consult has released its own acquisition.
             if record.get("model") is not None:
-                self.controller.consume(record, context, consent=self.consent)
+                consumed = self.controller.consume(record, context, consent=self.consent)
+                if type(self.controller.routing_authority) is HostModelRouting:
+                    row = _host_usage_row(consumed)
+                    if row is not None:
+                        self._host_usage.setdefault(consumed["recordId"], row)
         return record
 
     def _consultation(self, record, context, handles=None):
@@ -209,6 +233,7 @@ class Router:
                 "dependencies": {}, "blockingGateProduced": present}
 
     def route(self, *, image, objects=None, expected_output="3d", intent=None, explicit_route=None):
+        self._host_usage = {}
         intent = [] if intent is None else intent
         if (expected_output not in {"2d", "3d"} or type(intent) is not list
                 or any(type(item) is not str or not _ID.fullmatch(item) for item in intent)

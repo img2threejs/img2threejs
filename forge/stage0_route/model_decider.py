@@ -9,8 +9,16 @@ import copy
 from pathlib import Path
 
 from decision_control import DecisionController, DecisionError, QUALITY_SCORE_LEGEND, canonical_digest
+from host_model_routing import HostModelRouting
 from jev_cli_bridge import _file, _json
 from .storage import snapshot
+
+
+HOST_USAGE_NOTE = (
+    "Host usage counters are v1 compatibility fields. If telemetry is unavailable, retain 0/0; this means "
+    "unavailable or unverified usage, not measured zero. Positive counts are host-reported and unverified. "
+    "Limits apply to supplied counters, not verified runtime or billable usage. "
+    "Do not replace known counts with zero to avoid a limit.")
 
 
 def routing_questions(context):
@@ -154,6 +162,9 @@ class ModelDecider:
                                         "group": projected["group"], "subject": projected["subject"],
                                         "contextDigest": sha, "model": self.authority.model_id,
                                         "answers": {}, "usage": {"input_tokens": 0, "output_tokens": 0}}}
+            if type(self.authority) is HostModelRouting:
+                # Outside state and answerFormat: the digest, answer envelope and advisory stay v1.
+                request["usageNote"] = HOST_USAGE_NOTE
             self.pending = snapshot(self.controller.workspace, "model-questions", request)
             raise DecisionError("model-answers-required")
         advisory = copy.deepcopy(self.answers[sha])

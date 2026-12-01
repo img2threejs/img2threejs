@@ -7,7 +7,9 @@ import io
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -30,6 +32,108 @@ from stage0_route.storage import encode
 SPEC = importlib.util.spec_from_file_location("host_model_route_cli", FORGE / "route.py")
 cli = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(cli)
+
+# Core head before the S2 disclosure change: its executable source is the frozen-history reader.
+FROZEN_CORE_COMMIT = "a720936dbdc158db0ac8f69fa0e721a9ab1c54eb"
+UNVERIFIED_ZERO = "unavailable-or-unverified"
+REPORTED = "reported-unverified"
+USAGE_ROW_KEYS = {"decisionRef", "usageBasis", "usageStatus", "capBasis"}
+LABEL_WORDS = ("hostUsage", "usageBasis", "usageStatus", "capBasis", "host-claim-unverified",
+               "reported-unverified", "unavailable-or-unverified", "supplied-counters-only")
+
+
+def usage_row(record_id, status):
+    return {"decisionRef": f".img2threejs/decisions/routing/{record_id}.json",
+            "usageBasis": "host-claim-unverified", "usageStatus": status,
+            "capBasis": "supplied-counters-only"}
+
+
+def export_core(commit, destination):
+    """Read-only export of ``forge`` (without tests) from a Git object; None when it is not reachable."""
+    root = FORGE.parent
+    done = subprocess.run(["git", "-C", str(root), "archive", commit, "forge"], capture_output=True)
+    if done.returncode != 0:
+        return None
+    with tarfile.open(fileobj=io.BytesIO(done.stdout)) as archive:
+        for member in archive.getmembers():
+            if member.isfile() and not member.name.startswith("forge/tests"):
+                target = Path(destination) / member.name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(archive.extractfile(member).read())
+                target.chmod(member.mode & 0o755)
+    return Path(destination)
+
+
+def journal_rows(raw):
+    """Expected presentation rows, from saved journal receipts only, in creation order."""
+    seen = {}
+    for entry in map(json.loads, raw.splitlines()):
+        record = entry["data"].get("record") if entry["event"] == "decision-recorded" else None
+        if record is not None and record.get("usage") is not None:
+            total = record["usage"]["input_tokens"] + record["usage"]["output_tokens"]
+            seen.setdefault(record["recordId"], total)
+    return [usage_row(record_id, REPORTED if total else UNVERIFIED_ZERO) for record_id, total in seen.items()]
+
+
+class CliSandbox:
+    """A real ``forge/route.py`` subprocess with an allow-listed environment and a fixed workspace path."""
+
+    def __init__(self, root):
+        self.root = Path(root).resolve()
+        self.workspace = self.root / "workspace"
+        self.workspace.mkdir()
+        self.home = self.root / "img2-home"
+        self.home.mkdir()
+        self.empty_path = self.root / "empty-path"
+        self.empty_path.mkdir()
+        (self.workspace / "ref.png").write_bytes(png(16, 16, 3, bytes(range(256)) * 3))
+        (self.workspace / "objects.json").write_text(json.dumps(fixtures.Stage0RouteTests.proposals()))
+        self.answers = []
+        self.value = None
+
+    def invoke(self, core, *, with_answers=False):
+        env = {"PATH": str(self.empty_path), "IMG2_HOME": str(self.home), "LANG": "C", "LC_ALL": "C"}
+        argv = [str(Path(sys.executable).resolve()), "-I", "-B", str(Path(core) / "forge/route.py"),
+                "--workspace", str(self.workspace), "--run-id", "run-1", "--image", "ref.png",
+                "--objects", "objects.json"]
+        if with_answers:
+            argv.extend(["--model-answers", "answers.json"])
+        done = subprocess.run(argv, cwd=core, env=env, capture_output=True, text=True, timeout=60)
+        assert done.stderr == "", done.stderr
+        self.value = json.loads(done.stdout)
+        return done.returncode, self.value
+
+    def answer_next(self, usage):
+        question = json.loads((self.workspace / self.value["questionsRef"]["path"]).read_text())
+        answer = fixtures.Stage0RouteTests.answer(question["state"], model=question["answerFormat"]["model"])
+        answer["usage"] = usage
+        self.answers.append(answer)
+        (self.workspace / "answers.json").write_text(json.dumps({
+            "kind": "img2.route-model-answers", "version": 1,
+            "authorizationId": question["authorizationId"], "answers": self.answers}))
+        return question
+
+    def drive(self, core, amount, *, rounds=4):
+        """First answer reports ``amount`` input tokens, later ones 0; stop at a non-pending result."""
+        code, value = self.invoke(core)
+        assert (code, value["status"]) == (0, "questions-ready"), value
+        for _ in range(rounds):
+            self.answer_next({"input_tokens": amount if not self.answers else 0, "output_tokens": 0})
+            code, value = self.invoke(core, with_answers=True)
+            if value["status"] != "questions-ready":
+                break
+        return code, value
+
+    def journal_bytes(self):
+        return (self.workspace / ".img2threejs/route/journal.jsonl").read_bytes()
+
+    def attempts(self, raw=None):
+        raw = self.journal_bytes() if raw is None else raw
+        return [e for e in map(json.loads, raw.splitlines()) if e["event"].startswith("attempt-")]
+
+    def records(self):
+        folder = self.workspace / ".img2threejs/decisions/routing"
+        return {path.name: path.read_bytes() for path in folder.glob("*.json")} if folder.exists() else {}
 
 
 class HostModelRoutingTests(unittest.TestCase):
@@ -81,6 +185,7 @@ class HostModelRoutingTests(unittest.TestCase):
     def questions(self, *extra, omit_objects=False):
         code, output = self.invoke(*extra, omit_objects=omit_objects)
         self.assertEqual((code, output["status"]), (0, "questions-ready"), output)
+        self.pending_output = output
         self.assertNotIn("decider", output)
         self.assertEqual(output["decisionMode"], "host-model-pending")
         ref = output["questionsRef"]
@@ -818,6 +923,468 @@ class HostModelRoutingTests(unittest.TestCase):
         self.assertNotIn("questionsRef", output)
         self.assertEqual(journal_path.read_bytes(), corrupt)
         self.assertFalse((self.workspace / ".img2threejs/state.json").exists())
+
+
+    # --- Host usage disclosure (Core #195 B3 interim, S2): presentation only, never persisted -------------
+
+    @staticmethod
+    def tokens(input_tokens, output_tokens=0):
+        return {"input_tokens": input_tokens, "output_tokens": output_tokens}
+
+    def run_usage(self, usages, *, extra=(), selections=None):
+        """Answer each pending question with the given usage; return the final decided output."""
+        for index, usage in enumerate(usages):
+            kwargs = selections[index] if selections else {}
+            self.answer(self.questions(*extra), **kwargs)["usage"] = usage
+        code, output = self.invoke(*extra)
+        self.assertEqual((code, output["status"]), (0, "decided"), output)
+        return output
+
+    def saved_rows(self):
+        return journal_rows((self.workspace / ".img2threejs/route/journal.jsonl").read_bytes())
+
+    def persisted_bytes(self):
+        return {str(path): path.read_bytes() for path in sorted((self.workspace / ".img2threejs").rglob("*"))
+                if path.is_file()}
+
+    def library_router(self, answers="answers.json"):
+        authority = self.authority()
+        controller = DecisionController(self.workspace, "run-1", routing_authority=authority)
+        factory = ModelDecider(controller, authority, answers)
+        router = Router(self.workspace, "run-1", controller=controller, consent=authority,
+                        requested_model=authority.model_id, provider_factory=factory,
+                        discovery=fixtures.FixtureDiscovery(self.workspace, self.candidates))
+        return router, authority, controller
+
+    def frozen_core(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        core = export_core(FROZEN_CORE_COMMIT, directory.name)
+        if core is None:
+            self.skipTest(f"frozen Core {FROZEN_CORE_COMMIT} is not reachable in this Git checkout")
+        return core
+
+    def test_host_usage_template_note_preserves_v1(self):
+        question = self.questions()
+        note = question["usageNote"]
+        self.assertIs(type(note), str)
+        for phrase in ("v1 compatibility fields", "retain 0/0", "unavailable or unverified",
+                       "not measured zero", "host-reported and unverified", "supplied counters",
+                       "not verified runtime or billable usage", "Do not replace known counts with zero"):
+            self.assertIn(phrase, note)
+        # The note sits outside the digested state and the answer template.
+        self.assertNotIn("usageNote", question["state"])
+        self.assertNotIn("usageNote", question["answerFormat"])
+        self.assertEqual(question["contextDigest"], canonical_digest(question["state"]))
+        self.assertEqual((question["kind"], question["version"]), ("img2.route-model-questions", 1))
+        template = question["answerFormat"]
+        self.assertEqual(set(template), {"kind", "version", "group", "subject", "contextDigest",
+                                         "model", "answers", "usage"})
+        self.assertEqual((template["kind"], template["version"]), ("img2.decision-advisory", 1))
+        self.assertEqual(template["usage"], {"input_tokens": 0, "output_tokens": 0})
+        self.assertNotIn("hostUsage", self.pending_output)
+        # A template zero is still accepted: unavailable telemetry must not block the flow.
+        filled = self.answer(question)
+        filled["usage"] = dict(template["usage"])
+        self.questions()
+        self.assertEqual([row["usageStatus"] for row in self.pending_output["hostUsage"]], [UNVERIFIED_ZERO])
+
+    def test_host_usage_old_note_free_artifact_remains_usable(self):
+        frozen = self.frozen_core()
+        with tempfile.TemporaryDirectory() as directory:
+            box = CliSandbox(directory)
+            code, old_value = box.invoke(frozen)
+            self.assertEqual((code, old_value["status"]), (0, "questions-ready"))
+            old_ref = old_value["questionsRef"]
+            old = json.loads((box.workspace / old_ref["path"]).read_text())
+            self.assertNotIn("usageNote", old)
+            box.answer_next({"input_tokens": 0, "output_tokens": 0})
+            code, new_value = box.invoke(FORGE.parent)
+            self.assertEqual((code, new_value["status"]), (0, "questions-ready"), new_value)
+            new_ref = new_value["questionsRef"]
+            new = json.loads((box.workspace / new_ref["path"]).read_text())
+            self.assertIn("usageNote", new)
+            self.assertEqual({k: v for k, v in new.items() if k != "usageNote"}, old)
+            self.assertNotEqual(new_ref, old_ref)
+            self.assertEqual((new["state"], new["contextDigest"], new["authorizationId"], new["answerFormat"]),
+                             (old["state"], old["contextDigest"], old["authorizationId"], old["answerFormat"]))
+            # The envelope was built from the old artifact and answers its own context under the new reader.
+            code, value = box.invoke(FORGE.parent, with_answers=True)
+            self.assertEqual((code, value["status"]), (0, "questions-ready"), value)
+            question = json.loads((box.workspace / value["questionsRef"]["path"]).read_text())
+            self.assertNotEqual(question["contextDigest"], old["contextDigest"])
+            self.assertEqual([r["usageStatus"] for r in value["hostUsage"]], [UNVERIFIED_ZERO])
+
+    def test_host_usage_zero_and_positive_record_projection(self):
+        for label, usages, expected in (
+                ("zero", [self.tokens(0), self.tokens(0)], [UNVERIFIED_ZERO, UNVERIFIED_ZERO]),
+                ("positive", [self.tokens(20, 10), self.tokens(0, 7)], [REPORTED, REPORTED])):
+            with self.subTest(label):
+                self.setUp()
+                output = self.run_usage(usages)
+                rows = output["hostUsage"]
+                self.assertEqual([row["usageStatus"] for row in rows], expected)
+                self.assertEqual(rows, self.saved_rows())
+                decision = json.loads((self.workspace / output["decisionRef"]).read_bytes())
+                refs = [c["decisionRef"] for o in decision["objects"] for c in o["consultations"]]
+                self.assertEqual([row["decisionRef"] for row in rows], refs)
+                for row in rows:
+                    self.assertEqual(set(row), USAGE_ROW_KEYS)
+                    self.assertEqual((row["usageBasis"], row["capBasis"]),
+                                     ("host-claim-unverified", "supplied-counters-only"))
+                    stored = json.loads((self.workspace / row["decisionRef"]).read_bytes())
+                    self.assertEqual(stored["decisionMode"], "host-model")
+                text = json.dumps(rows).lower()
+                for claim in ("measured", "billed", "usageknown", "verified runtime", "free"):
+                    self.assertNotIn(claim, text.replace("unverified", "").replace("unavailable-or-", ""))
+                self.assertNotIn("input_tokens", text)
+                self.assertNotIn("hostUsage", json.dumps(decision))
+
+    def test_host_usage_mixed_and_partial_rounds(self):
+        # No answers yet: no consumed receipt, so no field.
+        question = self.questions()
+        self.assertNotIn("hostUsage", self.pending_output)
+        # First answer reports usage; the second context is still pending (valid receipt, pending next).
+        self.answer(question, bounds=[.7, .1, .95, .9])["usage"] = self.tokens(30)
+        crop = self.questions()
+        self.assertEqual(crop["state"]["subject"]["passId"], "crop-choice")
+        first = self.pending_output["hostUsage"]
+        self.assertEqual(first, self.saved_rows())
+        self.assertEqual([r["usageStatus"] for r in first], [REPORTED])
+        self.answer(crop, choice="model-crop")["usage"] = self.tokens(0)
+        route = self.questions()
+        self.assertEqual(route["state"]["subject"]["passId"], "routing")
+        second = self.pending_output["hostUsage"]
+        self.assertEqual([r["usageStatus"] for r in second], [REPORTED, UNVERIFIED_ZERO])
+        self.assertEqual(second[0], first[0])
+        self.answer(route)["usage"] = self.tokens(0, 5)
+        code, output = self.invoke()
+        self.assertEqual((code, output["status"]), (0, "decided"), output)
+        rows = output["hostUsage"]
+        self.assertEqual([r["usageStatus"] for r in rows], [REPORTED, UNVERIFIED_ZERO, REPORTED])
+        self.assertEqual(rows, self.saved_rows())
+        self.assertEqual(len({r["decisionRef"] for r in rows}), 3)
+        # Replay is deterministic: same rows, same order, deduplicated by record id.
+        code, replay = self.invoke()
+        self.assertEqual((code, replay["hostUsage"]), (0, rows))
+
+    def test_host_usage_projection_never_persists(self):
+        output = self.run_usage([self.tokens(30), self.tokens(0)])
+        rows = output["hostUsage"]
+        before = self.persisted_bytes()
+        for path, raw in before.items():
+            for word in LABEL_WORDS:
+                self.assertNotIn(word.encode(), raw, f"{word} leaked into {path}")
+        router, authority, controller = self.library_router()
+        result = router.route(image="ref.png", objects=self.objects)
+        self.assertEqual(router.host_usage, rows)
+        self.assertNotIn("hostUsage", json.dumps(result))
+        self.assertEqual(router.verify_decision(result["decisionRef"]), result["decision"])
+        # Presentation is a detached copy: mutating it cannot reach router state or stored bytes.
+        copied = router.host_usage
+        copied[0]["usageStatus"] = "forged"
+        copied.append({"forged": True})
+        self.assertEqual(router.host_usage, rows)
+        after = self.persisted_bytes()
+        for path, raw in before.items():
+            if path.endswith("journal.jsonl"):
+                self.assertTrue(after[path].startswith(raw))
+            elif "latest-" not in path:
+                self.assertEqual(after[path], raw, path)
+        for path, raw in after.items():
+            for word in LABEL_WORDS:
+                self.assertNotIn(word.encode(), raw, f"{word} leaked into {path}")
+        # Collection is invocation-scoped: a later failing route() cannot display stale rows.
+        router.provider_factory = ModelDecider(controller, authority)
+        with self.assertRaisesRegex(DecisionError, "model-answers-required"):
+            router.route(image="ref.png", objects=self.objects)
+        self.assertEqual(router.host_usage, [])
+
+    def test_host_usage_replay_uses_frozen_record(self):
+        frozen = self.frozen_core()
+        new = FORGE.parent
+        scenarios = (("completed-zero", 0, False), ("completed-positive", 30, False),
+                     ("overrun", 227239, False), ("partial", 30, True))
+        for name, amount, partial in scenarios:
+            with self.subTest(name), tempfile.TemporaryDirectory() as directory:
+                box = CliSandbox(directory)
+                if partial:
+                    code, value = box.invoke(frozen)
+                    box.answer_next(self.tokens(amount))
+                    code, value = box.invoke(frozen, with_answers=True)
+                    self.assertEqual((code, value["status"], value.get("reasonCode")),
+                                     (0, "questions-ready", "model-answers-required"), value)
+                else:
+                    code, value = box.drive(frozen, amount)
+                self.assertNotIn("hostUsage", value)
+                frozen_code, frozen_replay = box.invoke(frozen, with_answers=True)
+                self.assertNotIn("hostUsage", frozen_replay)
+                journal = box.journal_bytes()
+                records, attempts = box.records(), box.attempts()
+                new_code, current = box.invoke(new, with_answers=True)
+                self.assertEqual(new_code, frozen_code)
+                rows = current["hostUsage"]
+                # The aggregate decision carries timestamps, so its ref differs per invocation (as before).
+                volatile = {"hostUsage", "decisionRef", "sha256", "questionsRef"}
+                self.assertEqual({k: v for k, v in current.items() if k not in volatile},
+                                 {k: v for k, v in frozen_replay.items() if k not in volatile})
+                if partial:
+                    # Only the content-addressed artifact moves (new note); its bound state does not.
+                    old_q = json.loads((box.workspace / frozen_replay["questionsRef"]["path"]).read_text())
+                    new_q = json.loads((box.workspace / current["questionsRef"]["path"]).read_text())
+                    self.assertNotEqual(current["questionsRef"], frozen_replay["questionsRef"])
+                    self.assertEqual({k: v for k, v in new_q.items() if k != "usageNote"}, old_q)
+                self.assertEqual(rows, journal_rows(journal))
+                self.assertEqual(rows[0]["usageStatus"], REPORTED if amount else UNVERIFIED_ZERO)
+                self.assertEqual(box.records(), records)
+                self.assertTrue(box.journal_bytes().startswith(journal))
+                self.assertEqual(box.attempts(), attempts)
+                if partial:
+                    box.answer_next(self.tokens(0))
+                    code, value = box.invoke(new, with_answers=True)
+                    self.assertEqual((code, value["status"]), (0, "decided"), value)
+                    self.assertEqual([r["usageStatus"] for r in value["hostUsage"]], [REPORTED, UNVERIFIED_ZERO])
+                    self.assertEqual(value["hostUsage"][0], rows[0])
+                    for filename, raw in records.items():
+                        self.assertEqual(box.records()[filename], raw)
+                    self.assertEqual(box.attempts()[:len(attempts)], attempts)
+
+    def test_host_usage_edited_answers_keep_replay_behavior(self):
+        self.run_usage([self.tokens(0), self.tokens(0)])
+        original = copy.deepcopy(self.answers)
+        records = {p: p.read_bytes() for p in (self.workspace / ".img2threejs/decisions/routing").glob("*.json")}
+        attempts = [e for e in self.journal() if e["event"].startswith("attempt-")]
+        expected = self.saved_rows()
+        # A valid edit to a huge count is ignored by the cached completed result: stored zeros stay.
+        self.answers[0]["usage"] = self.tokens(227239)
+        code, output = self.invoke()
+        self.assertEqual((code, output["status"]), (0, "decided"), output)
+        self.assertEqual(output["hostUsage"], expected)
+        self.assertEqual([r["usageStatus"] for r in output["hostUsage"]], [UNVERIFIED_ZERO] * 2)
+        self.assertEqual({p: p.read_bytes() for p in records}, records)
+        self.assertEqual([e for e in self.journal() if e["event"].startswith("attempt-")], attempts)
+        # Malformed edits refuse before the cache exactly as before and show no label.
+        for label, edit in (
+                ("missing", lambda a: a.pop("usage")),
+                ("extra", lambda a: a["usage"].update(usageBasis="measured")),
+                ("top-level-extra", lambda a: a.update(usageStatus="measured")),
+                ("negative", lambda a: a.update(usage=self.tokens(-1))),
+                ("bool", lambda a: a.update(usage=self.tokens(True))),
+                ("float", lambda a: a.update(usage=self.tokens(1.5))),
+                ("nonfinite", lambda a: a.update(usage=self.tokens(float("inf"))))):
+            with self.subTest(label):
+                self.answers = copy.deepcopy(original)
+                edit(self.answers[0])
+                if label == "nonfinite":
+                    document = {"kind": "img2.route-model-answers", "version": 1,
+                                "authorizationId": self.authorization_id, "answers": self.answers}
+                    (self.workspace / "answers.json").write_text(json.dumps(document))
+                    code, output = self.invoke("--model-answers", "answers.json")
+                else:
+                    code, output = self.invoke()
+                self.assertEqual(code, 3, output)
+                self.assertIn(output["reasonCode"], {"malformed", "invalid-routing-input", "invalid-model-answers"})
+                self.assertNotIn("hostUsage", output)
+        # Partly answered: labels follow the consumed first receipt, never the edited replacement.
+        with tempfile.TemporaryDirectory() as directory:
+            box = CliSandbox(directory)
+            code, value = box.invoke(FORGE.parent)
+            box.answer_next(self.tokens(0))
+            code, value = box.invoke(FORGE.parent, with_answers=True)
+            before = value["hostUsage"]
+            box.answers[0]["usage"] = self.tokens(227239)
+            question = json.loads((box.workspace / value["questionsRef"]["path"]).read_text())
+            (box.workspace / "answers.json").write_text(json.dumps({
+                "kind": "img2.route-model-answers", "version": 1,
+                "authorizationId": question["authorizationId"], "answers": box.answers}))
+            code, value = box.invoke(FORGE.parent, with_answers=True)
+            self.assertEqual((code, value["status"]), (0, "questions-ready"))
+            self.assertEqual(value["hostUsage"], before)
+            self.assertEqual([r["usageStatus"] for r in before], [UNVERIFIED_ZERO])
+
+    def test_host_usage_limits_remain_counter_based(self):
+        for amount, ok in ((64000, True), (64001, False), (227239, False)):
+            with self.subTest(amount=amount), tempfile.TemporaryDirectory() as directory:
+                box = CliSandbox(directory)
+                code, value = box.drive(FORGE.parent, amount)
+                results = [e["data"] for e in box.attempts() if e["event"] == "attempt-result"]
+                if ok:
+                    self.assertEqual((code, value["status"]), (0, "decided"))
+                    self.assertEqual([(r["tokens"], r["overrun"]) for r in results], [(amount, False), (0, False)])
+                    self.assertEqual([r["usageStatus"] for r in value["hostUsage"]], [REPORTED, UNVERIFIED_ZERO])
+                else:
+                    self.assertEqual((code, value["status"], value["reasonCode"]),
+                                     (3, "request-input", "routing-suspended"))
+                    self.assertEqual([(r["tokens"], r["overrun"]) for r in results], [(amount, True)])
+                    self.assertEqual([r["usageStatus"] for r in value["hostUsage"]], [REPORTED])
+                    stored = json.loads((box.workspace / value["hostUsage"][0]["decisionRef"]).read_bytes())
+                    self.assertEqual((stored["reasonCode"], stored["usage"]), ("budget-overrun", self.tokens(amount)))
+        # Exact run reservation: 30 used + 64000 reserved fits 64030; 64000 total does not.
+        output = self.run_usage([self.tokens(30), self.tokens(0)], extra=("--token-budget", "64030"))
+        self.assertEqual([r["usageStatus"] for r in output["hostUsage"]], [REPORTED, UNVERIFIED_ZERO])
+        self.setUp()
+        extra = ("--token-budget", "64000")
+        self.answer(self.questions(*extra))["usage"] = self.tokens(30)
+        self.answer(self.questions(*extra))
+        code, output = self.invoke(*extra)
+        self.assertEqual((code, output["reasonCode"]), (3, "budget-exhausted"))
+        self.assertEqual([r["usageStatus"] for r in output["hostUsage"]], [REPORTED])
+
+    def test_host_usage_absent_from_other_modes(self):
+        import test_route_no_account as no_account_fixtures
+        # Explicit no-account routing: no note, no field, even though its records carry usage.
+        case = no_account_fixtures.NoAccountRoutingTests()
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        case.mint()
+        request = case.question()
+        self.assertNotIn("usageNote", request)
+        case.answer(request)
+        case.answer(case.question())
+        code, output = case.invoke()
+        self.assertEqual((code, output["status"]), (0, "decided"), output)
+        self.assertNotIn("hostUsage", output)
+        # Library paths without exact host authority (Jev-shaped provider; outage fallback).
+        case = fixtures.Stage0RouteTests()
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        for label, status in (("paid-provider", "present"), ("outage-fallback", "capability-unavailable")):
+            with self.subTest(label):
+                case.discovery.availability.return_value = {"status": status}
+                router = case.router()
+                result = router.route(image="reference.png", objects=case.proposals())
+                self.assertEqual(result["decision"]["phase"], "decided")
+                self.assertEqual(router.host_usage, [])
+        # Historical host route completed under separate lifecycle authority: never labelled as host advice.
+        result, descriptor, harness = self.create_host_child()
+        decision = result["decision"]
+        case = no_account_fixtures.NoAccountRoutingTests()
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        case.workspace, case.image = self.workspace, self.workspace / "ref.png"
+        case.mint(purposes=list(GROUPS))
+        jev_consent = Mock(return_value={"granted": True, "purposes": list(GROUPS),
+                                        "sha256": "e" * 64, "tokenBudget": 2_000_000})
+        jev_consent.executable, jev_consent.last_failure = Path(sys.executable), None
+        argv = ["--workspace", str(self.workspace), "--run-id", "run-1",
+                "--complete-child", descriptor["objectId"], "--decision-ref", result["decisionRef"],
+                "--harness-root", str(self.workspace / "harness"), "--harness-sha", "a" * 40,
+                "--harness-executable", str(self.workspace / "harness/bin/img2.mjs"),
+                "--harness-sha256", "b" * 64]
+        for mode, flags in (("jev", ["--decider", "jev"]), ("no-account", ["--no-jev-account", "--image", "ref.png"])):
+            with self.subTest(lifecycle=mode):
+                output = io.StringIO()
+                with patch.object(cli, "PinnedDiscovery", side_effect=lambda controller:
+                        fixtures.FixtureDiscovery(self.workspace)), \
+                        patch.object(cli, "HarnessPin", return_value=harness), \
+                        patch.object(cli, "LiveConsent", return_value=jev_consent), \
+                        patch.object(cli, "_approved_lock", return_value={}), \
+                        patch.object(cli, "_complete_child", return_value={"status": "in-progress"}), \
+                        redirect_stdout(output):
+                    code = cli.main([*argv, *flags])
+                value = json.loads(output.getvalue())
+                self.assertEqual((code, value["status"]), (0, "child-completed"), value)
+                self.assertEqual(value["decisionMode"], decision["decisionMode"])
+                self.assertNotIn("hostUsage", value)
+
+    def test_host_usage_forgery_and_invalid_inputs(self):
+        # Matrix of presence: only normal host results carry the field.
+        question = self.questions()
+        self.assertNotIn("hostUsage", self.pending_output)
+        self.answer(question)["usage"] = self.tokens(30)
+        self.questions()
+        self.assertEqual([r["usageStatus"] for r in self.pending_output["hostUsage"]], [REPORTED])
+        # Valid first receipt followed by a malformed/forged later context: discard every row.
+        later = self.questions()
+        valid = fixtures.Stage0RouteTests.answer(later["state"], model="host-agent")
+        variants = {
+            "missing-usage": lambda a: a.pop("usage"),
+            "extra-usage-field": lambda a: a["usage"].update(usageBasis="measured"),
+            "forged-top-level": lambda a: a.update(usageStatus="measured"),
+            "negative": lambda a: a.update(usage=self.tokens(-1)),
+            "bool": lambda a: a.update(usage=self.tokens(True)),
+            "float": lambda a: a.update(usage=self.tokens(1.5)),
+            "wrong-model": lambda a: a.update(model="other-model"),
+        }
+        first = copy.deepcopy(self.answers)
+        for label, edit in variants.items():
+            with self.subTest(label):
+                forged = copy.deepcopy(valid)
+                edit(forged)
+                self.answers = first + [forged]
+                code, output = self.invoke()
+                self.assertEqual(code, 3, output)
+                self.assertNotIn("hostUsage", output)
+                self.assertNotIn("questionsRef", output)
+        # Malformed first context: nothing consumed.
+        self.answers = [dict(first[0], usage=self.tokens(-1))]
+        code, output = self.invoke()
+        self.assertEqual(code, 3, output)
+        self.assertNotIn("hostUsage", output)
+        # Changed source after a valid first receipt: refused, no rows.
+        self.answers = first
+        raw = (self.workspace / "objects.json").read_bytes()
+        (self.workspace / "objects.json").write_bytes(raw + b" ")
+        code, output = self.invoke()
+        self.assertEqual((code, output["reasonCode"]), (3, "invalid-model-answers"))
+        self.assertNotIn("hostUsage", output)
+        (self.workspace / "objects.json").write_bytes(raw)
+        # Authority replaced during final revalidation of a completed result: no rows.
+        self.answers = []
+        self.setUp()
+        self.complete()
+        raw = (self.workspace / "objects.json").read_bytes()
+        real = cli._model_decided
+
+        def decided_then_changed(result):
+            (self.workspace / "objects.json").write_bytes(raw + b" ")
+            return real(result)
+
+        with patch.object(cli, "_model_decided", side_effect=decided_then_changed):
+            code, output = self.invoke()
+        self.assertEqual((code, output["reasonCode"]), (3, "host-model-request-changed"))
+        self.assertNotIn("hostUsage", output)
+        (self.workspace / "objects.json").write_bytes(raw)
+        # Corrupted journal and oversized answers refuse as before.
+        journal_path = self.workspace / ".img2threejs/route/journal.jsonl"
+        journal_path.write_bytes(journal_path.read_bytes() + b'{"event":')
+        code, output = self.invoke()
+        self.assertEqual(code, 3, output)
+        self.assertNotIn("hostUsage", output)
+        (self.workspace / "large.json").write_bytes(b" " * (2 * 1024 * 1024 + 1))
+        code, output = self.invoke("--model-answers", "large.json")
+        self.assertEqual(code, 3, output)
+        self.assertNotIn("hostUsage", output)
+
+    def test_host_usage_subprocess_cli(self):
+        core = FORGE.parent
+        baseline = {  # exit, status, reason, tokens, overrun, replay exit/status, per-row labels
+            0: (0, "decided", None, [0, 0], [False, False], 0, "decided", [UNVERIFIED_ZERO] * 2),
+            30: (0, "decided", None, [30, 0], [False, False], 0, "decided", [REPORTED, UNVERIFIED_ZERO]),
+            64000: (0, "decided", None, [64000, 0], [False, False], 0, "decided", [REPORTED, UNVERIFIED_ZERO]),
+            64001: (3, "request-input", "routing-suspended", [64001], [True], 3, "request-input", [REPORTED]),
+            227239: (3, "request-input", "routing-suspended", [227239], [True], 3, "request-input", [REPORTED]),
+        }
+        for amount, expected in baseline.items():
+            with self.subTest(input=amount), tempfile.TemporaryDirectory(prefix="host-usage-cli-") as directory:
+                box = CliSandbox(directory)
+                code, value = box.drive(core, amount)
+                journal = box.journal_bytes()
+                records = box.records()
+                results = [e["data"] for e in box.attempts(journal) if e["event"] == "attempt-result"]
+                replay_code, replay = box.invoke(core, with_answers=True)
+                self.assertEqual(
+                    (code, value["status"], value.get("reasonCode"), [r["tokens"] for r in results],
+                     [r["overrun"] for r in results], replay_code, replay["status"]), expected[:7])
+                self.assertEqual([r["usageStatus"] for r in value["hostUsage"]], expected[7])
+                self.assertEqual(value["hostUsage"], journal_rows(journal))
+                self.assertEqual(replay["hostUsage"], value["hostUsage"])
+                for row in value["hostUsage"]:
+                    self.assertEqual(set(row), USAGE_ROW_KEYS)
+                    self.assertTrue((box.workspace / row["decisionRef"]).is_file())
+                self.assertEqual(box.attempts(journal), box.attempts())
+                self.assertTrue(box.journal_bytes().startswith(journal))
+                self.assertEqual(box.records(), records)
 
 
 if __name__ == "__main__":

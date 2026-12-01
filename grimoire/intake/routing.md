@@ -375,6 +375,26 @@ claims, not measured inference provenance: `--model-id` defaults to the logical 
 64000-token request reservation, usage accounting, confidence and best-of-N thresholds.
 Keep model/budget/request flags identical on resume.
 
+**Usage counters are v1 compatibility fields, not measurements.** Newly generated default-host question
+artifacts carry a top-level `usageNote` (outside `state` and `answerFormat`, so the context digest, answer
+envelope and advisory stay v1). If the host has no usage telemetry, keep the template's `0/0`: it means
+unavailable or unverified usage, not measured zero. Positive counts are host-reported and unverified. The
+request limit and run budget apply to the supplied counters, not to verified runtime or billable usage;
+never replace known counts with zero to avoid a limit. A runtime's total-input counter may already include
+its cached subset, so do not add cache subsets twice; if attribution is unavailable, leave `0/0` rather than
+estimating or splitting one invocation total across answers.
+
+The default-host `img2.route-command` output adds an invocation-scoped `hostUsage` array, one row per valid
+routing receipt consumed in that run, in consultation order and deduplicated by record: `decisionRef`,
+`usageBasis: host-claim-unverified`, `usageStatus` (`unavailable-or-unverified` for a stored total of 0,
+`reported-unverified` for a positive total) and `capBasis: supplied-counters-only`. Rows carry no numbers
+(read the referenced record) and are shown for decided, pending-next-question and returned-overrun results;
+they are omitted on any other error, for Jev, `--no-jev-account`, fallback and `--complete-child` output.
+The label follows the stored receipt, so replay of an already recorded decision keeps its original usage
+and a later edit of the answers file does not change it. Raw `img2.decision-record` files and the journal are
+unchanged and carry no label: an absent label on a historical or on-disk record does not mean measured
+usage. This disclosure does not verify telemetry or billing, and does not change the 64000 request limit.
+
 `HostModelRouting` binds source image and proposal bytes, request inputs, workspace, run,
 model and budget in `host-model-requested` journal evidence. Consumption revalidates live
 bindings and the active journal request. Actual answers add `host-model-selected`; decided
