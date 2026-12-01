@@ -1444,18 +1444,70 @@ class HostModelRoutingTests(unittest.TestCase):
         self.assertFalse((self.workspace / ".img2threejs/objects").exists())
 
     def test_frozen_history_export_scrubs_git_overrides_and_fails_loudly(self):
-        names = ["test_host_usage_old_note_free_artifact_remains_usable",
-                 "test_host_usage_replay_uses_frozen_record"]
+        """Self-contained: a scratch repo supplies the Git object, so this runs on a depth-1 checkout too."""
         with tempfile.TemporaryDirectory() as scratch:
-            sentinel = Path(scratch).resolve() / "sentinel"
-            sentinel.mkdir()
-            self.assertEqual(_git(sentinel, "init", "-q").returncode, 0)
+            root = Path(scratch).resolve()
+            source, sentinel, plain = root / "source", root / "sentinel", root / "not-a-checkout"
+            for path in (source, sentinel, plain):
+                path.mkdir()
+            for path in (source, sentinel):
+                self.assertEqual(_git(path, "init", "-q").returncode, 0)
+                for args in (("config", "user.email", "scratch@example.invalid"), ("config", "user.name", "scratch")):
+                    self.assertEqual(_git(path, *args).returncode, 0)
+            (source / "forge/tests").mkdir(parents=True)
+            (source / "forge/route.py").write_bytes(b"print('frozen')\n")
+            (source / "forge/tests/test_skipped.py").write_bytes(b"excluded\n")
+            (sentinel / "decoy.txt").write_bytes(b"decoy\n")
+            for path in (source, sentinel):
+                self.assertEqual(_git(path, "add", "-A").returncode, 0)
+                self.assertEqual(_git(path, "commit", "-q", "-m", "scratch").returncode, 0)
+            commit = _git(source, "rev-parse", "HEAD").stdout.decode().strip()
+            # The decoy repository does not contain the scratch commit, so a leaked GIT_DIR cannot find it.
+            self.assertNotEqual(_git(sentinel, "cat-file", "-e", commit + "^{commit}").returncode, 0)
 
             def tree():
                 return {str(p.relative_to(sentinel)): p.read_bytes() for p in sorted(sentinel.rglob("*"))
-                        if p.is_file()}
+                        if p.is_file() and "/.git/logs/" not in str(p)}
 
             before = tree()
+            overrides = {"GIT_DIR": str(sentinel / ".git"), "GIT_WORK_TREE": str(sentinel),
+                         "GIT_COMMON_DIR": str(sentinel / ".git"), "GIT_INDEX_FILE": str(sentinel / ".git/index"),
+                         "GIT_OBJECT_DIRECTORY": str(sentinel / ".git/objects"),
+                         "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.bare", "GIT_CONFIG_VALUE_0": "true"}
+            with patch.dict(os.environ, overrides), tempfile.TemporaryDirectory() as destination:
+                # The scrubbed child environment carries none of the ambient overrides.
+                self.assertFalse(set(overrides) & set(clean_git_env()))
+                # Positive: the real exporter returns the scratch commit's content despite hostile overrides.
+                core = export_core(commit, destination, root=source)
+                self.assertEqual(core, Path(destination))
+                self.assertEqual((Path(destination) / "forge/route.py").read_bytes(), b"print('frozen')\n")
+                self.assertFalse((Path(destination) / "forge/tests").exists())
+                # Genuinely unavailable history: an absent object, or a directory that is not a checkout.
+                self.assertIsNone(export_core("0" * 40, destination, root=source))
+                self.assertIsNone(export_core(commit, destination, root=plain))
+                # Operational failure is loud: this commit exists but has no path to archive.
+                (source / "other.txt").write_bytes(b"x")
+                self.assertEqual(_git(source, "add", "other.txt").returncode, 0)
+                self.assertEqual(_git(source, "rm", "-rq", "forge").returncode, 0)
+                self.assertEqual(_git(source, "commit", "-q", "-m", "no forge").returncode, 0)
+                empty = _git(source, "rev-parse", "HEAD").stdout.decode().strip()
+                with self.assertRaisesRegex(FrozenHistoryError, "git archive failed"):
+                    export_core(empty, destination, root=source)
+            self.assertEqual(tree(), before)
+
+    def test_host_usage_frozen_history_tests_run_under_ambient_git_overrides(self):
+        """History-available control: both legacy-reader tests must execute (0 skipped) under hostile overrides.
+
+        On a shallow/depth-1 checkout the immutable a720936 object is genuinely absent; that is reported as an
+        explicit skip and is never counted as tested acceptance of the frozen-history replay.
+        """
+        with tempfile.TemporaryDirectory() as scratch:
+            if export_core(FROZEN_CORE_COMMIT, scratch) is None:
+                self.skipTest(f"frozen Core {FROZEN_CORE_COMMIT} is absent from this (shallow?) checkout")
+            sentinel = Path(scratch).resolve() / "sentinel"
+            sentinel.mkdir()
+            self.assertEqual(_git(sentinel, "init", "-q").returncode, 0)
+            before = {str(p): p.read_bytes() for p in sorted(sentinel.rglob("*")) if p.is_file()}
             overrides = {"GIT_DIR": str(sentinel / ".git"), "GIT_WORK_TREE": str(sentinel),
                          "GIT_COMMON_DIR": str(sentinel / ".git"), "GIT_INDEX_FILE": str(sentinel / ".git/index"),
                          "GIT_OBJECT_DIRECTORY": str(sentinel / ".git/objects"),
@@ -1463,23 +1515,11 @@ class HostModelRoutingTests(unittest.TestCase):
             stream = io.StringIO()
             with patch.dict(os.environ, overrides):
                 result = unittest.TextTestRunner(stream=stream).run(unittest.TestSuite(
-                    type(self)(name) for name in names))
+                    type(self)(name) for name in ("test_host_usage_old_note_free_artifact_remains_usable",
+                                                  "test_host_usage_replay_uses_frozen_record")))
             self.assertEqual((result.testsRun, len(result.skipped), len(result.failures), len(result.errors)),
                              (2, 0, 0, 0), stream.getvalue())
-            self.assertEqual(tree(), before)
-            # An absent object or a non-checkout is the explicit unavailable condition; the base is untouched.
-            with tempfile.TemporaryDirectory() as destination:
-                self.assertIsNone(export_core("0" * 40, destination, root=sentinel))
-                self.assertIsNone(export_core(FROZEN_CORE_COMMIT, destination, root=scratch))
-                # Any other archive failure must be diagnostic, never a silent skip: this repo has a commit but no forge/.
-                for args in (("config", "user.email", "scratch@example.invalid"), ("config", "user.name", "scratch")):
-                    self.assertEqual(_git(sentinel, *args).returncode, 0)
-                (sentinel / "readme.txt").write_text("x")
-                self.assertEqual(_git(sentinel, "add", "readme.txt").returncode, 0)
-                self.assertEqual(_git(sentinel, "commit", "-q", "-m", "scratch").returncode, 0)
-                head = _git(sentinel, "rev-parse", "HEAD").stdout.decode().strip()
-                with self.assertRaisesRegex(FrozenHistoryError, "git archive failed"):
-                    export_core(head, destination, root=sentinel)
+            self.assertEqual({str(p): p.read_bytes() for p in sorted(sentinel.rglob("*")) if p.is_file()}, before)
 
 
 if __name__ == "__main__":
