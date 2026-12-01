@@ -48,12 +48,41 @@ def usage_row(record_id, status):
             "capBasis": "supplied-counters-only"}
 
 
-def export_core(commit, destination):
-    """Read-only export of ``forge`` (without tests) from a Git object; None when it is not reachable."""
-    root = FORGE.parent
-    done = subprocess.run(["git", "-C", str(root), "archive", commit, "forge"], capture_output=True)
-    if done.returncode != 0:
+class FrozenHistoryError(RuntimeError):
+    """The frozen Core export failed for a reason other than a genuinely absent object/repository."""
+
+
+def clean_git_env():
+    """Explicit allow-list: no ambient ``GIT_*`` override (dir, work tree, index, objects, config) can leak in."""
+    env = {key: os.environ[key] for key in ("PATH", "HOME", "LANG", "LC_ALL", "SYSTEMROOT") if key in os.environ}
+    env.update(LANG="C", LC_ALL="C")
+    return env
+
+
+def _git(root, *args):
+    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, env=clean_git_env())
+
+
+def export_core(commit, destination, root=None):
+    """Read-only export of ``forge`` (without tests) from a Git object.
+
+    Returns None only for the two explicit unavailable conditions: the source is not a Git checkout, or the
+    commit object is absent. Any other Git failure raises ``FrozenHistoryError`` with Git's diagnostic.
+    """
+    root = FORGE.parent if root is None else Path(root)
+    probe = _git(root, "rev-parse", "--git-dir")
+    if probe.returncode != 0:
+        if b"not a git repository" in probe.stderr:
+            return None
+        raise FrozenHistoryError(f"git rev-parse failed ({probe.returncode}): {probe.stderr.decode(errors='replace')}")
+    present = _git(root, "cat-file", "-e", commit + "^{commit}")
+    if present.returncode != 0 and (present.returncode == 1 or b"Not a valid object name" in present.stderr):
         return None
+    if present.returncode != 0:
+        raise FrozenHistoryError(f"git cat-file failed ({present.returncode}): {present.stderr.decode(errors='replace')}")
+    done = _git(root, "archive", commit, "forge")
+    if done.returncode != 0:
+        raise FrozenHistoryError(f"git archive failed ({done.returncode}): {done.stderr.decode(errors='replace')}")
     with tarfile.open(fileobj=io.BytesIO(done.stdout)) as archive:
         for member in archive.getmembers():
             if member.isfile() and not member.name.startswith("forge/tests"):
@@ -1385,6 +1414,72 @@ class HostModelRoutingTests(unittest.TestCase):
                 self.assertEqual(box.attempts(journal), box.attempts())
                 self.assertTrue(box.journal_bytes().startswith(journal))
                 self.assertEqual(box.records(), records)
+
+
+    def test_host_usage_caught_error_after_routing_shows_no_rows(self):
+        self.complete()
+        self.assertTrue(self.saved_rows())
+        harness = Mock()
+        harness.argv = ("fixture-img2",)
+        harness.runtime_provider = None
+        pins = ["--harness-root", str(self.workspace / "harness"), "--harness-sha", "a" * 40,
+                "--harness-executable", str(self.workspace / "harness/bin/img2.mjs"),
+                "--harness-sha256", "b" * 64]
+        parent = self.workspace / ".img2threejs/state.json"
+        original = cli.Router.route
+
+        def route_then_parent_appears(router, **kwargs):
+            result = original(router, **kwargs)
+            # A parent created after the CLI preflight but before child creation: the real guard must refuse it.
+            parent.write_bytes(b'{"preserved": true}')
+            return result
+
+        with patch.object(cli, "HarnessPin", return_value=harness), \
+                patch.object(cli.Router, "route", route_then_parent_appears):
+            code, output = self.invoke("--create-children", *pins)
+        self.assertEqual((code, output["status"], output["reasonCode"]),
+                         (3, "request-input", "existing-parent-preserved"), output)
+        self.assertNotIn("hostUsage", output)
+        self.assertEqual(parent.read_bytes(), b'{"preserved": true}')
+        self.assertFalse((self.workspace / ".img2threejs/objects").exists())
+
+    def test_frozen_history_export_scrubs_git_overrides_and_fails_loudly(self):
+        names = ["test_host_usage_old_note_free_artifact_remains_usable",
+                 "test_host_usage_replay_uses_frozen_record"]
+        with tempfile.TemporaryDirectory() as scratch:
+            sentinel = Path(scratch).resolve() / "sentinel"
+            sentinel.mkdir()
+            self.assertEqual(_git(sentinel, "init", "-q").returncode, 0)
+
+            def tree():
+                return {str(p.relative_to(sentinel)): p.read_bytes() for p in sorted(sentinel.rglob("*"))
+                        if p.is_file()}
+
+            before = tree()
+            overrides = {"GIT_DIR": str(sentinel / ".git"), "GIT_WORK_TREE": str(sentinel),
+                         "GIT_COMMON_DIR": str(sentinel / ".git"), "GIT_INDEX_FILE": str(sentinel / ".git/index"),
+                         "GIT_OBJECT_DIRECTORY": str(sentinel / ".git/objects"),
+                         "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.bare", "GIT_CONFIG_VALUE_0": "true"}
+            stream = io.StringIO()
+            with patch.dict(os.environ, overrides):
+                result = unittest.TextTestRunner(stream=stream).run(unittest.TestSuite(
+                    type(self)(name) for name in names))
+            self.assertEqual((result.testsRun, len(result.skipped), len(result.failures), len(result.errors)),
+                             (2, 0, 0, 0), stream.getvalue())
+            self.assertEqual(tree(), before)
+            # An absent object or a non-checkout is the explicit unavailable condition; the base is untouched.
+            with tempfile.TemporaryDirectory() as destination:
+                self.assertIsNone(export_core("0" * 40, destination, root=sentinel))
+                self.assertIsNone(export_core(FROZEN_CORE_COMMIT, destination, root=scratch))
+                # Any other archive failure must be diagnostic, never a silent skip: this repo has a commit but no forge/.
+                for args in (("config", "user.email", "scratch@example.invalid"), ("config", "user.name", "scratch")):
+                    self.assertEqual(_git(sentinel, *args).returncode, 0)
+                (sentinel / "readme.txt").write_text("x")
+                self.assertEqual(_git(sentinel, "add", "readme.txt").returncode, 0)
+                self.assertEqual(_git(sentinel, "commit", "-q", "-m", "scratch").returncode, 0)
+                head = _git(sentinel, "rev-parse", "HEAD").stdout.decode().strip()
+                with self.assertRaisesRegex(FrozenHistoryError, "git archive failed"):
+                    export_core(head, destination, root=sentinel)
 
 
 if __name__ == "__main__":

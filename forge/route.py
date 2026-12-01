@@ -884,6 +884,7 @@ def main(argv=None):
                          parentStatePath=".img2threejs/state.json", childCount=len(parent["objects"]),
                          childStatePaths=[child["statePath"] for child in parent["objects"]])
     except Exception as error:
+        usage_rows = []  # An error after routing returned must not keep rows copied before it.
         reported = getattr(error, "reason_code", None)
         trusted_parent_error = (isinstance(error, ParentError) and type(reported) is str
                                 and re.fullmatch(r"[a-z][a-z0-9-]{0,95}", reported))
