@@ -1792,6 +1792,53 @@ def stand_proud_ring_stack(component: dict[str, Any]) -> list[list[float]] | Non
     return None
 
 
+# A box's faces are flat, so extra segments only subdivide coplanar quads that
+# shade identically: cost with no visible effect. `hero` emitted 12x12x12 for
+# every box -- 1,728 triangles where the silhouette needs 12 -- and on a
+# hard-surface subject (a fireplace: 9 boxes) that was the dominant term in the
+# triangle budget, invisible in the spec (issue #196).
+#
+# The count a bevel would need is already in the spec, as
+# `geometryDescriptor.edgeTreatment.segments`, so it is read from there and only
+# capped by the tier. An explicit `edgeTreatment.type: 'none'` is the flat-box
+# case and needs 1; a descriptor that says nothing about edges keeps the tier
+# count, so `performanceBudget` still reaches the primitive.
+_BEVELED_EDGE_TYPES = frozenset({"bevel", "chamfer", "rounded"})
+
+
+def box_segments(
+    component: dict[str, Any] | None,
+    segments: dict[str, int],
+) -> int:
+    """Segment count for a unit box, from the shape rather than from a constant.
+
+    A flat box is exactly represented by 1 segment per axis; anything more is
+    wasted on coplanar faces. `edgeTreatment.type: 'none'` is that flat box.
+    When the spec asks for a bevel, chamfer, or rounded edge, the spec's own
+    `edgeTreatment.segments` says how many rings the treatment needs, so that is
+    what gets emitted -- still capped by the tier, which stays the budget knob.
+    A descriptor that says nothing about edges keeps the tier count.
+
+    Subdivision needs no special case here: `geometry_for` emits a 1-segment
+    cage when subdivision is requested and lets the subdivider round it,
+    because a coarse cage is what rounds cleanly.
+    """
+    ceiling = segments["BOX_SEGMENTS"]
+    descriptor = component.get("geometryDescriptor") if isinstance(component, dict) else None
+    edge = descriptor.get("edgeTreatment") if isinstance(descriptor, dict) else None
+    if not isinstance(edge, dict):
+        return ceiling
+    kind = edge.get("type")
+    if kind == "none":
+        return 1
+    if kind not in _BEVELED_EDGE_TYPES:
+        return ceiling
+    requested = edge.get("segments")
+    if isinstance(requested, bool) or not isinstance(requested, int) or requested < 1:
+        return 1
+    return min(requested, ceiling)
+
+
 def geometry_for(
     primitive: str,
     component: dict[str, Any] | None = None,
@@ -1807,7 +1854,10 @@ def geometry_for(
     """
     seg = segments if segments is not None else TESSELLATION_TIERS[DEFAULT_TESSELLATION_TIER]
     if primitive == "box":
-        n = seg["BOX_SEGMENTS"]
+        # A subdivided box is a Catmull-Clark cage: 1 segment per axis is what
+        # rounds cleanly, and the tier count would just be extra rings for the
+        # subdivider to smooth away.
+        n = 1 if subdivision_requested else box_segments(component, seg)
         return f"new THREE.BoxGeometry(1, 1, 1, {n}, {n}, {n})"
     if primitive in {"sphere", "ellipsoid"}:
         return f"new THREE.SphereGeometry(0.5, {seg['SPHERE_WIDTH_SEGMENTS']}, {seg['SPHERE_HEIGHT_SEGMENTS']})"
