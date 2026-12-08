@@ -456,56 +456,56 @@ render-vs-reference pass and every material fit spends tokens. These five pay fo
 
 <table>
   <tr>
-    <td align="center" width="200">
+    <td align="center" valign="top" width="200">
       <a href="https://platform.minimax.io/subscribe/token-plan" target="_blank" rel="noopener noreferrer">
         <picture>
           <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/minimax-logomark.svg" />
           <source media="(prefers-color-scheme: light)" srcset="assets/sponsors/minimax-logomark.svg" />
-          <img alt="MiniMax" src="assets/sponsors/minimax-logomark.svg" width="72" height="60" />
+          <img alt="MiniMax" src="assets/sponsors/minimax-logomark.svg" width="67" height="62" />
         </picture>
       </a>
       <br /><sub><b>MiniMax</b></sub>
       <br /><sub>Token-plan model API</sub>
     </td>
-    <td align="center" width="200">
+    <td align="center" valign="top" width="200">
       <a href="https://www.atlascloud.ai/console/coding-plan" target="_blank" rel="noopener noreferrer">
         <picture>
           <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/atlas-cloud-logomark-white.svg" />
           <source media="(prefers-color-scheme: light)" srcset="assets/sponsors/atlas-cloud-logomark-black.svg" />
-          <img alt="Atlas Cloud" src="assets/sponsors/atlas-cloud-logomark-black.svg" width="72" height="67" />
+          <img alt="Atlas Cloud" src="assets/sponsors/atlas-cloud-logomark-black.svg" width="62" height="62" />
         </picture>
       </a>
       <br /><sub><b>Atlas Cloud</b></sub>
       <br /><sub>Full-modal AI inference</sub>
     </td>
-    <td align="center" width="200">
+    <td align="center" valign="top" width="200">
       <a href="https://www.tripo3d.ai/" target="_blank" rel="noopener noreferrer">
         <picture>
           <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/tripo-logomark-white.svg" />
           <source media="(prefers-color-scheme: light)" srcset="assets/sponsors/tripo-logomark-black.svg" />
-          <img alt="Tripo" src="assets/sponsors/tripo-logomark-black.svg" width="68" height="68" />
+          <img alt="Tripo" src="assets/sponsors/tripo-logomark-black.svg" width="62" height="62" />
         </picture>
       </a>
       <br /><sub><b>Tripo</b></sub>
       <br /><sub>Image &amp; text to 3D</sub>
     </td>
-    <td align="center" width="200">
+    <td align="center" valign="top" width="200">
       <a href="https://hyper3d.ai/" target="_blank" rel="noopener noreferrer">
         <picture>
           <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/hyper3d-logomark-white.png" />
           <source media="(prefers-color-scheme: light)" srcset="assets/sponsors/hyper3d-logomark-black.png" />
-          <img alt="Hyper3D" src="assets/sponsors/hyper3d-logomark-black.png" width="68" height="68" />
+          <img alt="Hyper3D" src="assets/sponsors/hyper3d-logomark-black.png" width="62" height="62" />
         </picture>
       </a>
       <br /><sub><b>Hyper3D</b></sub>
       <br /><sub>Rodin generative 3D</sub>
     </td>
-    <td align="center" width="200">
+    <td align="center" valign="top" width="200">
       <a href="https://www.infistar.cc/register?aff=5HFLFPHZ&ref_source=link" target="_blank" rel="noopener noreferrer">
         <picture>
           <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/infistar-logomark.png" />
           <source media="(prefers-color-scheme: light)" srcset="assets/sponsors/infistar-logomark.png" />
-          <img alt="Infistar" src="assets/sponsors/infistar-logomark.png" width="68" height="68" />
+          <img alt="Infistar" src="assets/sponsors/infistar-logomark.png" width="62" height="62" />
         </picture>
       </a>
       <br /><sub><b>Infistar</b></sub>
@@ -516,7 +516,9 @@ render-vs-reference pass and every material fit spends tokens. These five pay fo
 
 ### MiniMax
 
-<img alt="" src="assets/sponsors/minimax-logomark.svg" width="38" height="32" align="right" />
+<picture>
+  <img alt="" src="assets/sponsors/minimax-logomark.svg" width="38" height="36" hspace="0" align="right" />
+</picture>
 
 **[MiniMax](https://platform.minimax.io/subscribe/token-plan)** is a global AI foundation model company founded in early 2022, committed to advancing the frontiers of AI towards AGI under the mission "Intelligence with Everyone." MiniMax has independently developed a family of multimodal foundation models with strong code and agent capabilities plus ultra-long context processing — spanning text, audio, image, video, and music. The same company publishes [MiniMax Code](https://code.minimax.io), [MiniMax Design](https://design.minimax.io/), [MiniMax Audio](https://www.minimax.io/audio) and [Talkie](https://www.talkie-ai.com/), and serves a token-plan API platform for developers and enterprises at <https://platform.minimax.io/subscribe/token-plan>. Check the token plan for budget-friendly access to the M3, M2.7, M2.5, H3, Speech 2.8 and Music 3.0 model families.
 
@@ -525,7 +527,7 @@ render-vs-reference pass and every material fit spends tokens. These five pay fo
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/atlas-cloud-logomark-white.svg" />
   <source media="(prefers-color-scheme: light)" srcset="assets/sponsors/atlas-cloud-logomark-black.svg" />
-  <img alt="" src="assets/sponsors/atlas-cloud-logomark-black.svg" width="38" height="36" align="right" />
+  <img alt="" src="assets/sponsors/atlas-cloud-logomark-black.svg" width="36" height="36" hspace="1" align="right" />
 </picture>
 
 **[Atlas Cloud](https://www.atlascloud.ai/console/coding-plan)** is a full-modal AI inference
@@ -543,7 +545,7 @@ coding plan is the budget-friendly route to that API.
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/tripo-logomark-white.svg" />
   <source media="(prefers-color-scheme: light)" srcset="assets/sponsors/tripo-logomark-black.svg" />
-  <img alt="" src="assets/sponsors/tripo-logomark-black.svg" width="38" height="38" align="right" />
+  <img alt="" src="assets/sponsors/tripo-logomark-black.svg" width="36" height="36" hspace="1" align="right" />
 </picture>
 
 **[Tripo](https://www.tripo3d.ai/)** turns a prompt or a reference image into a production 3D asset:
@@ -563,7 +565,7 @@ gates a second read that one reference photograph cannot settle on its own.
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/hyper3d-logomark-white.png" />
   <source media="(prefers-color-scheme: light)" srcset="assets/sponsors/hyper3d-logomark-black.png" />
-  <img alt="" src="assets/sponsors/hyper3d-logomark-black.png" width="38" height="38" align="right" />
+  <img alt="" src="assets/sponsors/hyper3d-logomark-black.png" width="36" height="36" hspace="1" align="right" />
 </picture>
 
 **[Hyper3D](https://hyper3d.ai/)** builds **Rodin**, which generates a 3D asset from a prompt or an
@@ -580,7 +582,11 @@ be run against, instead of assumptions the pipeline has to make silently.
 
 ### Infistar
 
-<a href="https://www.infistar.cc/register?aff=5HFLFPHZ&ref_source=link"><img alt="" src="assets/sponsors/infistar-logomark.png" width="38" height="38" align="right" /></a>
+<a href="https://www.infistar.cc/register?aff=5HFLFPHZ&ref_source=link">
+  <picture>
+    <img alt="" src="assets/sponsors/infistar-logomark.png" width="36" height="36" hspace="1" align="right" />
+  </picture>
+</a>
 
 **[Infistar](https://www.infistar.cc/register?aff=5HFLFPHZ&ref_source=link)** is a unified multi-model API platform giving developers access to 200+ official models from 16 brands (Claude, GPT, Gemini, Grok, DeepSeek, and more) with one key. With pricing from 0.1x official rates (up to 99% off) and 1,000+ redundant routes with automatic failover, it supports vision and code generation workflows reliably. Recommended by 100+ top open-source projects, Infistar offers img2threejs users ¥5 in free credit when signing up via our exclusive link (https://www.infistar.cc/register?aff=5HFLFPHZ&ref_source=link).
 
