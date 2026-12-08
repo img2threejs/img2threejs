@@ -452,7 +452,7 @@ VietQR / MoMo / PayPal also work — see the [donate page](https://img2threejs.i
 ## Sponsors
 
 Reconstruction-by-code is an inference workload before it is a graphics one: every gate rerun, every
-render-vs-reference pass and every material fit spends tokens. These four pay for that loop.
+render-vs-reference pass and every material fit spends tokens. These five pay for that loop.
 
 <table>
   <tr>
@@ -499,6 +499,17 @@ render-vs-reference pass and every material fit spends tokens. These four pay fo
       </a>
       <br /><sub><b>Hyper3D</b></sub>
       <br /><sub>Rodin generative 3D</sub>
+    </td>
+    <td align="center" width="200">
+      <a href="https://www.infistar.cc/register?aff=5HFLFPHZ&ref_source=link" target="_blank" rel="noopener noreferrer">
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/infistar-logomark.png" />
+          <source media="(prefers-color-scheme: light)" srcset="assets/sponsors/infistar-logomark.png" />
+          <img alt="Infistar" src="assets/sponsors/infistar-logomark.png" width="68" height="68" />
+        </picture>
+      </a>
+      <br /><sub><b>Infistar</b></sub>
+      <br /><sub>Unified multi-model API (200+ models, one key)</sub>
     </td>
   </tr>
 </table>
@@ -566,6 +577,12 @@ subject, orbit it, and the hidden sides become references the material and surfa
 be run against, instead of assumptions the pipeline has to make silently.
 
 **→ [Open Hyper3D Rodin](https://hyper3d.ai/)**
+
+### Infistar
+
+<a href="https://www.infistar.cc/register?aff=5HFLFPHZ&ref_source=link"><img alt="" src="assets/sponsors/infistar-logomark.png" width="38" height="38" align="right" /></a>
+
+**[Infistar](https://www.infistar.cc/register?aff=5HFLFPHZ&ref_source=link)** is a unified multi-model API platform giving developers access to 200+ official models from 16 brands (Claude, GPT, Gemini, Grok, DeepSeek, and more) with one key. With pricing from 0.1x official rates (up to 99% off) and 1,000+ redundant routes with automatic failover, it supports vision and code generation workflows reliably. Recommended by 100+ top open-source projects, Infistar offers img2threejs users ¥5 in free credit when signing up via our exclusive link (https://www.infistar.cc/register?aff=5HFLFPHZ&ref_source=link).
 
 ---
 
