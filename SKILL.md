@@ -23,15 +23,16 @@ This file is the always-loaded router: it holds the order of operations and ever
 line. The full contract behind each rule lives in the `grimoire/` or `docs/` file that rule names —
 read the named file at the moment you reach that stage, not before.
 
-## Canonical shared checkout
+## Skill root and host entry
 
-Keep one checkout of this repository and let every host enter it through a symlink, so the hosts
-execute the same code instead of drifting apart. `npx --yes img2threejs@latest install` does this
-for the hosts it detects (`hermes`, `claude`, `codex`, `opencode`); it refuses (exit 2) to replace a
-link it does not manage, so a hand-made link is never silently swapped for a release copy.
-**Hermes** reads skills per profile: also link `~/.hermes/profiles/<profile>/skills/img2threejs`
-(the installer writes only `~/.hermes/skills/`). Install, manual symlinks, and troubleshooting:
-[`docs/INSTALL.md`](docs/INSTALL.md).
+The skill root is the directory containing this file: `${CLAUDE_PLUGIN_ROOT}` in a Claude plugin
+session, otherwise the resolved host symlink. Resolve `forge/`, `grimoire/`, and `docs/` there; keep
+user inputs, state, and outputs in the project workspace.
+
+Multi-agent installs use one canonical checkout with host symlinks; `npx --yes img2threejs@latest
+install` manages detected hosts and refuses unmanaged replacements. **Hermes** also needs its
+per-profile link. Claude plugin caches are complete and need no legacy Claude symlink.
+Install/troubleshooting: [`docs/INSTALL.md`](docs/INSTALL.md).
 
 ## When To Use
 
@@ -41,7 +42,7 @@ action-ready props, game objects, botanical/mechanical parts, and stylized recon
 
 ## Profile preflight (once per run, before `forge/next.py`)
 
-Domain knowledge (CS2 skins, animated characters, emission targets) lives in plugins, not in this
+Domain knowledge (CS2 skins, animated characters, emission targets) lives in img2 domain plugins, not in this
 checkout. Pick the profile from the subject, then confirm this environment can start it:
 
 ```bash
@@ -49,10 +50,10 @@ python3 forge/state.py init --help | grep -- --profile   # profiles available he
 ```
 
 - `generic` / `character` are built in: no harness, no plugin, nothing else to check.
-- A missing domain profile (e.g. `cs2`) is a setup gap: never downgrade to
-  `generic` silently. Installing it edits the user's machine, so give them the commands in
-  [`docs/INSTALL.md` §3](docs/INSTALL.md#3-add-a-plugin-only-if-you-need-one), get their go-ahead,
-  re-check, and continue.
+- Missing domain profile (e.g. `cs2`) is a setup gap: never downgrade to `generic` silently.
+  Get go-ahead before machine changes: in the Claude plugin use `/img2threejs:plugins` and ask the
+  user to run `/img2threejs:setup`; otherwise use [`docs/INSTALL.md` §3](docs/INSTALL.md#3-add-a-plugin-only-if-you-need-one).
+  Re-check and continue.
 - Installed but not listed (wrong `$IMG2_HOME`), or a Hermes plugin link: [`docs/PLUGINS.md`](docs/PLUGINS.md).
 - Then read what the profile's own steps name, at the moment you reach them: the plugin's
   `SKILL.md` and contracts govern that domain.

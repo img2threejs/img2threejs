@@ -3,11 +3,13 @@ import os
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import md_links  # noqa: E402
 import md_tables  # noqa: E402
 import plugin_table  # noqa: E402
+import plugin_version_sync  # noqa: E402
 import pr_scope  # noqa: E402
 import showcase_table  # noqa: E402
 import skill_budget  # noqa: E402
@@ -75,6 +77,52 @@ class BudgetTests(unittest.TestCase):
                 self.assertEqual(len(skill_budget.check(cfg)), 1)
             finally:
                 os.chdir(cwd)
+
+
+class PluginVersionSyncTests(unittest.TestCase):
+    def write_project(self, root, version="2.0.1", entry_count=1):
+        root = Path(root)
+        (root / ".claude-plugin").mkdir(parents=True)
+        (root / "SKILL.md").write_text(f"---\nversion: {version}\n---\n", encoding="utf-8")
+        (root / ".claude-plugin" / "plugin.json").write_text(json.dumps({"version": version}), encoding="utf-8")
+        plugins = [{"name": "img2threejs", "version": version} for _ in range(entry_count)]
+        (root / ".claude-plugin" / "marketplace.json").write_text(
+            json.dumps({"version": version, "plugins": plugins}), encoding="utf-8"
+        )
+
+    def test_matching_versions_pass(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.write_project(d)
+            self.assertEqual(plugin_version_sync.check(Path(d)), [])
+
+    def test_beta_versions_pass(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.write_project(d, "2.1.0-beta.2")
+            self.assertEqual(plugin_version_sync.check(Path(d)), [])
+
+    def test_mismatch_and_duplicate_entries_fail(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.write_project(d, entry_count=2)
+            plugin_path = Path(d) / ".claude-plugin" / "plugin.json"
+            plugin_path.write_text(json.dumps({"version": "0.0.0"}), encoding="utf-8")
+            problems = plugin_version_sync.check(Path(d))
+            self.assertTrue(any("plugin.json" in problem for problem in problems))
+            self.assertTrue(any("exactly one" in problem for problem in problems))
+
+
+    def test_marketplace_version_mismatches_fail(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.write_project(d)
+            marketplace_path = Path(d) / ".claude-plugin" / "marketplace.json"
+            marketplace = json.loads(marketplace_path.read_text(encoding="utf-8"))
+            marketplace["version"] = "0.0.0"
+            marketplace_path.write_text(json.dumps(marketplace), encoding="utf-8")
+            self.assertTrue(any("marketplace.json version" in problem for problem in plugin_version_sync.check(Path(d))))
+
+            marketplace["version"] = "2.0.1"
+            marketplace["plugins"][0]["version"] = "0.0.0"
+            marketplace_path.write_text(json.dumps(marketplace), encoding="utf-8")
+            self.assertTrue(any("plugin entry version" in problem for problem in plugin_version_sync.check(Path(d))))
 
 
 class ScopeTests(unittest.TestCase):

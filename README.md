@@ -111,6 +111,17 @@ Needs **Node.js ≥ 18, Git and Python ≥ 3.10**, and one of Claude Code, Codex
 
 ### 1. Install the base skill
 
+**Claude Code 2.1.275 or newer:** install the standard Claude Code plugin, then reload or restart:
+
+```text
+/plugin install img2threejs --marketplace img2threejs/img2threejs
+/reload-plugins
+```
+
+The plugin bundles the same `SKILL.md`, `forge/`, and `grimoire/` material, and adds maintenance commands: `/img2threejs:setup` installs the img2 harness, `/img2threejs:plugins` recommends domain plugins without installing them silently, and `/img2threejs:update` safely refreshes existing legacy links, updates the harness plus already-registered plugins after a plugin update. If you use the plugin, do not also install the legacy Claude skill link.
+
+**Multi-agent or non-Claude installs:** use the existing symlink installer. It is still the supported route for Codex, OpenCode, and Hermes:
+
 ```bash
 npx --yes img2threejs@latest install   # links the skill into every agent it finds
 npx --yes img2threejs@latest doctor    # one line per agent: "managed" means installed
@@ -127,13 +138,12 @@ your agent install it, want a manual or single-agent install, or something faile
 [`docs/INSTALL.md`](docs/INSTALL.md) (paste-to-agent prompt, expected output, troubleshooting,
 update and uninstall, other agents such as Cursor).
 
-**Already installed?** Update with the row that matches your install in
+**Already installed?** Claude Code plugin users update the plugin through Claude Code, reload it, then run `/img2threejs:update`; legacy symlink installs follow the rows in
 [`docs/INSTALL.md` §4](docs/INSTALL.md#4-update-an-existing-install).
 
-### 2. Install the plugin harness, if needed
+### 2. Install the img2 harness, if needed
 
-Skip this unless you need a plugin from the table below. Plugins come from a separate CLI, the
-`img2` harness (`~/.img2`); install it once:
+Skip this unless you need an img2 domain plugin from the table below. In the Claude Code plugin, run `/img2threejs:setup`; it installs the harness after confirmation and can install only the plugin ids you explicitly confirm. Outside the plugin, install it once with the separate `img2` CLI:
 
 ```bash
 npx --yes @img2threejs/img2@latest install --yes
@@ -145,7 +155,7 @@ It links an `img2` command if `~/.local/bin`, `/opt/homebrew/bin` or `/usr/local
 `alias img2='npx --yes @img2threejs/img2@latest'`. What it changes on your machine:
 [`docs/INSTALL.md` §3](docs/INSTALL.md#3-add-a-plugin-only-if-you-need-one).
 
-### 3. Choose plugins — do not install everything by default
+### 3. Choose img2 domain plugins — do not install everything by default
 
 <!-- plugins:start -->
 | Plugin / source README | Adds | Access | Install after harness setup |
@@ -184,10 +194,10 @@ To write a plugin, follow [WRITING_A_PLUGIN.md](https://github.com/img2threejs/i
 ### 4. Run a reconstruction in your agent
 
 Restart the agent (or start a new session) after installing skills.
-In Claude Code, attach an image or give its path and invoke:
+In Claude Code, attach an image or give its path and invoke the plugin skill (or the legacy un-namespaced skill when using the symlink install):
 
 ```text
-/img2threejs Rebuild the object in ./reference.png as a procedural Three.js model.
+/img2threejs:img2threejs Rebuild the object in ./reference.png as a procedural Three.js model.
 Keep its proportions, silhouette and colours. Follow the quality gates.
 Report the output files, render-review evidence and any inferred regions.
 ```

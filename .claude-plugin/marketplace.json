@@ -1,0 +1,33 @@
+{
+  "name": "img2threejs",
+  "owner": {
+    "name": "img2threejs",
+    "url": "https://github.com/img2threejs"
+  },
+  "description": "The img2threejs image-to-procedural-Three.js skill and its img2 plugin maintenance workflow.",
+  "version": "2.0.1",
+  "plugins": [
+    {
+      "name": "img2threejs",
+      "source": "./",
+      "description": "Turn a reference image into a quality-gated procedural Three.js model and maintain the img2 domain-plugin setup.",
+      "version": "2.0.1",
+      "author": {
+        "name": "img2threejs",
+        "url": "https://github.com/img2threejs"
+      },
+      "homepage": "https://github.com/img2threejs/img2threejs#readme",
+      "repository": "https://github.com/img2threejs/img2threejs",
+      "license": "Apache-2.0",
+      "keywords": [
+        "image-to-3d",
+        "threejs",
+        "procedural-generation",
+        "reconstruction",
+        "claude-code"
+      ],
+      "category": "development",
+      "strict": true
+    }
+  ]
+}

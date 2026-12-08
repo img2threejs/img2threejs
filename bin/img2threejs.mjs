@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Installs the base skill from a pinned Git ref. The img2 harness installs plugins,
-// not this repository (which intentionally has no plugin.json).
+// Installs the base skill from a pinned Git ref. The img2 harness installs img2
+// domain plugins, not this repository. `.claude-plugin/plugin.json` is the Claude
+// Code plugin manifest, not an img2 domain-plugin manifest.
 
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -81,6 +82,10 @@ Usage:
   img2threejs update   [--host <host>] [--ref <tag|sha>] [--dry-run]
   img2threejs doctor
   img2threejs version
+
+This CLI manages the multi-agent symlink install. Claude Code users can instead
+install the repo as a standard plugin:
+  /plugin install img2threejs --marketplace img2threejs/img2threejs
 
 Hosts:
   hermes, claude, codex, opencode, all (default: auto-detect all installed)

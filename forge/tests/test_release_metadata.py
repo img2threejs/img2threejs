@@ -24,6 +24,13 @@ class ReleaseMetadataTests(unittest.TestCase):
             "[1.4.1]: https://github.com/img2threejs/img2threejs/releases/tag/v1.4.1\n",
             encoding="utf-8",
         )
+        plugin_dir = directory / ".claude-plugin"
+        plugin_dir.mkdir()
+        (plugin_dir / "plugin.json").write_text(json.dumps({"version": "1.4.1"}) + "\n", encoding="utf-8")
+        (plugin_dir / "marketplace.json").write_text(
+            json.dumps({"version": "1.4.1", "plugins": [{"name": "img2threejs", "version": "1.4.1"}]}) + "\n",
+            encoding="utf-8",
+        )
         commits = directory / "commits.txt"
         return directory, commits
 
@@ -63,6 +70,11 @@ class ReleaseMetadataTests(unittest.TestCase):
             self.assertEqual(json.loads(result.stdout)["version"], "1.5.0")
             self.assertIn("version: 1.5.0", (project / "SKILL.md").read_text(encoding="utf-8"))
             self.assertIn("version-1.5.0-green.svg", (project / "README.md").read_text(encoding="utf-8"))
+            plugin = json.loads((project / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+            marketplace = json.loads((project / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8"))
+            self.assertEqual(plugin["version"], "1.5.0")
+            self.assertEqual(marketplace["version"], "1.5.0")
+            self.assertEqual(marketplace["plugins"][0]["version"], "1.5.0")
             changelog = (project / "CHANGELOG.md").read_text(encoding="utf-8")
             self.assertIn("## [1.5.0] — 2026-07-26", changelog)
             self.assertIn("[1.5.0]: https://github.com/img2threejs/img2threejs/compare/v1.4.1...v1.5.0", changelog)
