@@ -7,6 +7,26 @@ in-flight work, see [docs/UPGRADE_PLAN.md](docs/UPGRADE_PLAN.md).
 Each release has one theme. That is deliberate — a version people can name is a version people
 can plan around.
 
+### Installation integration (unreleased)
+
+Implemented in the core: validated provisioned selector fallback, selected-plugin preflight,
+visible route rejection reasons, and offline Jev release-lock regeneration/checking.
+The isolated E2E runner accepts role/observations; pinned routing distinguishes missing
+dependency executables from provider errors. Interior discovery and authority use trusted
+`IMG2_BLENDER_PYTHON` for `interior-bpy>=4.3`, retaining venv invocation identity. Missing bpy
+only makes interior ineligible; it never authorizes another native producer.
+The default host routing path needs no Jev. Explicit Jev routing retains paid consent. The routed
+release ends at a decided route and pending child states; integrated lifecycle and executable
+outage fallback are refused. Textured model answers use their separate live
+run/reference/generation/model authority and immutable, fresh pipeline bindings.
+CS2 uses the paired 0.3.0 immutable request ABI with context-bound per-run selection, strict
+replay envelopes and non-authorizing evidence checks at the library level; the CS2 evidence CLI
+is disabled in this release. Generic gate PASS remains mechanical-only; routed source,
+held-verifier and semantic requirements are unchanged.
+Future lifecycle release gates include independently reviewed production policies, actual native
+integration and visual evidence. Separately track final release pins, bundled installer/repair and
+clean-home install/routing acceptance. Offline checks and a pending child do not prove delivery.
+
 ## Shipped
 
 | Version | Theme | Date | Highlights |
