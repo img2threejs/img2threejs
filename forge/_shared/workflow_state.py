@@ -12,6 +12,7 @@ from typing import Any, Final
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from domains import DomainRegistryError, domain_profile  # noqa: E402
+from routing_release import MESSAGES, ROUTED_LIFECYCLE_ENABLED, ROUTING_ONLY  # noqa: E402
 from textured_profile import (  # noqa: E402
     DEFAULT_MAX_GENERATIONS,
     DELIVER_STEPS,
@@ -282,6 +283,7 @@ def attach_lifecycle_steps(state: dict[str, Any]) -> None:
 
     Existing workspaces are never migrated implicitly. Native child workflows
     without sculpt pass rows receive setup strategy and terminal quality gates.
+    Their integrated lifecycle commands are disabled in the routing-only release.
     """
     child = state.get("routeChild")
     if (type(child) is not dict or type(child.get("revision")) is not int
@@ -295,13 +297,15 @@ def attach_lifecycle_steps(state: dict[str, Any]) -> None:
     def insert(step_id, command, scope, anchor):
         at = next(index for index, row in enumerate(rows) if row["id"] == anchor)
         rows.insert(at, _step(step_id, command, scope=scope))
-    child_state = f".img2threejs/objects/{child['objectId']}/rev-{child['revision']}/state.json"
-    command = (
-        "python3 forge/decision.py {command} --workspace <parent-workspace> --run-id "
-        + shlex.quote(child["runId"]) + " --child-state " + shlex.quote(child_state)
-        + " --request <request.json> --policy-module <host-policy.py> --policy-sha256 <host-approved-sha256>"
-        + " --harness-root <host-harness> --harness-sha <host-commit>"
-        + " --harness-executable <host-launcher> --harness-sha256 <host-launcher-sha256>")
+    command = MESSAGES[ROUTING_ONLY]
+    if ROUTED_LIFECYCLE_ENABLED:
+        child_state = f".img2threejs/objects/{child['objectId']}/rev-{child['revision']}/state.json"
+        command = (
+            "python3 forge/decision.py {command} --workspace <parent-workspace> --run-id "
+            + shlex.quote(child["runId"]) + " --child-state " + shlex.quote(child_state)
+            + " --request <request.json> --policy-module <host-policy.py> --policy-sha256 <host-approved-sha256>"
+            + " --harness-root <host-harness> --harness-sha <host-commit>"
+            + " --harness-executable <host-launcher> --harness-sha256 <host-launcher-sha256>")
     insert("strategy-spec", command.replace("{command}", "strategy-spec"), "setup", setup_anchor)
     if "build-current-pass" in ids:
         insert("strategy-build", command.replace("{command}", "strategy-build"), "pass", "build-current-pass")
@@ -613,6 +617,8 @@ def status_payload(state: dict[str, Any]) -> dict[str, Any]:
     visible_scopes = {"setup", "final", "rig"}
     if current_pass != "complete":
         visible_scopes.add("pass")
+    can_suggest = ((ROUTED_LIFECYCLE_ENABLED or state.get("routeChild") is None)
+                   and state["status"] == "active" and entry is not None)
     payload = {
         "status": state["status"],
         "currentStep": state["currentStep"],
@@ -623,7 +629,7 @@ def status_payload(state: dict[str, Any]) -> dict[str, Any]:
             "totalCount": loops["total"],
             "maxTotal": loops["maxTotal"],
         },
-        "nextCommand": None if state["status"] != "active" or entry is None else _format_command(state, entry),
+        "nextCommand": _format_command(state, entry) if can_suggest else None,
         "stopReason": state.get("stopReason") or None,
         "pending": [
             entry["id"]

@@ -20,8 +20,9 @@ release ends at a decided route and pending child states; integrated lifecycle a
 outage fallback are refused. Textured model answers use their separate live
 run/reference/generation/model authority and immutable, fresh pipeline bindings.
 CS2 uses the paired 0.3.0 immutable request ABI with context-bound per-run selection, strict
-replay envelopes and separate host-approved non-routed evidence receipts. Generic gate PASS
-remains mechanical-only; routed source/held-verifier/semantic requirements are unchanged.
+replay envelopes and non-authorizing evidence checks at the library level; the CS2 evidence CLI
+is disabled in this release. Generic gate PASS remains mechanical-only; routed source,
+held-verifier and semantic requirements are unchanged.
 Future lifecycle release gates include independently reviewed production policies, actual native
 integration and visual evidence. Separately track final release pins, bundled installer/repair and
 clean-home install/routing acceptance. Offline checks and a pending child do not prove delivery.

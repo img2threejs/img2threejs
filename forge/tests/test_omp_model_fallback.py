@@ -194,7 +194,7 @@ print(json.dumps(EVENT))
                 TYPESAFE_API_KEY="fixture-not-a-key", PI_INTENT_PROMPT="PRIVATE_APPEND_SENTINEL",
                 IMG2_FALLBACK_SUPERVISED="1")
             # An inherited flag on a nonleader cannot join the caller's group.
-            with patch("forge.omp_model_fallback.subprocess.Popen") as launch:
+            with patch("subprocess.Popen") as launch:
                 with self.assertRaisesRegex(DecisionError, "fallback-disabled"):
                     run(self.context, environment=environment)
             launch.assert_not_called()
@@ -438,7 +438,7 @@ print(json.dumps(EVENT))
                     path.symlink_to(target)
                 environment = {IMAGE_MANIFEST_ENV: str(path), IMAGE_MANIFEST_SHA_ENV: manifest_sha}
                 with patch("forge.omp_model_fallback.Path.cwd", return_value=root), \
-                        patch("forge.omp_model_fallback.subprocess.Popen") as launch:
+                        patch("subprocess.Popen") as launch:
                     with self.assertRaises(DecisionError):
                         _attachments(projected, environment, output, deadline=time.monotonic() + 55)
                 launch.assert_not_called()
@@ -475,31 +475,14 @@ print(json.dumps(EVENT))
             executable.chmod(0o700)
             environment = {IMAGE_MANIFEST_ENV: str(path), IMAGE_MANIFEST_SHA_ENV: hashlib.sha256(raw).hexdigest(),
                 "IMG2_FALLBACK_OMP": str(executable), "IMG2_FALLBACK_MODEL": "fixture-provider/fixture-model"}
-            now, scratches = [100.0], []
-            real_decode = omp_fallback._image_suffix
-            real_directory = tempfile.TemporaryDirectory
-
-            def decode_image(raw):
-                suffix = real_decode(raw)
-                now[0] += 2
-                return suffix
-
-            def scratch_directory(**kwargs):
-                directory = real_directory(**kwargs)
-                scratches.append(Path(directory.name))
-                return directory
-
-            with patch("forge.omp_model_fallback.TIMEOUT", 1), \
-                    patch("forge.omp_model_fallback.time.monotonic", side_effect=lambda: now[0]), \
-                    patch("forge.omp_model_fallback.Path.cwd", return_value=root), \
-                    patch("forge.omp_model_fallback._image_suffix", side_effect=decode_image), \
-                    patch("forge.omp_model_fallback.tempfile.TemporaryDirectory", side_effect=scratch_directory), \
-                    patch("forge.omp_model_fallback.subprocess.Popen") as launch:
+            with patch("forge.omp_model_fallback._image_suffix") as decode, \
+                    patch("tempfile.TemporaryDirectory") as scratch, patch("subprocess.Popen") as launch:
                 with self.assertRaises(DecisionError) as caught:
                     run(projected, environment=environment)
             self.assertEqual(caught.exception.reason_code, "fallback-disabled")
             launch.assert_not_called()
-            self.assertEqual(scratches, [])
+            decode.assert_not_called()
+            scratch.assert_not_called()
 
     def test_expiry_before_version_and_after_version_pin_blocks_next_launch(self):
         for phase in ("overlay", "version-pin"):
@@ -513,40 +496,16 @@ print(json.dumps(EVENT))
                     "if sys.argv[1:]==['--version']:\n print('omp/19.0.1');sys.exit(0)\n"
                     "raise AssertionError('model launched after expiry')\n")
                 executable.chmod(0o700)
-                now, scratches, hashes = [100.0], [], [0]
-                real_file = omp_fallback._file
-                real_write = Path.write_text
-                real_directory = tempfile.TemporaryDirectory
-
-                def read_file(*args, **kwargs):
-                    result = real_file(*args, **kwargs)
-                    hashes[0] += 1
-                    if phase == "version-pin" and hashes[0] == 2:
-                        now[0] += 2
-                    return result
-
-                def write_text(target, *args, **kwargs):
-                    result = real_write(target, *args, **kwargs)
-                    if phase == "overlay" and target.name == "isolation.json":
-                        now[0] += 2
-                    return result
-
-                def scratch_directory(**kwargs):
-                    directory = real_directory(**kwargs)
-                    scratches.append(Path(directory.name))
-                    return directory
-
-                with patch("forge.omp_model_fallback.TIMEOUT", 1), \
-                        patch("forge.omp_model_fallback.time.monotonic", side_effect=lambda: now[0]), \
-                        patch("forge.omp_model_fallback._file", side_effect=read_file), \
-                        patch.object(Path, "write_text", write_text), \
-                        patch("forge.omp_model_fallback.tempfile.TemporaryDirectory", side_effect=scratch_directory):
+                with patch("forge.omp_model_fallback._file") as read, patch.object(Path, "write_text") as write, \
+                        patch("tempfile.TemporaryDirectory") as scratch:
                     with self.assertRaises(DecisionError) as caught:
                         run(self.context, environment={"IMG2_FALLBACK_OMP": str(executable),
                             "IMG2_FALLBACK_MODEL": "fixture-provider/fixture-model"})
                 self.assertEqual(caught.exception.reason_code, "fallback-disabled")
                 self.assertFalse(marker.exists())
-                self.assertEqual((scratches, hashes), ([], [0]))
+                read.assert_not_called()
+                write.assert_not_called()
+                scratch.assert_not_called()
 
     def test_outer_timeout_kills_supervised_version_model_and_descendants(self):
         # Benign local executables exercise real PIDs/PGIDs; no model/provider.

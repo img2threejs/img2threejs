@@ -50,8 +50,10 @@ botanical/mechanical parts, and stylized reconstructions.
 Read [`grimoire/intake/routing.md`](grimoire/intake/routing.md) before routing or reporting results.
 This release supports deciding routes and creating pending children with approved harness pins only.
 Integrated build strategy, review, repair and completion are unsupported in this release (routing
-only), including with policy flags or explicit Jev; `decision.py`, `terminal.py` and
-`route.py --complete-child` return `routing-only` (exit 3). Do not request Jev login for these commands.
+only), including with policy flags or explicit Jev; `decision.py`, `terminal.py`,
+`cs2_evidence.py` and `route.py --complete-child` return `routing-only` (exit 3).
+Do not request Jev login for these commands. Use `forge/next.py --state <child-state>` for
+read-only checklist status. Standalone textured `likeness.py` retains its own consent path.
 Executable outage fallback is disabled; reject both fallback flags and do not use the OMP adapter.
 Do not report a decided route or pending child as a deliverable. Never downgrade 3D to 2D.
 

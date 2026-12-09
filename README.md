@@ -245,9 +245,9 @@ the standalone OMP fallback adapter also refuses.
 
 CS2 0.3.0 uses a paired, incompatible `--terminal-request` gate ABI. Core binds an immutable
 per-run descriptor into the authenticated review; the global locator is discovery only.
-`forge/cs2_evidence.py prepare|consult` supports explicitly host-approved non-routed evidence,
-with a real review journal and an external pinned policy. Its receipts are always evidence-only,
-not routed completion or standalone terminal acceptance. See [the CS2 protocol](docs/PLUGINS.md#cs2-run-request-protocol).
+`forge/cs2_evidence.py prepare|consult` returns `routing-only` before policy loading or capture.
+The retained [CS2 evidence protocol](docs/PLUGINS.md#cs2-run-request-protocol) is not a supported
+CLI workflow or a terminal acceptance path in this release.
 
 Observed evidence is narrow: actual Chrome scene placement/composition/measurement and CS2
 capture/replay fixtures, a bpy interior geometry audit with four views, 925 character pose vertex
@@ -454,9 +454,11 @@ python3 forge/route.py --workspace WS --run-id RUN --image ref.png --objects obj
   --model-answers answers.json --create-children "${PINS[@]}"
 ```
 
-`decision.py`, `terminal.py` and `route.py --complete-child` return exit 3 with
-`status: unsupported` and `reasonCode: routing-only`, even when invoked directly through
-`img2 core-run` with policy flags. Do not treat a pending child as a build or a deliverable.
+`decision.py`, `terminal.py`, `cs2_evidence.py` and `route.py --complete-child` return exit 3
+with `status: unsupported` and `reasonCode: routing-only`, even through `img2 core-run` with
+policy flags. Run `forge/next.py --state <child-state>` to inspect a pending checklist without
+changing it. A pending child is not a build or a deliverable. Standalone textured `likeness.py`
+is separate; its explicit Jev path still requires the existing image-disclosure and paid-call consent.
 
 ### Optional reference-fidelity tooling
 

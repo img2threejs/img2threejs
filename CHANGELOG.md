@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Refuse integrated build, consultation and completion (`routing-only`, exit 3) before work,
   disclosure or policy loading, including with explicit Jev and through direct core entrypoints.
   No production lifecycle policy ships. Explicit Jev routing still requires its separate paid consent.
+  Pending child checklist status remains read-only through `next.py --state`.
 - Refuse executable outage fallback at CLI ingress, shared dispatch and the standalone OMP adapter
   (`fallback-disabled`). Neither outage nor Jev consent authorizes another image recipient.
 - Label default-host usage in questions and CLI receipt exports: `0/0` is unavailable/unverified;
@@ -36,8 +37,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   remain in place; no time- or modification-based trust cache is introduced.
 - Pair the CS2 0.3.0 immutable run-request gate ABI with authenticated context/run/report bindings;
   reject incompatible gates and authorizing or mismatched replay envelopes. Global selection is
-  discovery only. Add explicitly host-approved non-routed evidence preparation/review, with actual
-  controller-journal checks and non-authorizing receipts; no standalone terminal acceptance is implied.
+  discovery only. Keep non-routed CS2 evidence protocol checks and non-authorizing receipts at the
+  library level; `cs2_evidence.py prepare|consult` refuses before policy loading, capture or consultation.
   The required CI fixture is the exact published CS2 `edec2d3afcf9b4d63376ef63938d5727ea1baa20`,
   not a final release-lock update. Native source/classification/calibration and semantic approval remain separate.
 - Render embedded GLB textures in delivered-model captures by allowing only the required blob

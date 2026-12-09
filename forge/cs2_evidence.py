@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare or consult explicitly host-approved, non-authorizing CS2 evidence.
-
-The policy is external SHA256-pinned trusted Python code, never workspace JSON.
-Neither this command nor a mechanical gate PASS completes a routed child.
-"""
+"""CS2 evidence preparation and consultation (disabled in the routing-only release)."""
 import argparse
 import json
 from pathlib import Path
@@ -19,6 +15,7 @@ from host_policy import pinned_policy_module
 from jev_provider_factory import JevProviderFactory
 from route_parent import ParentError
 from route_no_account import RoutingNoAccount
+from routing_release import ROUTED_LIFECYCLE_ENABLED, ROUTING_ONLY, refuse
 from stage0_route.discovery import read_only_probes
 from stage0_route.model_decider import ModelDecider
 import route
@@ -43,12 +40,12 @@ def load_policy(path, digest, *, workspace, run_id, plugin_root, harness_root=No
 def build_parser():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("prepare", "consult"))
-    parser.add_argument("--workspace", type=Path, required=True)
-    parser.add_argument("--run-id", required=True)
-    parser.add_argument("--object-id", required=True)
-    parser.add_argument("--plugin-root", type=Path, required=True)
-    parser.add_argument("--policy-module", type=Path, required=True)
-    parser.add_argument("--policy-sha256", required=True)
+    parser.add_argument("--workspace", type=Path)
+    parser.add_argument("--run-id")
+    parser.add_argument("--object-id")
+    parser.add_argument("--plugin-root", type=Path)
+    parser.add_argument("--policy-module", type=Path)
+    parser.add_argument("--policy-sha256")
     parser.add_argument("--context")
     parser.add_argument("--context-sha256")
     parser.add_argument("--harness-root", type=Path)
@@ -64,6 +61,11 @@ def build_parser():
 def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
+    if not ROUTED_LIFECYCLE_ENABLED:
+        return refuse(ROUTING_ONLY, kind="img2.cs2-evidence-command", version=1, terminalAuthority=False)
+    if not all((args.workspace, args.run_id, args.object_id, args.plugin_root,
+                args.policy_module, args.policy_sha256)):
+        parser.error("CS2 evidence requires workspace, run, object, plugin and both policy pins")
     if args.command == "consult" and not all((args.context, args.context_sha256,
             args.harness_root, args.harness_sha, args.harness_executable, args.harness_sha256)):
         parser.error("consult requires the prepared context binding and all four harness pins")

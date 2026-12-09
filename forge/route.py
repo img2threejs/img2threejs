@@ -53,8 +53,8 @@ from stage0_route.discovery import (EDGES, read_only_probes, character_bpy_probe
 from stage0_route.discovery import interior_bpy_probe
 from child_environment import child_environment
 from stage0_route.fallback import fallback_decisions
-from routing_release import (FALLBACK_DISABLED, HOST_SPEND_CAP_UNAVAILABLE, ROUTING_ONLY,
-                             add_fallback_flags, fallback_requested, refuse)
+from routing_release import (FALLBACK_DISABLED, HOST_SPEND_CAP_UNAVAILABLE, ROUTED_LIFECYCLE_ENABLED,
+                             ROUTING_ONLY, add_fallback_flags, fallback_requested, refuse)
 from host_policy import pinned_policy_module
 from route_no_account import RoutingNoAccount, attest
 from stage0_route.model_decider import HOST_USAGE_NOTE, ModelDecider
@@ -736,7 +736,8 @@ def main(argv=None):
     envelope = {"kind": "img2.route-command", "version": 1, "mode": "decision-only"}
     if fallback_requested(args):
         return refuse(FALLBACK_DISABLED, **envelope)
-    if args.complete_child is not None:
+    completing = args.complete_child is not None
+    if completing and not ROUTED_LIFECYCLE_ENABLED:
         return refuse(ROUTING_ONLY, terminalStatus="incomplete", **envelope)
     if args.require_enforceable_spend_cap:
         return refuse(HOST_SPEND_CAP_UNAVAILABLE, **envelope)
@@ -767,6 +768,8 @@ def main(argv=None):
         parser.error("questions requires the model decider")
     if args.command == "questions" and args.create_children:
         parser.error("questions does not initialize children")
+    if args.command == "questions" and completing:
+        parser.error("questions does not complete children")
     if args.accept_image_disclosure or args.expires_in != 1800 or args.purpose:
         parser.error("disclosure/expiry/purpose flags apply only to the user attestation command")
     if (args.model_id is not None or args.token_budget is not None) and not host_model:
@@ -776,18 +779,33 @@ def main(argv=None):
     if (args.second_objects is None) != (args.second_objects_sha256 is None):
         parser.error("--second-objects and --second-objects-sha256 must be supplied together")
     if args.second_objects is not None:
-        if args.expected_output != "3d":
+        if completing or args.expected_output != "3d":
             parser.error("second-proposal data applies only to 3D routing")
         if _HEX.fullmatch(args.second_objects_sha256) is None:
             parser.error("--second-objects-sha256 must be 64 lowercase hex characters")
-    if args.policy_module is not None or args.policy_sha256 is not None or args.decision_ref is not None:
-        parser.error("--policy-module, --policy-sha256 and --decision-ref are only for --complete-child")
-    if args.image is None:
-        parser.error("--image is required for routing")
-    if args.expected_output == "3d" and args.objects is None:
-        parser.error("--objects is required for --expected-output 3d")
+    if completing:
+        if (args.create_children or not args.decision_ref or (args.image and not args.no_jev_account)
+                or args.objects or args.intent or args.explicit_route):
+            parser.error("--complete-child requires --decision-ref and excludes routing and creation options")
+        if args.no_jev_account and not args.image:
+            parser.error("no-account child completion requires the attested --image")
+        if host_model:
+            parser.error("host routing authority cannot complete children; select an explicit lifecycle decider")
+        if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,159}", args.complete_child) is None:
+            parser.error("--complete-child must be a valid object ID")
+        if (args.policy_module is None) != (args.policy_sha256 is None):
+            parser.error("--policy-module and --policy-sha256 must be supplied together")
+        if args.policy_sha256 is not None and _HEX.fullmatch(args.policy_sha256) is None:
+            parser.error("--policy-sha256 must be 64 lowercase hex characters")
+    else:
+        if args.policy_module is not None or args.policy_sha256 is not None or args.decision_ref is not None:
+            parser.error("--policy-module, --policy-sha256 and --decision-ref are only for --complete-child")
+        if args.image is None:
+            parser.error("--image is required for routing")
+        if args.expected_output == "3d" and args.objects is None:
+            parser.error("--objects is required for --expected-output 3d")
     pins = (args.harness_root, args.harness_sha, args.harness_executable, args.harness_sha256)
-    if args.create_children and any(value is None for value in pins):
+    if (args.create_children or completing) and any(value is None for value in pins):
         parser.error("child operations require --harness-root, --harness-sha, --harness-executable and --harness-sha256")
     if any(value is not None for value in pins) and any(value is None for value in pins):
         parser.error("harness approval requires all four --harness-* pins")
@@ -798,12 +816,15 @@ def main(argv=None):
         if args.create_children and ((workspace / ".img2threejs/state.json").exists()
                                     or (workspace / ".img2threejs/state.json").is_symlink()):
             _fail("existing-parent-preserved")
-        _file(workspace, args.image, maximum=64 * 1024 * 1024)
-        objects = _json(_file(workspace, args.objects, maximum=256 * 1024, capture=True)) if args.objects else None
-        if args.second_objects is not None:
-            second_proposals, second_proposal_binding = _recorded_second_proposals(
-                workspace, args.second_objects, args.second_objects_sha256,
-                image=args.image, objects=objects)
+        if completing:
+            result = _load_decision(workspace, args.decision_ref, args.run_id)
+        else:
+            _file(workspace, args.image, maximum=64 * 1024 * 1024)
+            objects = _json(_file(workspace, args.objects, maximum=256 * 1024, capture=True)) if args.objects else None
+            if args.second_objects is not None:
+                second_proposals, second_proposal_binding = _recorded_second_proposals(
+                    workspace, args.second_objects, args.second_objects_sha256,
+                    image=args.image, objects=objects)
         release = _approved_lock() if args.decider == "jev" else None
         if host_model:
             request = {"expectedOutput": args.expected_output, "intent": args.intent,
@@ -825,7 +846,7 @@ def main(argv=None):
             discovery.runner = harness.runner
         if host_model or args.no_jev_account:
             factory = ModelDecider(controller, consent, args.model_answers)
-        else:
+        elif not completing:
             factory = JevProviderFactory(discovery, approved_release=release, run_id=args.run_id,
                                          consent=consent, python_executable=consent.executable)
         router_kwargs = {"requested_model": consent.model_id} if host_model or args.no_jev_account else {}
@@ -833,13 +854,24 @@ def main(argv=None):
                         consent=consent, provider_factory=factory,
                         second_proposals=second_proposals, second_proposal_binding=second_proposal_binding,
                         **router_kwargs)
-        result = router.route(image=args.image, objects=objects, expected_output=args.expected_output,
-                              intent=args.intent, explicit_route=args.explicit_route)
-        value = _output(reason=consent.last_failure, result=result)
-        usage_rows = router.host_usage if host_model else []
-        decisions = fallback_decisions(workspace, result.get("decision"), attempted=False)
-        if decisions:
-            value["fallbackDecisions"] = decisions
+        if completing:
+            discovery.enumerate()
+            policies = None if args.policy_module is None else load_route_policies(
+                args.policy_module, args.policy_sha256, workspace=workspace, run_id=args.run_id,
+                excluded_roots=route_policy_roots(discovery, harness))
+            parent = _complete_child(router, result, harness, consent, args.complete_child, policies=policies)
+            value = _output(result=result)
+            value.update(mode="child-completed", status="child-completed",
+                         childObjectId=args.complete_child, parentStatePath=".img2threejs/state.json",
+                         parentStatus=parent["status"])
+        else:
+            result = router.route(image=args.image, objects=objects, expected_output=args.expected_output,
+                                  intent=args.intent, explicit_route=args.explicit_route)
+            value = _output(reason=consent.last_failure, result=result)
+            usage_rows = router.host_usage if host_model else []
+            decisions = fallback_decisions(workspace, result.get("decision"), attempted=False)
+            if decisions:
+                value["fallbackDecisions"] = decisions
         if args.create_children and value["status"] == "decided":
             parent = _create_children(router, result, harness, consent)
             value.update(status="children-initialized", childrenCreated=True,
@@ -861,13 +893,15 @@ def main(argv=None):
             if host_model and router is not None and reason == "model-answers-required":
                 # Only the ordinary pending path keeps earlier validated receipts; any other error shows none.
                 usage_rows = router.host_usage
+    completed_host = (completing and value["status"] == "child-completed" and _model_decided(result)
+                      and result["decision"].get("decisionMode") == "host-model")
     if host_model or args.no_jev_account:
         if value.get("requestedCommand") in {"img2-jev login", "img2-jev consent authorize-decisions"}:
             value.pop("requestedCommand")
             value.pop("requiredFlags", None)
             value.pop("purposes", None)
         value["decisionMode"] = "host-model-pending" if host_model else "no-jev-account-pending"
-        if (consent is not None and value["status"] in {"decided", "children-initialized"}
+        if (consent is not None and value["status"] in {"decided", "children-initialized", "child-completed"}
                 and _model_decided(result)):
             try:
                 # Re-read at output time: a mid-run revoke or replacement must not leave a stale id behind.
@@ -878,19 +912,27 @@ def main(argv=None):
                 value["decisionMode"] = "host-model-pending" if host_model else "no-jev-account-pending"
                 usage_rows = []
             else:
-                value.update(metadata)
+                if completed_host and args.no_jev_account:
+                    value["lifecycleAuthority"] = metadata
+                else:
+                    value.update(metadata)
                 if host_model:
                     value["decider"] = "model:" + consent.model_id
-    if args.create_children:
+    if completed_host and value["status"] == "child-completed":
+        decision = result["decision"]  # Original routing proof was verified by completion.
+        value.update({key: decision[key] for key in ("decisionMode", "authorizationId", "presentedAsJev",
+                                                     "modelId", "routingPolicyVersion", "allowedPurposes")})
+        value["decider"] = "model:" + decision["modelId"]
+    if args.create_children or completing:
         value.update(terminalStatus="incomplete", terminalAcceptance=False, deliverable=False)
-        if value.setdefault("childrenCreated", False):
+        if args.create_children and value.setdefault("childrenCreated", False):
             value["mode"] = "children-initialized"
     if usage_rows:
         value["hostUsage"] = usage_rows
         value["hostSpendCapEnforced"] = False
         value["hostUsageNote"] = HOST_USAGE_NOTE
     print(json.dumps(value, sort_keys=True))
-    return 0 if value["status"] in {"decided", "questions-ready", "children-initialized"} else 3
+    return 0 if value["status"] in {"decided", "questions-ready", "children-initialized", "child-completed"} else 3
 
 
 if __name__ == "__main__":

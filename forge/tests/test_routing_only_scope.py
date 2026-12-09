@@ -6,6 +6,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
+
+from forge import cs2_evidence
 
 import test_host_model_routing as host
 
@@ -25,8 +28,8 @@ class RoutingOnlyScopeTests(unittest.TestCase):
         policy = root / "policy.py"
         policy.write_text(f"from pathlib import Path\nPath({str(self.marker)!r}).touch()\n")
         self.pins = ["--policy-module", str(policy), "--policy-sha256", hashlib.sha256(policy.read_bytes()).hexdigest(),
-                     "--harness-root", str(root), "--harness-sha", "a" * 40,
-                     "--harness-executable", str(root / "img2.mjs"), "--harness-sha256", "b" * 64]
+                     "--harness-root", str(root / "harness"), "--harness-sha", "a" * 40,
+                     "--harness-executable", str(root / "harness/img2.mjs"), "--harness-sha256", "b" * 64]
         (self.workspace / "request.json").write_text("{}")
         self.env = {"HOME": str(root), "IMG2_HOME": str(root / "img2"), "PATH": str(root)}
         self.before = self.snapshot()
@@ -71,6 +74,40 @@ class RoutingOnlyScopeTests(unittest.TestCase):
                 with self.subTest(command=command, mode=mode):
                     self.refuse("terminal.py", command, *self.base, "--object-id", self.child["objectId"],
                                 "--decision-ref", self.routed["decisionRef"], *mode, *self.pins)
+
+    def test_cs2_prepare_and_consult_refuse_before_loading_policy(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+
+        context = ["--context", "missing-context.json", "--context-sha256", "a" * 64]
+        for command in ("prepare", "consult"):
+            self.refuse("cs2_evidence.py", command)
+            for mode in ([], ["--no-jev-account", "--image", "ref.png", "--model-answers", "request.json"]):
+                with self.subTest(command=command, mode=mode):
+                    args = [command, *self.base, "--object-id", self.child["objectId"],
+                            "--plugin-root", str(self.workspace), *context, *self.pins, *mode]
+                    with patch.object(cs2_evidence, "load_policy", side_effect=AssertionError("loaded policy")) as load, \
+                            redirect_stdout(StringIO()) as output:
+                        code = cs2_evidence.main(args)
+                    load.assert_not_called()
+                    self.assertEqual((code, json.loads(output.getvalue())["reasonCode"]), (3, "routing-only"))
+                    self.refuse("cs2_evidence.py", *args)
+
+    def test_next_reports_pending_child_without_suggesting_work(self):
+        run = subprocess.run([sys.executable, "-I", "-B", str(host.FORGE / "next.py"),
+                              "--state", self.child["statePath"]], cwd=self.workspace, env=self.env,
+                             text=True, capture_output=True, timeout=10)
+        self.assertEqual((run.returncode, run.stderr), (0, ""), run)
+        self.assertIn("pending mandatory steps:", run.stdout)
+        self.assertIn("- strategy-spec", run.stdout)
+        self.assertIn("routing-only", run.stdout)
+        self.assertNotIn("next command:", run.stdout)
+        state = subprocess.run([sys.executable, "-I", "-B", str(host.FORGE / "state.py"),
+                                "status", "--state", self.child["statePath"], "--json"],
+                               cwd=self.workspace, env=self.env, text=True, capture_output=True, timeout=10)
+        self.assertEqual((state.returncode, state.stderr), (0, ""), state)
+        self.assertIsNone(json.loads(state.stdout)["nextCommand"])
+        self.assertEqual(self.snapshot(), self.before)
 
     def test_native_next_and_placement_cannot_start_integrated_work(self):
         self.refuse("next.py", "--state", self.child["statePath"], *self.pins[:4])

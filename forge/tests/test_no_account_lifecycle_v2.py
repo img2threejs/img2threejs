@@ -105,7 +105,7 @@ class NoAccountV2Tests(unittest.TestCase):
             controller.consume(*recorded[-1], consent=grant)
         self.assertEqual(caught.exception.reason_code, "attestation-revoked")
 
-    def test_workflow_cli_questions_selection_publication_and_revocation_share_authority(self):
+    def test_workflow_cli_refuses_attested_lifecycle(self):
         from contextlib import redirect_stdout
         import io
         from types import SimpleNamespace
@@ -137,6 +137,79 @@ class NoAccountV2Tests(unittest.TestCase):
             self.assertFalse({"decider", "questionsRef", "requestedCommand"} & value.keys())
         self.assertEqual({p.relative_to(case.workspace): p.read_bytes()
                           for p in case.workspace.rglob('*') if p.is_file()}, before)
+
+    def test_workflow_questions_selection_publication_and_revocation_share_authority(self):
+        from contextlib import redirect_stdout
+        from dataclasses import replace
+        from io import StringIO
+        from workflow_decisions import WorkflowDecisions
+        import test_workflow_decisions as workflow_fixtures
+
+        case = workflow_fixtures.WorkflowDecisionTests()
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        run_id = "workflow-fixture"
+        reference = case.request["bindings"][0]["path"]
+        self.case.typed(f"attest {run_id} {fixtures.MODEL}\n")
+        with redirect_stdout(StringIO()):
+            grant = authority.attest(case.workspace, run_id, model_id=fixtures.MODEL,
+                images=[reference], token_budget=256000, purposes=list(GROUPS))
+        policy = replace(case.policy, requested_model=fixtures.MODEL)
+
+        def invoke(request, answers=None):
+            consent = authority.RoutingNoAccount(case.workspace, run_id, reference)
+            controller = DecisionController(case.workspace, run_id, routing_authority=consent)
+            factory = ModelDecider(controller, consent, answers)
+            workflow = WorkflowDecisions(controller, case.state_path, policy, consent=consent,
+                provider_factory=factory, availability=lambda: self.fail("no Jev probe in primary model mode"))
+            return workflow.dispatch("strategy-spec", request), factory.pending
+
+        state_path = case.workspace / case.state_path
+        before = state_path.read_bytes()
+        pending, questions_ref = invoke(case.request)
+        self.assertNotIn("decider", pending)
+        self.assertNotIn("presentedAsJev", pending)
+        self.assertEqual(pending["record"]["reasonCode"], "model-answers-required")
+        self.assertIsNone(pending["record"]["model"])
+        self.assertEqual(state_path.read_bytes(), before)
+        question = json.loads((case.workspace / questions_ref["path"]).read_text())
+        self.assertEqual(question["attestationId"], grant["attestationId"])
+        advisory = case.factory.provider(question["state"])(question["state"])
+        advisory["model"] = fixtures.MODEL
+        answers = "answers.json"
+        (case.workspace / answers).write_text(json.dumps({
+            "kind": "img2.route-model-answers", "version": 1, "attestationId": grant["attestationId"],
+            "answers": [advisory]}))
+        selected, questions_ref = invoke(case.request, answers)
+        self.assertEqual(selected["action"], "selected", selected)
+        self.assertIsNone(questions_ref)
+        begun = dict(case.request, operation="begin", trialRevision=2)
+        started, _ = invoke(begun, answers)
+        self.assertEqual(started["application"]["status"], "pending")
+        output_binding = case.bind("spec", "candidates/rev-2/spec.json", started["spec"])
+        finished, _ = invoke(dict(begun, operation="finish", outputBinding=output_binding), answers)
+        self.assertEqual(finished["application"]["status"], "completed")
+        state = case.state()
+        self.assertEqual(state["decisionLifecycle"]["candidateRevision"], 2)
+        published = state["decisionRefs"][0]
+        self.assertEqual(published["record"], selected["record"])
+        self.assertEqual(published["record"]["decider"], "model:" + fixtures.MODEL)
+        self.assertIs(published["record"]["presentedAsJev"], False)
+        self.assertEqual(published["record"]["attestationId"], grant["attestationId"])
+        consent = authority.RoutingNoAccount(case.workspace, run_id, reference)
+        controller = DecisionController(case.workspace, run_id, routing_authority=consent)
+        with controller._locked():
+            _, journal_state = controller._load()
+        self.assertEqual(journal_state["runs"][run_id]["tokensReserved"], 0)
+
+        self.case.typed(f"revoke {run_id}\n")
+        with redirect_stdout(StringIO()):
+            authority.attest(case.workspace, run_id, model_id=None, images=[], token_budget=None, revoke=True)
+        with self.assertRaisesRegex(DecisionError, "attestation-revoked"):
+            invoke(case.request, answers)
+        with self.assertRaisesRegex(DecisionError, "attestation-revoked"):
+            controller.consume(published["record"], published["context"], consent=consent)
+        self.assertEqual(case.state(), state)
 
     def test_terminal_model_review_and_completion_keep_independent_native_gate_closed(self):
         from contextlib import redirect_stdout

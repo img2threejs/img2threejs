@@ -778,6 +778,11 @@ class CS2HostEvidenceTests(CS2ProtocolFixture):
 
     def test_real_evidence_cli_refuses_workspace_policy_without_executing_it(self):
         ref = self.put("candidate-policy.py", b'raise AssertionError("candidate policy must not execute")\n')
+        from forge.cs2_evidence import load_policy
+
+        with self.assertRaisesRegex(DecisionError, "policy-module-unsafe"):
+            load_policy(self.child / ref["path"], ref["sha256"], workspace=self.child,
+                        run_id="unit-run", plugin_root=self.plugin)
         before = self.controller.journal_path.read_bytes()
         command = [sys.executable, str(FORGE / "cs2_evidence.py"), "prepare",
             "--workspace", str(self.child), "--run-id", "unit-run", "--object-id", "subject",
@@ -788,7 +793,7 @@ class CS2HostEvidenceTests(CS2ProtocolFixture):
                  "PYTHONNOUSERSITE": "1"})
         self.assertEqual(result.returncode, 3, result.stderr)
         value = _decode(result.stdout)
-        self.assertEqual(value["reasonCode"], "policy-module-unsafe")
+        self.assertEqual(value["reasonCode"], "routing-only")
         self.assertIs(value["terminalAuthority"], False)
         self.assertIs(value["terminalAcceptance"], False)
         self.assertEqual(self.controller.journal_path.read_bytes(), before)

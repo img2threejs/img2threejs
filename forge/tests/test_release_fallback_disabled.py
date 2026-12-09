@@ -49,6 +49,15 @@ class ReleaseFallbackDisabledTests(unittest.TestCase):
         self.assertEqual(self.fixture.invocations(), [])
         self.assertEqual(list(self.root.glob("img2-fallback-*")), [])
 
+    def test_fallback_refusal_precedes_routing_only_completion(self):
+        result = self.invoke("route.py", ["--workspace", str(self.workspace), "--run-id", "run-1",
+                                          "--complete-child", "missing", "--fallback-command", str(self.path)])
+        self.assertEqual((result.returncode, result.stderr), (3, ""), result)
+        value = json.loads(result.stdout)
+        self.assertEqual(value["reasonCode"], "fallback-disabled", value)
+        self.assertFalse(value["executionAuthorized"])
+        self.assertEqual(self.fixture.invocations(), [])
+
     def test_shared_dispatch_refuses_before_consent_transport_and_scratch(self):
         context = self.fixture.context()
         controller = self.fixture.controller

@@ -3,10 +3,12 @@
 Read this before running `python3 forge/route.py` or reporting a route or pending child.
 **Routing-only release:** route decisions and pending child creation are supported. The historical
 lifecycle contracts below are reference only, not instructions to run integrated build or review.
-`decision.py`, `terminal.py`, routed `next.py`, placement commands and `route.py --complete-child`
-return `status: unsupported`, `reasonCode: routing-only`, exit 3 before work or disclosure.
-This includes direct `img2 core-run`, explicit Jev and caller-supplied policy. No production lifecycle
-policy ships. Standalone procedural and textured workflows are separate.
+`decision.py`, `terminal.py`, `cs2_evidence.py`, routed placement, routed `next.py` edits and
+`route.py --complete-child` return `status: unsupported`, `reasonCode: routing-only`, exit 3
+before work or disclosure, including direct `img2 core-run`, explicit Jev and caller-supplied
+policy. Use `forge/next.py --state <child-state>` to read a pending checklist without running or
+changing it. No production lifecycle policy ships. Standalone procedural and textured workflows
+are separate; textured `likeness.py` retains its existing explicit consent path.
 
 Routing decides which approved workflow should own each object in a reference image. It never
 builds a model and never accepts one.
@@ -105,9 +107,9 @@ Where each group is wired:
 | Group | Base-side entry | Command-line entry |
 |---|---|---|
 | `routing` | `Router` in `forge/stage0_route/route.py` | `python3 forge/route.py` |
-| `build-strategy` | `StrategyDecision`, `NativeStrategyDecision`, optional `BestOfN` | `python3 forge/decision.py strategy-spec` or `strategy-build` |
-| `quality-review` | `review_quality`; provider-specific terminal context/consumers | `python3 forge/decision.py quality` for pass review |
-| `repair` | `prepare_repair`, `begin_repair`, `finish_repair` | `python3 forge/decision.py repair` |
+| `build-strategy` | `StrategyDecision`, `NativeStrategyDecision`, optional `BestOfN` | `forge/decision.py strategy-spec` or `strategy-build` (disabled in this release) |
+| `quality-review` | `review_quality`; provider-specific terminal context/consumers | `forge/decision.py quality` (disabled in this release) |
+| `repair` | `prepare_repair`, `begin_repair`, `finish_repair` | `forge/decision.py repair` (disabled in this release) |
 
 `workflow_decisions.WorkflowDecisions` calls these actual adapters, not a generic consult that
 skips their preflight. New routed children receive the lifecycle steps through
@@ -486,11 +488,10 @@ is recorded. The journal includes `no-account-attested`, `no-account-selected` a
 Authority is re-read at consult, consume and verification: expiry, revocation, re-attestation,
 changed reference bytes or newly present Jev enrollment invalidate it, including cached receipts.
 Every deterministic eligibility/dependency/pin/output-kind veto and terminal gate still applies.
-This is a primary lifecycle decider, **not** the stricter outage fallback in section 6. Supply the same
-`--no-jev-account --image ref.png --model-answers answers.json` to `forge/decision.py` and
-`forge/terminal.py`; missing answers return each group's typed `questionsRef`. The same external
-policy/harness approvals remain required. `route.py --complete-child` uses the live grant plus
-attested `--image`, does not reroute or call a model, and still requires independent native authority.
+This is a user-attested primary decider, **not** the outage fallback in section 6. In this release
+the attestation supports routing, not the integrated lifecycle. `forge/decision.py`,
+`forge/terminal.py`, `forge/cs2_evidence.py` and `route.py --complete-child` refuse even when
+the caller supplies the live grant, the attested image, answers and external policy/harness pins.
 Textured likeness uses its separate question set but requires the same live v2 quality purpose;
 see [the textured contract](../../docs/TEXTURED.md#no-account-mode). It cannot replace Jev verdicts.
 

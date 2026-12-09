@@ -128,9 +128,9 @@ of mutable `IMG2_HOME`; missing/untrusted auth bytes or inaccessible credential 
 not as evidence of no account. Restore the pinned auth tooling or unlock storage before attesting.
 V1 grants authorize no v2 scope: personally re-attest with explicit `--purpose` flags. Original grant
 bytes and journal entries remain retained. Revocation, expiry, reference changes or re-attestation
-invalidate cached authority. Use the same `--no-jev-account --image ... --model-answers ...` with
-`forge/decision.py` / `forge/terminal.py`; `route.py --complete-child` needs the attested `--image`.
-Native policy pins, eligibility and independent terminal gates remain mandatory; there is no synthetic outage.
+invalidate cached authority. For the routed integration, use `--no-jev-account` for routing only.
+`forge/decision.py`, `forge/terminal.py`, `forge/cs2_evidence.py` and `route.py --complete-child`
+return `routing-only` (exit 3), even with the attested image, answers and external policy pins.
 The consent boundary is user-owned files plus an interactive action, not a sandbox against code
 running unrestricted as that same OS user. An agent must never attest on the user's behalf.
 This is exactly the limit of the existing `img2-jev consent authorize-decisions` command: a user

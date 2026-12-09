@@ -329,13 +329,17 @@ class NativeRouteTests(unittest.TestCase):
         result = subprocess.run([sys.executable, str(ROOT / "forge/next.py"), "--state", str(path)],
                                 capture_output=True, text=True, cwd=self.workspace)
         # Pre-plan rows pending: report only, no write, no spec synchronization.
-        self.assertEqual((result.returncode, json.loads(result.stdout)["reasonCode"]), (3, "routing-only"))
+        self.assertEqual((result.returncode, result.stderr), (0, ""), result)
+        self.assertIn("- native-plan-author", result.stdout)
+        self.assertIn("routing-only", result.stdout)
         self.assertEqual(path.read_bytes(), before)
         self.ready_child_state_done()
         before = path.read_bytes()
         result = subprocess.run([sys.executable, str(ROOT / "forge/next.py"), "--state", str(path)],
                                 capture_output=True, text=True, cwd=self.workspace)
-        self.assertEqual((result.returncode, json.loads(result.stdout)["reasonCode"]), (3, "routing-only"))
+        self.assertEqual((result.returncode, result.stderr), (0, ""), result)
+        self.assertIn("routing-only", result.stdout)
+        self.assertNotIn("next command:", result.stdout)
         self.assertEqual(path.read_bytes(), before)
         result = subprocess.run([sys.executable, str(ROOT / "forge/next.py"), "--state", str(path),
                                  str(self.workspace / "x.json")], capture_output=True, text=True)

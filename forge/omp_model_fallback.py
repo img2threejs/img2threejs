@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Disabled executable outage fallback entrypoint; never forwards model inputs."""
+"""Disabled outage fallback; retained protocol helpers are exercised offline only.
+
+Neither entrypoint reads inputs, builds a launch command, or starts a process.
+The helpers retain configuration, manifest and answer-validation coverage.
+"""
 from __future__ import annotations
 
 import hashlib
@@ -8,10 +12,7 @@ import os
 from pathlib import Path
 import re
 import stat
-import subprocess
 import sys
-import tempfile
-import time
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
@@ -23,19 +24,11 @@ from stage0_route.fallback import (_image_rows, _image_suffix, _check_deadline,
                                    MAX_IMAGE_BYTES, MAX_IMAGE_FILE,
                                    IMAGE_MANIFEST_ENV, IMAGE_MANIFEST_SHA_ENV)
 
-MAX_INPUT = 256 * 1024
-TIMEOUT = 55
-_FLAGS = ("--no-tools", "--no-extensions", "--no-skills", "--no-rules", "--no-session",
-          "--no-context-files", "--no-lsp", "--no-pty", "--no-title", "--offline",
-          "--system-prompt", "You answer bounded JSON decisions. No tools or filesystem access. Return only JSON.",
-          "--append-system-prompt", "Use only the supplied projected JSON decision data and explicitly attached bound images.",
-          "--no-prewalk", "--thinking", "off",
-          "--max-time", "50s", "--mode", "json", "-p")
-# OMP v19 has no --no-mcp switch: --no-tools disables builtins only.
-# These are every compiled MCP discovery source, not inference model providers.
+MAX_INPUT = 256 * 1024  # Bound for retained manifest validation.
+
+# Legacy configuration validation, not a list of live model providers.
 _DISCOVERY_DENY = ("native", "agent-plugins", "claude", "claude-plugins", "codex",
                    "cursor", "gemini", "opencode", "mcp-json", "omp-plugins", "vscode", "windsurf")
-_SUPPORTED_VERSION = "19.0.1"
 
 
 def _fail(reason):

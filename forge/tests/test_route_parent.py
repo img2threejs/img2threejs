@@ -716,8 +716,10 @@ class RouteParentTests(unittest.TestCase):
         before = child_path.read_bytes()
         child = subprocess.run(command, cwd=self.workspace, shell=True,
                                capture_output=True, text=True)
-        self.assertEqual(child.returncode, 3, child)
-        self.assertEqual(json.loads(child.stdout)["reasonCode"], "routing-only")
+        self.assertEqual(child.returncode, 0, child)
+        self.assertIn("pending mandatory steps:", child.stdout)
+        self.assertIn("routing-only", child.stdout)
+        self.assertNotIn("next command:", child.stdout)
         self.assertEqual(child_path.read_bytes(), before)
 
     def test_repeated_instances_share_one_child_and_exact_artifact_ownership(self):

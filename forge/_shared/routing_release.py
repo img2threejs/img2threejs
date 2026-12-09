@@ -1,6 +1,8 @@
 """Refusals for the routing-only integrated release."""
 import json
 
+# Release invariant, not a caller-controlled capability or policy flag.
+ROUTED_LIFECYCLE_ENABLED = False
 ROUTING_ONLY = "routing-only"
 FALLBACK_DISABLED = "fallback-disabled"
 HOST_SPEND_CAP_UNAVAILABLE = "host-spend-cap-unavailable"

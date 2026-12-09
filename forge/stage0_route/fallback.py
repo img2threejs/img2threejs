@@ -1,12 +1,9 @@
-"""Host-approved external model fallback for the standalone routing CLI.
+"""Historical outage transport, not a shipped CLI or controller path.
 
-``HostFallback`` is the callable ``DecisionController.consult(fallback=...)`` expects.
-It wraps ONE program the host named and pinned by exact SHA-256; it is never
-discovered, searched for on PATH, or chosen from workspace/model input. The
-controller alone decides whether a fallback may run: only after a journalled Jev
-outage, never after a Jev answer and never for unproven availability. Nothing here
-duplicates or weakens that gating, the advisory schema checks, the option and
-probability checks or the 0.82 floor, which stay in ``decision_control``.
+Core routing imports only ``fallback_decisions`` to display historical receipts.
+No production caller constructs ``HostFallback``; shared dispatch rejects every
+fallback callback before context or image access. The raw transport below is
+retained for existing offline pin, containment and historical-protocol tests.
 
 Protocol. The program is run with no arguments and no shell. Its stdin is the exact
 canonical JSON bytes of the path-stripped projected context the controller passed;

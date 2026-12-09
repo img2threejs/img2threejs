@@ -185,8 +185,9 @@ captures routed deliveries, verifies every gate-envelope binding and consumes th
 review. Plugin-owned `gate-review.json` is immutable; conflicting output refuses instead of overwriting.
 The gate envelope is `scope: mechanical-replay-only`, `terminalAuthority: false`, even on PASS.
 
-For a non-routed workspace, `forge/cs2_evidence.py prepare|consult` uses a separate
-`CS2EvidencePolicy` wrapping the full host-reviewed source/runtime admission. The
+`forge/cs2_evidence.py prepare|consult` returns `routing-only` in this release, even in a non-routed
+workspace. The library protocol below is reference only, not an operational CLI workflow. It uses
+a separate `CS2EvidencePolicy` wrapping the full host-reviewed source/runtime admission. The
 SHA256-pinned external policy module defines `build_cs2_evidence_policy(workspace, run_id)`;
 it must be outside the workspace, core, selected plugin and selected harness. It is trusted
 host Python code, including its ambient imports, not a sandbox or a source-approval inference.
