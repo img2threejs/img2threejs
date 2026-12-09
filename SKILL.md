@@ -21,22 +21,15 @@ Requirements (the textured path fails closed without them, it never fakes a mode
 - Jev: `img2-jev login` plus per-run consent (`jev.py consent authorize-decisions`). With no Jev account the
   host model answers the same typed questions, journalled `decider: model:<id>`, never presented as Jev.
 
-Host-agnostic: Hermes, Claude Code, Codex, OpenCode. Vision/browser means the host's image reader,
-browser MCP, project preview, or supplied screenshot.
+Use the host's image reader, browser MCP, project preview or supplied screenshot for visual checks.
 
-This file is the always-loaded router: it holds the order of operations and every hard rule as one
-line. The full contract behind each rule lives in the `grimoire/` or `docs/` file that rule names —
-read the named file at the moment you reach that stage, not before.
+Follow this router in order. Read each named `grimoire/` or `docs/` contract at its stage.
 
 ## Canonical shared checkout
 
-Keep one checkout of this repository and let every host enter it through a symlink, so the hosts
-execute the same code instead of drifting apart. `npx --yes img2threejs@latest install` does this
-for the hosts it detects (`hermes`, `claude`, `codex`, `opencode`); it refuses (exit 2) to replace a
-link it does not manage, so a hand-made link is never silently swapped for a release copy.
-**Hermes** reads skills per profile: also link `~/.hermes/profiles/<profile>/skills/img2threejs`
-(the installer writes only `~/.hermes/skills/`). Install, manual symlinks, and troubleshooting:
-[`docs/INSTALL.md`](docs/INSTALL.md).
+Use one checkout, symlinked into Hermes, Claude Code, Codex and OpenCode.
+`npx --yes img2threejs@latest install` links detected hosts and refuses unmanaged links (exit 2).
+For Hermes profile links, manual setup and troubleshooting, see [`docs/INSTALL.md`](docs/INSTALL.md).
 
 ## When To Use
 
