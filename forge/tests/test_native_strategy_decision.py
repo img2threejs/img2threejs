@@ -89,7 +89,7 @@ class NativeStrategyDecisionTests(unittest.TestCase):
         self.consent = lambda: copy.deepcopy(self.grant)
         self.provider = Mock(side_effect=self.advisory)
         self.fallback = Mock(side_effect=lambda context: self.advisory(context, model="host-model"))
-        self.options = {"provider": self.provider, "fallback": self.fallback,
+        self.options = {"provider": self.provider,
                         "availability": lambda: {"status": "present"}, "consent": self.consent,
                         "request_token_limit": 128}
         self.bind_authority()

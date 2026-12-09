@@ -18,7 +18,7 @@ _FORGE = str(Path(__file__).resolve().parents[1])
 if _FORGE not in sys.path:
     sys.path.insert(0, _FORGE)
 
-from _shared.decision_control import DecisionController, canonical_digest
+from _shared.decision_control import DecisionController, DecisionError, canonical_digest
 from stage4_review.quality_decision import review_quality
 
 
@@ -146,7 +146,7 @@ class QualityDecisionTests(unittest.TestCase):
                 "model": model, "answers": answers, "usage": {"input_tokens": 10, "output_tokens": 5}}
 
     def review(self, **overrides):
-        arguments = {"provider": self.provider, "fallback": self.fallback, "availability": self.availability,
+        arguments = {"provider": self.provider, "availability": self.availability,
                      "consent": self.consent, "request_token_limit": 128}
         arguments.update(overrides)
         return review_quality(self.controller, self.context, **arguments)
@@ -387,24 +387,20 @@ class QualityDecisionTests(unittest.TestCase):
         self.fallback.assert_not_called()
 
     def test_proven_unavailable_group_uses_identical_bound_model_evidence(self):
-        self.availability.return_value = {"status": "capability-unavailable"}
-        result = self.review()
-        self.assertEqual(result["action"], "continue")
-        self.assertEqual(result["decision"]["decider"], "model:host-model")
-        self.assertEqual(result["decision"]["unavailableReason"], "capability-unavailable")
-        self.provider.assert_not_called()
-        self.fallback.assert_called_once()
-        self.assertEqual(self.fallback.call_args.args[0]["requirements"], self.requirements)
-
-    def test_fallback_four_of_four_cannot_clear_independent_failure(self):
-        self.availability.return_value = {"status": "capability-unavailable"}
-        self.candidate["gateResults"][0]["status"] = "fail"
-        self.refresh()
-        result = self.review()
-        self.assertEqual(result["action"], "refine")
+        result = self.review(fallback=self.fallback, availability=lambda: {"status": "capability-unavailable"})
+        self.assertEqual((result["action"], result["reasonCode"]), ("request-input", "fallback-disabled"))
         self.assertFalse(result["deliverable"])
         self.provider.assert_not_called()
-        self.fallback.assert_called_once()
+        self.fallback.assert_not_called()
+
+    def test_fallback_four_of_four_cannot_clear_independent_failure(self):
+        self.candidate["gateResults"][0]["status"] = "fail"
+        self.refresh()
+        result = self.review(fallback=self.fallback, availability=lambda: {"status": "capability-unavailable"})
+        self.assertEqual((result["action"], result["reasonCode"]), ("request-input", "fallback-disabled"))
+        self.assertFalse(result["deliverable"])
+        self.provider.assert_not_called()
+        self.fallback.assert_not_called()
 
     def test_forbidden_admission_prevents_fallback_even_if_runtime_is_unavailable(self):
         self.availability.return_value = {"status": "not-installed"}

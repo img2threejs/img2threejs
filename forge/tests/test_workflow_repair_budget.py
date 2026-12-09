@@ -241,39 +241,18 @@ class WorkflowRepairBudgetTests(unittest.TestCase):
                 self.assert_lifecycle(state)
 
     def test_declined_jev_can_record_nonvisual_failure_and_repair_with_explicit_host(self):
-        self.grant.update(granted=False, purposes=[])
-        factory = self.factory
-        host_calls = []
-        class Host:
-            def __call__(self, projected):
-                raise AssertionError("fallback must bind its admitted context")
-            def bind_context(self, workspace, context):
-                def answer(projected):
-                    result = factory.provider(context)(projected)
-                    result["model"] = "offline-host-fixture"
-                    host_calls.append(projected["group"])
-                    return result
-                return answer
-        ordinary_workflow = self.workflow
-        def workflow(**kwargs):
-            value = ordinary_workflow(**kwargs)
-            value.provider_factory = None
-            value.fallback = Host()
-            return value
-        self.workflow = workflow
         self.initial_build()
         request, report = self.quality_request(4, forbidden=True)
-        before = list(host_calls)
         blocked = self.workflow().dispatch("quality", request)
         self.assertEqual(blocked["reasonCode"], "deterministic-hard-gate-failed")
-        self.assertEqual(host_calls, before)
         self.assertEqual(self.state()["currentStep"], "repair-decision")
-        self.repair(self.repair_request(request, report))
-        self.passing_review()
-        self.assertEqual(self.controller.correction_counts("case"), {"total": 1, "perPass": {"blockout": 1}})
-        self.assertTrue(all(item["record"]["decider"] == "model:offline-host-fixture"
-                            for item in self.state()["decisionRefs"]))
-        self.assert_lifecycle()
+        workflow = self.workflow()
+        workflow.fallback = Mock(side_effect=AssertionError("fallback cannot repair"))
+        before = self.controller.journal_path.read_bytes()
+        with self.assertRaisesRegex(DecisionError, "fallback-disabled"):
+            workflow.dispatch("repair", self.repair_request(request, report))
+        workflow.fallback.assert_not_called()
+        self.assertEqual(self.controller.journal_path.read_bytes(), before)
 
     def test_third_repair_can_be_reviewed_but_fourth_cannot_start(self):
         self.initial_build()
@@ -637,45 +616,24 @@ class WorkflowRepairBudgetTests(unittest.TestCase):
 
     def test_fallback_binds_full_context_only_when_selected(self):
         bound = []
-        factory = self.factory
         class BoundFallback:
             def __call__(self, projected):
                 raise AssertionError("unbound fallback dispatched")
             def bind_context(self, workspace, context):
-                bound.append((workspace, deepcopy(context)))
-                def answer(projected):
-                    self_test.assertTrue(all("path" not in item for item in projected["bindings"]))
-                    result = fixtures.FixtureFactory.provider(factory, context)(projected)
-                    result["model"] = "host-model"
-                    return result
-                return answer
-        self_test = self
+                bound.append(context)
         context = self.workflow()._context("build-strategy", self.request)
-        callbacks = {"consent": lambda: deepcopy(self.grant), "request_token_limit": 128,
-                     "fallback": BoundFallback()}
-        healthy = self.controller.consult(context, provider=self.factory.provider(context),
-            availability=lambda: {"status": "present"}, **callbacks)
-        self.assertEqual(healthy["status"], "answered")
+        for status in ("present", "not-installed"):
+            with self.subTest(status=status), self.assertRaisesRegex(DecisionError, "fallback-disabled"):
+                self.controller.consult(context, fallback=BoundFallback(), availability=lambda: {"status": status})
         self.assertEqual(bound, [])
-        context["subject"]["revision"] = 2
-        outage = self.controller.consult(context, availability=lambda: {"status": "not-installed"}, **callbacks)
-        self.assertEqual(outage["status"], "answered")
-        self.assertEqual(len(bound), 1)
-        self.assertEqual(bound[0], (self.workspace, context))
-        self.assertTrue(all("path" in item for item in bound[0][1]["bindings"]))
 
     def test_plain_mock_fallback_remains_callable_without_synthetic_binder(self):
         context = self.workflow()._context("build-strategy", self.request)
-        def answer(projected):
-            result = fixtures.FixtureFactory.provider(self.factory, context)(projected)
-            result["model"] = "host-model"
-            return result
-        fallback = Mock(side_effect=answer)
-        result = self.controller.consult(context, fallback=fallback,
-            consent=lambda: deepcopy(self.grant), availability=lambda: {"status": "not-installed"},
-            request_token_limit=128)
-        self.assertEqual(result["status"], "answered")
-        fallback.assert_called_once()
+        callback = Mock(side_effect=AssertionError("fallback dispatched"))
+        with self.assertRaisesRegex(DecisionError, "fallback-disabled"):
+            self.controller.consult(context, fallback=callback,
+                consent=lambda: deepcopy(self.grant), availability=lambda: {"status": "not-installed"})
+        callback.assert_not_called()
 
 
 if __name__ == "__main__":

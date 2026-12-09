@@ -52,25 +52,15 @@ class PlacementProducerNegatives(unittest.TestCase):
         records['size'] = controller.consult(contexts['size'],
             provider=lambda context:advisory(context,'jev-1.14.0'), availability=lambda:{'status':'present'},
             consent=consent, request_token_limit=128)
-        records['yaw'] = controller.consult(contexts['yaw'],
-            fallback=lambda context:advisory(context,'offline-host-fixture'),
-            availability=lambda:{'status':'not-installed'}, consent=consent, request_token_limit=128)
+        with self.assertRaisesRegex(DecisionError, "fallback-disabled"):
+            controller.consult(contexts['yaw'], fallback=lambda _: self.fail('fallback dispatched'),
+                availability=lambda: {'status': 'not-installed'}, consent=consent, request_token_limit=128)
+        outage = controller.consult(contexts['yaw'], availability=lambda: {'status': 'not-installed'},
+                                    consent=consent, request_token_limit=128)
+        self.assertEqual((outage['status'], outage['reasonCode']), ('unavailable', 'not-installed'))
         with controller.workspace_transaction(consent=consent) as verify:
-            for question in ('size','yaw'):
-                answer = consume_placement(verify, contexts[question], records[question])
-                context_ref = fixture.put('journal-' + question + '-context.json', contexts[question])
-                record_ref = fixture.put('journal-' + question + '-record.json', records[question])
-                answer['decisionEvidence'] = {'context':context_ref,'record':record_ref}
-                answer['sessionAtDecision'] = 'healthy' if question == 'size' else 'unavailable:not-installed'
-                if question == 'yaw':
-                    answer['unavailableReceipt'] = record_ref
-                row[question+'Answer'] = fixture.put('verified-' + question + '.json', answer)
-            fixture.placement['jevSession'] = 'unavailable:not-installed'
-            fixture.save_placement()
-            result = fixture.compose()
-        self.assertEqual(records['size']['decider'], 'jev:jev-1.14.0')
-        self.assertTrue(records['yaw']['decider'].startswith('model:'))
-        self.assertFalse(result['deliverable'])
+            answer = consume_placement(verify, contexts['size'], records['size'])
+            self.assertEqual(answer['decider'], 'jev:jev-1.14.0')
 
     def test_json_decider_is_not_a_placement_authority(self):
         with tempfile.TemporaryDirectory() as root:

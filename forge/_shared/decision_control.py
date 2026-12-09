@@ -25,6 +25,11 @@ import time
 from contextlib import contextmanager
 from types import MappingProxyType
 
+if __package__:
+    from .routing_release import FALLBACK_DISABLED
+else:
+    from routing_release import FALLBACK_DISABLED
+
 
 GROUPS = {
     "routing": ("img2.route-context", "route-questions-v3"),
@@ -1512,7 +1517,9 @@ class DecisionController:
         It seals dispatch ordering and links live verified results in the journal;
         it is never projected to providers or included in their request digest.
         """
-        arguments = {"provider": provider, "fallback": fallback, "availability": availability,
+        if fallback is not None:
+            _fail(FALLBACK_DISABLED)
+        arguments = {"provider": provider, "availability": availability,
                      "consent": consent, "request_token_limit": request_token_limit}
         if route_round is None:
             if type(context) is dict and context.get("group") == "routing":
@@ -1557,12 +1564,12 @@ class DecisionController:
                 self._commit(entries, "route-round-linked", link)
         return record
 
-    def _consult(self, context, *, provider=None, fallback=None, availability=None, consent=None,
+    def _consult(self, context, *, provider=None, availability=None, consent=None,
                 request_token_limit=DEFAULT_REQUEST_TOKEN_LIMIT):
-        """Consult Jev first, journal proven outages, and constrain optional fallback.
+        """Consult the primary provider or record why it is unavailable.
 
         Callbacks receive a detached projection with no local paths. Login and
-        missing probes suspend; valid uncertainty never activates fallback.
+        missing probes suspend; outage never selects another recipient.
         ``request_token_limit`` is a trusted adapter's verified positive upper
         bound, never a field read from model-supplied observations. Unaccounted
         sends retain their reservations across crashes and group switches.
@@ -1614,8 +1621,8 @@ class DecisionController:
                     "status": "availability-unproven",
                 })
                 return self._record(entries, context, projected, grant, "request-input", "availability-unproven")
-            same_request = (current and current["contextDigest"] == canonical_digest(context)
-                            and current["consent"] == grant)
+            same_request = (current and "unavailableReason" not in current
+                            and current["contextDigest"] == canonical_digest(context) and current["consent"] == grant)
             from jev_provider_factory import JevProviderCallback
             trusted_jev = type(provider) is JevProviderCallback
             if (same_request and current["model"] is not None
@@ -1710,32 +1717,7 @@ class DecisionController:
                                     attempt_id=active_attempt)
             if reason not in _UNAVAILABLE | _REQUEST_FAILURES:
                 _fail("fallback-unproven")
-            if not callable(fallback):
-                return self._record(entries, context, projected, grant, "unavailable", reason, attempt_id=active_attempt)
-            self._commit(entries, "probe", {"group": context["group"], "contextDigest": canonical_digest(context),
-                         "status": "unavailable", "reasonCode": reason, "fallbackAuthorized": True})
-            fallback_id = canonical_digest(dict(identity, decider="model", unavailableReason=reason))
-            try:
-                bind_context = getattr(type(fallback), "bind_context", None)
-                callback = bind_context(fallback, self.workspace, copy.deepcopy(context)) if callable(bind_context) else fallback
-                if not callable(callback):
-                    _fail("fallback-invalid")
-                answer, status, answer_reason = self._attempt(
-                    entries, state, fallback_id, context, projected, grant, callback, request_token_limit,
-                    model_fallback=True)
-            except DecisionError as exc:
-                if exc.reason_code in {"group-mismatch", "subject-mismatch", "context-digest-mismatch", "model-mismatch"}:
-                    raise
-                answer_reason = exc.reason_code if exc.reason_code in {
-                    "budget-exhausted", "budget-overrun", "missing-evidence", "ambiguous-paid-attempt"} else "fallback-invalid"
-                return self._record(entries, context, projected, grant, "request-input", answer_reason,
-                                    fallback_reason=reason, attempt_id=active_attempt)
-            self._context(context)
-            if self._grant(consent) != grant:
-                _fail("consent-changed")
-            return self._record(entries, context, projected, grant, status, answer_reason, advisory=answer,
-                                decider="model:" + answer["model"], fallback_reason=reason,
-                                attempt_id=fallback_id)
+            return self._record(entries, context, projected, grant, "unavailable", reason, attempt_id=active_attempt)
 
     def _current(self, state, record, context, *, consent=None, historical=False, check_consent=True,
                  routing_proof=False):

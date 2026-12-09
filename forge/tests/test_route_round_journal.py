@@ -283,19 +283,10 @@ class RouteRoundJournalTests(unittest.TestCase):
 
     def test_failed_jev_then_authenticated_model_fallback_can_trigger_round_two(self):
         self.seal()
-
-        def failing_provider(context):
-            raise TimeoutError("fixture timeout")
-
-        def fallback(context):
-            result = self.advisory(context)
-            result["model"] = "fixture-model"
-            return result
-
-        record = self.consult(provider=failing_provider, fallback=fallback)
-        self.assertEqual(record["decider"], "model:fixture-model")
-        self.seal(2, proposal=self.proposal([self.lamp]), parent=self.first["sha256"],
-                  triggers=[record["recordId"]])
+        def fail_if_called(context):
+            self.fail("refusal must precede callback dispatch")
+        with self.assertRaisesRegex(DecisionError, "fallback-disabled"):
+            self.consult(provider=fail_if_called, fallback=fail_if_called)
 
     def test_round_views_are_immutable_and_expire_with_the_transaction(self):
         self.seal()

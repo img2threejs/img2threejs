@@ -47,16 +47,13 @@ botanical/mechanical parts, and stylized reconstructions.
 
 ## Route decisions (mandatory for every routed workflow)
 
-Before `forge/route.py`, `forge/decision.py`, `forge/terminal.py`, Jev, child creation/completion or reporting results, read
-[`grimoire/intake/routing.md`](grimoire/intake/routing.md) completely. Mandatory four-group lifecycle:
-`forge/route.py` routing → `forge/decision.py strategy-spec`/`strategy-build` → `quality` → `repair`
-when required; consume current journal-backed receipts. Four-purpose disclosure/payment consent and
-one shared budget apply; never request keys in chat. Host-pinned `--policy-module`/`--policy-sha256`
-approves code, not source rights; never infer native/JS provenance. Fallback needs separate host
-approval and proven outage; independent hard gates remain mandatory. Terminal handoff:
-`forge/terminal.py prepare|consult`, then independent `route.py --complete-child` verification.
-CS2 uses paired run requests, not standalone terminal acceptance.
-Parent completion is not delivery; children/advice are progress. Never downgrade 3D to 2D.
+Read [`grimoire/intake/routing.md`](grimoire/intake/routing.md) before routing or reporting results.
+This release supports deciding routes and creating pending children with approved harness pins only.
+Integrated build strategy, review, repair and completion are unsupported in this release (routing
+only), including with policy flags or explicit Jev; `decision.py`, `terminal.py` and
+`route.py --complete-child` return `routing-only` (exit 3). Do not request Jev login for these commands.
+Executable outage fallback is disabled; reject both fallback flags and do not use the OMP adapter.
+Do not report a decided route or pending child as a deliverable. Never downgrade 3D to 2D.
 
 ## Profile preflight (once per run, before `forge/next.py`)
 
@@ -74,9 +71,12 @@ registration, pins, decision edges and auth remain mandatory.
 Default `--decider model` needs no Jev/TTY: inspect `questionsRef` and bound images; supply real,
 accumulated `--model-answers`, never canned answers. `authorizationId` is routing-only;
 `host-agent` is logical, or identify the answering model with `--model-id`.
-Explicit Jev requires paid-call consent. Legacy `--no-jev-account` needs the user's live,
-purpose-scoped v2 grant from `forge/route.py attest-no-jev-account`; v1 requires re-attestation.
-Never type `/dev/tty` consent on the user's behalf: this is user consent, not same-user code isolation.
+Explicit Jev routing requires user consent for image disclosure and paid calls. Legacy
+`--no-jev-account` needs the user's live v2 routing grant; v1 requires re-attestation. Never type
+`/dev/tty` consent for the user. Host usage `0/0` means unavailable or unverified; positive counts
+are self-reported. Ledger totals are not measured charges or an enforced host-spend cap. Refuse a
+hard-cap requirement with `--require-enforceable-spend-cap`; the 64,000 v1 decision limit is unchanged
+(227,239 reported tokens still overrun it).
 See [installation](docs/INSTALL.md#3-required-plugins-and-runtime-preflight);
 `img2threejs repair` belongs to the bundled installer.
 Never silently substitute generic for a missing domain. `forge/route.py` exposes per-object

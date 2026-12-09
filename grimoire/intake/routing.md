@@ -1,9 +1,12 @@
 # Routing And The Four-Group Decision Lifecycle
 
-Read this before running `python3 forge/route.py`, consulting Jev, initializing or completing a
-routed child, composing a routed scene, or reporting any routing result to the user. Every
-normative statement below is derived from the code at the path named beside it. Where this page and
-the code disagree, the code is right and this page is stale: say so and fix the page.
+Read this before running `python3 forge/route.py` or reporting a route or pending child.
+**Routing-only release:** route decisions and pending child creation are supported. The historical
+lifecycle contracts below are reference only, not instructions to run integrated build or review.
+`decision.py`, `terminal.py`, routed `next.py`, placement commands and `route.py --complete-child`
+return `status: unsupported`, `reasonCode: routing-only`, exit 3 before work or disclosure.
+This includes direct `img2 core-run`, explicit Jev and caller-supplied policy. No production lifecycle
+policy ships. Standalone procedural and textured workflows are separate.
 
 Routing decides which approved workflow should own each object in a reference image. It never
 builds a model and never accepts one.
@@ -45,7 +48,7 @@ The base owns, and a provider answer can never change:
 - the journal and workspace lease (`.img2threejs/route/journal.jsonl`, `.img2threejs/route/lease.json`);
 - owner-profile approval, terminal gates, artifact validation, composition and acceptance.
 
-A provider (Jev or the host fallback) can only answer typed questions about candidates the base
+A primary decider (local host or explicitly consented Jev) can only answer typed questions about candidates the base
 already filtered. The controller rejects an answer that:
 
 - names a candidate outside the offered set (`out-of-set`);
@@ -120,15 +123,11 @@ python3 forge/route.py --workspace WS --run-id RUN --image ref.png --objects obj
 
 `--image` and `--objects` are workspace-relative. `--objects` is required for `--expected-output 3d`
 (the default) and optional for `2d`. Other flags: `--intent ID` (repeatable), `--explicit-route ID`.
-Child operations need all four harness pins; completion is separate from routing:
+Pending child initialization requires all four harness pins:
 
 ```bash
 python3 forge/route.py --workspace WS --run-id RUN --image ref.png --objects objects.json \
   --model-answers answers.json --create-children \
-  --harness-root R --harness-sha SHA --harness-executable R/bin/img2.mjs --harness-sha256 HEX
-python3 forge/route.py --decider jev --workspace WS --run-id RUN \
-  --complete-child OBJECT_ID --decision-ref .img2threejs/route/decision-HEX.json \
-  --policy-module /absolute/host/route-policy.py --policy-sha256 POLICY_SHA256 \
   --harness-root R --harness-sha SHA --harness-executable R/bin/img2.mjs --harness-sha256 HEX
 ```
 
@@ -330,8 +329,7 @@ with `paid-or-licensed-owner-not-authorized`; heavy local cost is not paid conse
   `img2-jev consent decline-decisions --workspace WS --run-id RUN --token-budget N` records a
   private disabled entry: `decision-status` returns `granted: false`, `purposes: []` and that exact
   entry's digest/budget. It authorizes no Jev image disclosure or call. It is distinct from missing
-  consent, and can support the separately host-approved fallback path (section 6). Never decline
-  or authorize on the user's behalf.
+  consent; neither condition authorizes another recipient. Never decline or authorize on the user's behalf.
 - **One shared budget.** `tokenBudget` is one run-wide number across all four groups. Each send
   reserves its request limit (default 64000 tokens) before dispatch and publishes its real usage
   after; `used + reserved + limit` above the budget is `budget-exhausted`; usage above the limit is
@@ -341,9 +339,7 @@ with `paid-or-licensed-owner-not-authorized`; heavy local cost is not paid conse
   authorization with the same run id and a larger number (plugin-jev `DECISIONS.md`).
 - **Image disclosure.** Jev receives only its admitted bound images after a live Jev grant check;
   its pinned helper prepares private workspace assets and its pinned CLI sends them. Context
-  projections remove original local paths. Separately approved fallback programs can now receive
-  the exact declared bound PNG/JPEG images through a private hash-pinned manifest (section 6);
-  a Jev refusal alone never enrolls another program or approves that disclosure.
+  projections remove original local paths. They are not sent to another program on refusal or outage.
 - **Changes mid-flight.** Consent is re-probed live at every consult, consume and verification. A
   grant that changed since the decision was made is `consent-changed`.
 - **Ceilings.** 60 minutes per object from first consultation (`deadline-exhausted`); only started
@@ -378,11 +374,11 @@ Keep model/budget/request flags identical on resume.
 **Usage counters are v1 compatibility fields, not measurements.** Newly generated default-host question
 artifacts carry a top-level `usageNote` (outside `state` and `answerFormat`, so the context digest, answer
 envelope and advisory stay v1). If the host has no usage telemetry, keep the template's `0/0`: it means
-unavailable or unverified usage, not measured zero. Positive counts are host-reported and unverified. The
-request limit and run budget apply to the supplied counters, not to verified runtime or billable usage;
-never replace known counts with zero to avoid a limit. A runtime's total-input counter may already include
-its cached subset, so do not add cache subsets twice; if attribution is unavailable, leave `0/0` rather than
-estimating or splitting one invocation total across answers.
+unavailable or unverified usage, not measured zero. Positive counts are host-reported and unverified.
+The request limit and run budget apply to supplied counters, not verified runtime or billable usage.
+Ledger totals are not measured charges and the run budget is not an enforced host-spend cap.
+`--require-enforceable-spend-cap` refuses before routing. Never replace known counts with zero to
+avoid a limit, or add a cached-input subset twice.
 
 The default-host `img2.route-command` output adds an invocation-scoped `hostUsage` array, one row per valid
 routing receipt consumed in that run, in consultation order and deduplicated by record: `decisionRef`,
@@ -390,10 +386,10 @@ routing receipt consumed in that run, in consultation order and deduplicated by 
 `reported-unverified` for a positive total) and `capBasis: supplied-counters-only`. Rows carry no numbers
 (read the referenced record) and are shown for decided, pending-next-question and returned-overrun results;
 they are omitted on any other error, for Jev, `--no-jev-account`, fallback and `--complete-child` output.
-The label follows the stored receipt, so replay of an already recorded decision keeps its original usage
-and a later edit of the answers file does not change it. Raw `img2.decision-record` files and the journal are
-unchanged and carry no label: an absent label on a historical or on-disk record does not mean measured
-usage. This disclosure does not verify telemetry or billing, and does not change the 64000 request limit.
+The label follows the stored receipt on replay. Keep `hostUsageNote` and `hostSpendCapEnforced: false`
+with CLI receipt exports. Immutable v1 decision records and the journal are unchanged; an absent label
+does not mean measured usage. The 64,000 per-decision limit still applies: a 227,239-token dragon report
+overran it (`budget-overrun` in the receipt, potentially `routing-suspended` in the CLI).
 
 `HostModelRouting` binds source image and proposal bytes, request inputs, workspace, run,
 model and budget in `host-model-requested` journal evidence. Consumption revalidates live
@@ -403,13 +399,8 @@ output says `decisionMode: host-model`, `decider: model:<id>`, `presentedAsJev: 
 This is **routing-only** local authorization, not a no-account assertion or paid-call consent.
 It cannot authorize build strategy, quality, repair or native delivery.
 `--create-children` can initialize genuinely decided, independently verified pending children.
-Later complete them with **separate explicit lifecycle consent**: `--decider jev`, or a genuine
-purpose-scoped `--no-jev-account` grant and its attested `--image`. All native/terminal gates
-and lifecycle receipts remain mandatory; no routing grant is widened.
-Successful `child-completed` output preserves the original host routing `authorizationId`,
-`modelId` and `decider`, including completion under Jev. A separate no-account lifecycle grant
-is reported under `lifecycleAuthority`, never substituted for the routing identity. Its live
-metadata is re-read before output; revocation still refuses rather than claiming completion.
+Lifecycle is not available in this release, even with a separate Jev or no-account grant.
+Do not request login, consent or policy files to resume work on these pending children.
 
 The held workspace transaction exposes read-only `verify.host_routing(record, context)` and
 `verify.host_routing_metadata()`. These reconstruct only the active journal request and recheck
@@ -504,96 +495,15 @@ Textured likeness uses its separate question set but requires the same live v2 q
 see [the textured contract](../../docs/TEXTURED.md#no-account-mode). It cannot replace Jev verdicts.
 
 
-## 6. Host-model fallback and the proven-outage rule
+## 6. Executable outage fallback is disabled
 
-The controller alone gates the fallback (`DecisionController._consult`). A fallback may be asked
-only after a journalled, proven Jev outage, once per request, never after a Jev answer.
-
-The controller reads consent before availability. `LiveConsent` authenticates the pinned local
-Jev package and its private consent store. Missing/unprovable consent, or an enabled grant without
-usable credentials, suspends; neither is a synthetic refusal or fallback authorization. A valid
-explicit disabled entry is returned even when credentials are absent. With a separately approved
-fallback, the controller journals that run-wide `consent-declined` outcome and may consult the
-fallback without disclosing to or calling Jev. Disclosure to the separately approved fallback is
-its own host authorization (below). Without a verifiable local provider/consent
-contract it still suspends; it never invents a grant from missing storage.
-
-Other CLI-reachable fallback triggers are journalled Jev request failures while the provider is
-present, authenticated and consented: `provider-error`, `timeout`, `malformed`, `out-of-set` or
-`ambiguous-paid-attempt`. Errors collapsed to `malformed` by the controller also follow that rule.
-A direct trusted host API can additionally supply independently proven `not-installed`,
-`capability-unavailable` or probe-attested `login-declined`; unproven availability never suffices.
-
-These never activate a fallback; the run suspends with `request-input`:
-
-- `credential-missing`, `credential-rejected`, `credential-storage-error`: the user must log in;
-- `availability-unproven`, including an unresolved, ambiguous or data-fault capability edge;
-- valid uncertainty (`uncertain`, `choice-uncertain`, `none-fits`);
-- budget, deadline, evidence or consent failures (`budget-exhausted`, `budget-overrun`,
-  `deadline-exhausted`, `missing-evidence`, `stale-evidence`, `vision-forbidden`,
-  `permission-denied`, `consent-changed`, `consent-required`, `consent-probe-error`).
-
-Missing or unprovable consent suspends. An explicit authenticated refusal follows the distinct
-declined-consent path above; fallback payment/model approval is still the host's responsibility.
-
-Properties of an accepted fallback record: `decider` is `model:<id>`, `unavailableReason` records the
-proven outage, the 0.82 floor applies, and a fallback answer is never `best-of-n`. It shares the same
-run budget and reservation.
-
-`forge/route.py` selects no fallback by default (`fallback=None`). A host opts in with both flags, or
-neither (`--fallback-command PATH --fallback-sha256 HEX`; not accepted with `--complete-child`):
-
-- the program is named by the host and pinned by exact SHA-256 (`stage0_route/fallback.py`). It is
-  never discovered on `PATH` and never chosen from workspace or model input;
-- its resolved target must be a regular executable. The target's bytes are re-verified at
-  construction, before every call and after the run. The digest covers only that file: a script's
-  interpreter, imports and configuration remain host trust, and the verify-to-exec window is not closed;
-- no shell, no arguments, no retry. A private scratch directory is its working directory, not the
-  workspace. The child inherits the host environment minus `NODE_*`, `PYTHON*` and
-  `TYPESAFE_API_KEY` (the same strip `HarnessPin.runner` applies); this is not an allow-list, so
-  proxy and other host variables still reach it. One process group is killed on every exit path.
-  The timeout defaults to 60 s (maximum 300 s). stdout is capped at 256 KiB and stderr at 64 KiB;
-- stdin remains the canonical path-stripped JSON projection, with hash-only bindings and opaque
-  image placeholders. `HostFallback.bind_context` retains original validated bindings locally;
-  only if the controller actually chooses this independently approved fallback does it copy the
-  exact declared PNG/JPEG bytes into private scratch and produce `img2.host-fallback-images` v1.
-  The private manifest and its digest travel via `IMG2_FALLBACK_IMAGE_MANIFEST` and
-  `IMG2_FALLBACK_IMAGE_MANIFEST_SHA256`, never original workspace paths in stdin. Limits are 64
-  images, 48 MiB total and 32 MiB per image; roles, assets, context digest, hashes and decoded image
-  formats must match. A direct image-bearing call without the bound context fails closed.
-  stdout must be one `img2.decision-advisory` v1 with matching `contextDigest` and exit status 0;
-- this is not a sandbox. The approved program runs with the host user's privileges and can still
-  reach the network or filesystem. Whether it needs its own consent for paid use is the host's
-  responsibility.
-
-The image-capable external program needs a **fresh exact program-digest approval**. An old digest
-does not approve changed image-disclosure behavior. Explicit Jev decline changes only Jev's grant;
-it never selects/enrolls a fallback program or grants that program independent payment/disclosure rights.
-
-Startup refusals (exit 3): `fallback-command-unsafe`, `fallback-digest-mismatch`. A fallback that ran
-and failed is journalled and emitted as `fallback-invalid`, which collapses timeout, non-zero exit,
-malformed output and oversized output. When a fallback answered, the output gains `fallbackDecisions:
-[{decider, unavailableReason, outcome, reasonCode, recordId}]`; the key is absent otherwise.
-
-A model fallback has never been qualified against real images. Treat its answer as an advisory with
-a stricter floor, not as equivalent evidence to Jev.
-
-The concrete no-argv adapter is `forge/omp_model_fallback.py`. The host explicitly supplies
-`IMG2_FALLBACK_OMP` (absolute canonical executable) and `IMG2_FALLBACK_MODEL` (exact provider/model);
-there is no default model. The adapter requires `omp/19.0.1`, uses `--no-tools --no-extensions
---no-skills --no-rules --no-context-files --no-session --mode json -p`, fixed system/append prompts,
-and a private per-run configuration disabling all twelve compiled MCP discovery sources and
-retry/model substitution. `--no-tools` alone does **not** disable MCP. It shares a bounded 55-second
-deadline and the transport output caps; installed configuration is untouched. The adapter rechecks
-the private manifest and copies only its exact approved image bytes to program-generated scratch
-filenames, supplied to OMP as positional `@images`; arbitrary requested attachments are not allowed.
-Model/provider and fresh/cache-read/cache-write/output counts come from the actual OMP event,
-never model-authored counters or estimates. Completed turns return observed usage even for invalid
-answers so the shared controller can reject and debit truthfully; transport failures retain the
-reservation. An earlier **no-image** nonprivate fixture observed 655 fresh input, zero cache
-read/write and 46 output tokens in 4.56 seconds. It does not verify the new image attachment path,
-image understanding, Jev delivery, held-out quality or general filesystem/network confinement.
-
+Both `--fallback-command` and `--fallback-sha256` are refused separately or together with
+`reasonCode: fallback-disabled` (exit 3). Shared dispatch rejects a fallback callback before any
+inspection, image materialization, process launch or transport. `forge/omp_model_fallback.py`
+also refuses without reading a request or invoking OMP. A pinned program is not a consent grant,
+and Jev refusal or outage never authorizes disclosure to another recipient. Report the primary
+routing refusal; do not retry it through a different program. The separate default local host path
+remains available for a fresh routing request; it neither calls Jev nor consumes its consent.
 
 ## 7. Explicit 2D
 
@@ -643,9 +553,8 @@ Layout written:
   final steps. The parent's `composition` and `scene-gates` commands name
   `python3 forge/compose.py scene` and `python3 forge/compose.py gates` (section 9).
 
-Run `python3 forge/next.py --state .img2threejs/state.json` from the parent workspace.
-For a pending child it prints a command that changes into that child's workspace
-and reports its current step; this reports progress, not terminal acceptance.
+Use `python3 forge/state.py status --state .img2threejs/state.json` to inspect the pending parent.
+No integrated child build or pass resolution follows in this release.
 
 Child checklists: `generic`, `character` and `cs2` retain their sculpt/profile work. Interior retains
 its six native intake/exclusion/workflow/authoring/export/delivery steps; Pixi retains its six
@@ -656,7 +565,7 @@ spec/build/review/publication boundaries. All start pending. Creating them build
 An `interior` child receives `routeChild.excludedObjectIds`: every other resolved object, sorted. Two
 interior containers are refused (`multiple-containers`).
 
-**Run a child decision boundary from the base checkout**, naming the parent workspace:
+**Historical lifecycle CLI (disabled):** the command below now returns `routing-only`.
 
 ```bash
 python3 forge/decision.py strategy-spec --workspace WS --run-id RUN \
@@ -753,10 +662,8 @@ journal record and independently reruns the capture/gates. Pixi, native and CS2 
 accept only actual controller-authenticated `jev:` or proven-outage `model:` records with matching
 subject/evidence. A decider string or saved provider-authored review alone cannot authorize one.
 
-`forge/terminal.py` and the route CLI policy plumbing are implemented. The invocations below
-describe that landed interface, **not a claim that an integrated runtime or terminal acceptance
-gate passed**. Missing policy must never be replaced with an empty auto-approval or a
-candidate-authored flag.
+These are historical CLI forms. All three return `routing-only` before opening workspace files or
+loading policy, and neither explicit Jev nor a caller-supplied policy changes that result.
 
 ```bash
 python3 forge/terminal.py prepare --workspace WS --run-id RUN --object-id ID --decision-ref REF \
@@ -781,8 +688,7 @@ saved context, even after `prepare`. Preparation makes no paid call and writes n
 Consultation runs outside the parent transaction and links only an answered, reverified
 `quality-review` journal record to the immutable hash-named context. Neither command accepts a child.
 Only subsequent verified completion can mark the parent child row ready, never the whole scene
-delivered. Paired `--fallback-command`/`--fallback-sha256` flags apply to terminal consultation, not
-`route.py --complete-child`; consumer decider restrictions and shared outage/budget rules still apply.
+delivered. No terminal invocation can select a fallback program in this release.
 
 **Artifact ownership (3D).** Each child terminal artifact is a D18 manifest
 (`route_artifact.validate_artifact`: `objectId`, `outputKind`, `files` with SHA-256, metre/+Y/+Z
@@ -870,7 +776,7 @@ unless that cause is itself on the allow-list.
   `stale-route-aggregate`, `invalid-route-authority-input`, `route-round-unsealed`,
   `live-provider-unavailable-or-ambiguous`, `live-provider-identity-mismatch`,
   `live-provider-contract-mismatch`, `live-dependency-mismatch`, `live-blocking-producer-mismatch`.
-- Fallback startup: `fallback-command-unsafe`, `fallback-digest-mismatch`.
+- Release refusals (exit 3): `routing-only`, `fallback-disabled`, `host-spend-cap-unavailable`.
 
 `routing-failed` and `route-round-link-mismatch` are on the allow-list, but no code path in this
 revision raises them. Everything else raised while routing or verifying prints
@@ -979,8 +885,7 @@ State these when they matter; do not paper over them.
 - The router-to-composer structural join and instance ownership checks do not establish end-to-end
   scene delivery. Depth/support/mask provenance and independent composed-scene acceptance remain
   parent responsibilities even when the placement/measurement commands run.
-- Composition treats `capability-unavailable` as a group-scoped fallback reason, not a run-wide
-  outage. Run-wide outage names follow the controller; receipts still require independent authority.
+- Proven provider outages are recorded, but do not authorize any alternate disclosure or executable.
 - `base:generic` children may emit a TypeScript factory; composition needs a GLB and refuses
   source-only artifacts.
 - `best-of-n` and `compare-plans` outcomes are recorded but never executed by `forge/route.py`.

@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "_shared"))
 
 from domains import DomainRegistryError, registered_domains  # noqa: E402
+from routing_release import ROUTING_ONLY, refuse
 from textured_profile import (  # noqa: E402
     BASE_PROFILES,
     DEFAULT_MAX_GENERATIONS,
@@ -130,6 +131,8 @@ def main(argv: list[str]) -> int:
         if args.command == "status":
             print_status(state, as_json=args.json)
         elif args.command == "mark":
+            if "routeChild" in state or "routeDecision" in state:
+                return refuse(ROUTING_ONLY, kind="img2.state-command", version=1)
             mark_steps(state, args.step, status=args.status, evidence=args.evidence, reason=args.reason)
             save_state(args.state, state)
             print_status(state)

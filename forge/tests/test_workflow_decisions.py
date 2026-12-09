@@ -16,7 +16,7 @@ from decision_control import DecisionController, DecisionError, canonical_digest
 from workflow_state import new_state, attach_lifecycle_steps, mark_steps, WorkflowStateError, recompute
 from workflow_decisions import WorkflowDecisions, WorkflowPolicy, NativePolicy, verify_lifecycle, _validate_base
 from forge.stage3_build.orchestrate_passes import sync_pipeline
-from forge.decision import command_output, load_policy
+from forge.decision import load_policy
 
 
 class FixtureFactory:
@@ -231,10 +231,9 @@ class WorkflowDecisionTests(unittest.TestCase):
     def test_login_suspends_without_loop_or_state_completion(self):
         self.availability = "credential-missing"
         result = self.workflow().dispatch("strategy-spec", self.request)
-        output = command_output(result)
-        self.assertEqual(output["status"], "suspended")
-        self.assertEqual(output["requestedCommand"], "img2-jev login")
-        self.assertEqual(output["promptLimit"], 2)
+        self.assertEqual(result["action"], "request-input")
+        self.assertEqual(result["record"]["phase"], "suspended")
+        self.assertEqual(result["record"]["loginCommand"], "img2-jev login")
         self.assertEqual(self.state()["decisionRefs"], [])
         self.assertEqual(self.factory.calls, [])
         self.availability = "present"

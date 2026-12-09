@@ -6,16 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+- Limit the integration release to deciding routes and creating pending children (`--create-children`).
+  Refuse integrated build, consultation and completion (`routing-only`, exit 3) before work,
+  disclosure or policy loading, including with explicit Jev and through direct core entrypoints.
+  No production lifecycle policy ships. Explicit Jev routing still requires its separate paid consent.
+- Refuse executable outage fallback at CLI ingress, shared dispatch and the standalone OMP adapter
+  (`fallback-disabled`). Neither outage nor Jev consent authorizes another image recipient.
+- Label default-host usage in questions and CLI receipt exports: `0/0` is unavailable/unverified;
+  positive counts are self-reported. Ledger totals are not measured charges or an enforceable host
+  spend cap; `--require-enforceable-spend-cap` refuses before routing. V1 accounting is unchanged:
+  the 64,000 per-decision limit still rejects the reported 227,239-token dragon case.
 - Make ordinary routing use local host-model questions by default (`--decider model`), with
   accumulated typed answers and honest non-Jev provenance. Journal-backed `authorizationId`
   scopes the workspace/run/source/request/model/budget to routing only, without Jev auth or TTY.
-  Explicit `--decider jev` retains paid-call consent and release pins; legacy purpose-scoped
-  `--no-jev-account` lifecycle grants remain separate. Eligibility, confidence and native gates
-  are unchanged.
+  Explicit `--decider jev` routing retains paid-call consent and release pins. Eligibility and
+  confidence thresholds are unchanged.
   Default preflight likewise excludes Jev, including older all-five selections; explicit
   `preflight.py --decider jev` adds its unchanged registration, pin, decision-edge and auth gates.
-  Host-created children retain read-only transaction-scoped routing proof verification under a
-  separately consented lifecycle decider, without extending host authority or restoring old requests.
   Explicit Jev can discover a registered pinned provider outside domain download selection;
   the dedicated consented E2E Jev runner now selects `--decider jev` explicitly.
   Expanded boundary regressions cover malformed/untrusted answer files, source/request replay,
@@ -49,11 +56,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   base64 image bodies do not hit the 16384-character context-string limit before settlement.
   Metadata, duplicate/nonfinite JSON rejection, manifest hashes and receipt bindings remain strict;
   real pinned Jev CLI regressions exercise large images with mocked HTTPS, not paid API calls.
-- Extend explicit no-account authority to purpose-scoped v2 grants across routing, build strategy,
-  quality review, repair and child completion. Consent names each `--purpose`; v1 grants require
-  personal re-attestation and are archived unchanged, with journal history retained. Credential
-  status comes from pinned Jev auth independently of a mutable selected installation home;
-  absent or inconclusive trusted auth is unknown, never proof of no account. Minimum budget is 64000.
+- Retain purpose-scoped v2 legacy grant validation and unchanged historical records. A v1 grant
+  requires personal re-attestation; absent or inconclusive pinned auth is not proof of no account.
+  Only routing is exposed in this release, even with a broader historical grant.
 - Bind textured likeness to the complete generated/inspected/normalized/rendered/reference/sheet
   hash chain and make judged receipts immutable. Model answers require a live v2 run/reference/
   generation/model grant; they cannot replace Jev verdicts or declare an outage. `decide` and

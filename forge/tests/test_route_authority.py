@@ -235,7 +235,7 @@ class RouteAuthorityTests(unittest.TestCase):
         factory = SimpleNamespace(provider=lambda context: lambda projected: dict(
             self.answer(projected), group=projected["group"], model=projected["requestedModel"]))
         workflow = WorkflowDecisions(controller, descriptor["statePath"], policy,
-            provider_factory=factory, fallback=self.router.fallback,
+            provider_factory=factory,
             consent=consent, availability=lambda: {"status": "present"})
         revision = descriptor["revision"]
         for step in ("strategy-spec", "strategy-build"):
@@ -280,7 +280,7 @@ class RouteAuthorityTests(unittest.TestCase):
         workflow = WorkflowDecisions(controller, descriptor["statePath"], replace(policy, requirements=quality.requirements),
             provider_factory=SimpleNamespace(provider=lambda context: lambda projected: dict(
                 quality.advisory(projected), model=projected["requestedModel"])),
-            fallback=self.router.fallback, consent=consent, availability=lambda: {"status": "present"})
+            consent=consent, availability=lambda: {"status": "present"})
         self.assertEqual(workflow.dispatch("quality", request)["action"], "continue")
         state = json.loads(state_path.read_bytes())
         self.assertEqual([receipt["step"] for receipt in state["decisionRefs"]],

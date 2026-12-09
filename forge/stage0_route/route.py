@@ -22,6 +22,7 @@ if __package__ in {None, ""}:
 
 from decision_control import DecisionController, DecisionError
 from host_model_routing import HostModelRouting
+from routing_release import FALLBACK_DISABLED
 from route_eligibility import evaluate_candidate
 from .discovery import Discovery, read_only_probes
 from .decomposition import decompose, distinct_count, route_key
@@ -62,6 +63,8 @@ class Router:
     def __init__(self, workspace, run_id, *, discovery=None, provider=None, fallback=None,
                  consent=None, controller=None, requested_model="jev-1.14.0", second_proposals=None,
                  second_proposal_binding=None, provider_factory=None):
+        if fallback is not None:
+            raise RouteError(FALLBACK_DISABLED)
         self.workspace = Path(workspace).resolve(strict=True)
         self.controller = controller or DecisionController(self.workspace, run_id)
         if self.controller.workspace != self.workspace or self.controller.run_id != run_id:
@@ -70,7 +73,6 @@ class Router:
         self.provider_factory = provider_factory
         self.discovery = discovery or Discovery(self.controller)
         self.provider = provider
-        self.fallback = fallback
         self.consent = consent
         self.second_proposals = second_proposals
         self.second_proposal_binding = copy.deepcopy(second_proposal_binding)
@@ -182,7 +184,7 @@ class Router:
     def _consult(self, context, *, route_round):
         provider = self.provider_factory.provider(context) if self.provider_factory is not None else self.provider
         with read_only_probes(self.discovery):
-            record = self.controller.consult(context, provider=provider, fallback=self.fallback,
+            record = self.controller.consult(context, provider=provider,
                 availability=self.discovery.availability, consent=self.consent, route_round=route_round)
             # consume also invokes the live consent callback under the same
             # non-reentrant lock, after consult has released its own acquisition.

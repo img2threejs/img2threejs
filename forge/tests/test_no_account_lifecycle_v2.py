@@ -127,50 +127,16 @@ class NoAccountV2Tests(unittest.TestCase):
             "--policy-sha256", "a" * 64, "--harness-root", str(harness.root), "--harness-sha", "b" * 40,
             "--harness-executable", "/host/harness/bin/img2.mjs", "--harness-sha256", "c" * 64,
             "--no-jev-account", "--image", reference]
-        def invoke(request, answers=False):
-            (case.workspace / "request.json").write_text(json.dumps(request))
+        before = {p.relative_to(case.workspace): p.read_bytes() for p in case.workspace.rglob('*') if p.is_file()}
+        for command in ("strategy-spec", "strategy-build", "quality", "repair"):
             output = io.StringIO()
-            with patch.object(decision, "PinnedDiscovery", return_value=discovery), \
-                    patch.object(decision, "HarnessPin", return_value=harness), \
-                    patch.object(decision, "load_policy", return_value=case.policy), \
-                    patch.object(decision, "_approved_lock", side_effect=AssertionError("no Jev lock")), \
-                    patch.object(decision, "JevProviderFactory", side_effect=AssertionError("no Jev provider")), \
-                    redirect_stdout(output):
-                code = decision.main([*args, *(["--model-answers", "answers.json"] if answers else [])])
-            return code, json.loads(output.getvalue())
-        before = (case.workspace / case.state_path).read_bytes()
-        code, pending = invoke(case.request)
-        self.assertNotIn("decider", pending)
-        self.assertNotIn("presentedAsJev", pending)
-        self.assertEqual((code, pending["status"]), (0, "questions-ready"), pending)
-        self.assertEqual((case.workspace / case.state_path).read_bytes(), before)
-        question = json.loads((case.workspace / pending["questionsRef"]["path"]).read_text())
-        advisory = case.factory.provider(question["state"])(question["state"])
-        advisory["model"] = fixtures.MODEL
-        (case.workspace / "answers.json").write_text(json.dumps({
-            "kind": "img2.route-model-answers", "version": 1, "attestationId": grant["attestationId"],
-            "answers": [advisory]}))
-        code, selected = invoke(case.request, answers=True)
-        self.assertEqual((code, selected["result"]["action"]), (0, "selected"), selected)
-        begun = dict(case.request, operation="begin", trialRevision=2)
-        code, started = invoke(begun, answers=True)
-        self.assertEqual(code, 0, started)
-        output_binding = case.bind("spec", "candidates/rev-2/spec.json", started["result"]["spec"])
-        code, finished = invoke(dict(begun, operation="finish", outputBinding=output_binding), answers=True)
-        self.assertEqual(code, 0, finished)
-        self.assertEqual(case.state()["decisionLifecycle"]["candidateRevision"], 2)
-        self.assertEqual(finished["decider"], "model:" + fixtures.MODEL)
-        self.assertFalse(finished["presentedAsJev"])
-        controller = DecisionController(case.workspace, "workflow-fixture",
-            routing_authority=authority.RoutingNoAccount(case.workspace, "workflow-fixture", reference))
-        with controller._locked():
-            _, state = controller._load()
-        self.assertEqual(state["runs"]["workflow-fixture"]["tokensReserved"], 0)
-        self.case.typed("revoke workflow-fixture\n")
-        with redirect_stdout(io.StringIO()):
-            authority.attest(case.workspace, "workflow-fixture", model_id=None, images=[], token_budget=None, revoke=True)
-        code, refused = invoke(case.request, answers=True)
-        self.assertEqual((code, refused["reasonCode"]), (3, "attestation-revoked"))
+            with patch.object(decision, "load_policy", side_effect=AssertionError("policy must not load")), redirect_stdout(output):
+                code = decision.main([command, *args[1:], "--model-answers", "answers.json"])
+            value = json.loads(output.getvalue())
+            self.assertEqual((code, value["reasonCode"]), (3, "routing-only"))
+            self.assertFalse({"decider", "questionsRef", "requestedCommand"} & value.keys())
+        self.assertEqual({p.relative_to(case.workspace): p.read_bytes()
+                          for p in case.workspace.rglob('*') if p.is_file()}, before)
 
     def test_terminal_model_review_and_completion_keep_independent_native_gate_closed(self):
         from contextlib import redirect_stdout
@@ -243,7 +209,7 @@ class NoAccountV2Tests(unittest.TestCase):
                 redirect_stdout(output):
             code = route_cli.main(argv)
         value = json.loads(output.getvalue())
-        self.assertEqual((code, value["reasonCode"]), (3, "terminal-native-capture-authority-unavailable"), value)
+        self.assertEqual((code, value["reasonCode"]), (3, "routing-only"), value)
         self.assertFalse(value["terminalAcceptance"])
         self.assertFalse(value["deliverable"])
         self.assertNotIn("decider", value)

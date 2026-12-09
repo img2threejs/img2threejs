@@ -282,7 +282,8 @@ class JevCliBridgeTests(unittest.TestCase):
         controller = DecisionController(self.workspace, "run-1")
         def forbidden_fallback(_):
             self.fail("answering Jev must never invoke fallback")
-        record = controller.consult(self.context, provider=self.bridge(), fallback=forbidden_fallback,
+        self.assert_reason("fallback-disabled", lambda: controller.consult(self.context, fallback=forbidden_fallback))
+        record = controller.consult(self.context, provider=self.bridge(),
                                     availability=lambda: {"status": "present"},
                                     consent=lambda: copy.deepcopy(self.grant))
         self.assertEqual(record["status"], "answered")
@@ -477,7 +478,8 @@ class JevCliBridgeTests(unittest.TestCase):
             self.context["subject"]["objectId"] = "object-" + str(index)
             (self.workspace / "context.json").write_text(json.dumps(self.context))
             self.mode("error:" + reason)
-            record = controller.consult(self.context, provider=self.bridge(), fallback=fallback,
+            self.assert_reason("fallback-disabled", lambda: controller.consult(self.context, fallback=fallback))
+            record = controller.consult(self.context, provider=self.bridge(),
                 availability=lambda: {"status": "present"}, consent=lambda: copy.deepcopy(self.grant))
             self.assertEqual((record["status"], record["reasonCode"]), ("request-input", reason))
         self.assertEqual(fallback_calls, [])
@@ -495,8 +497,10 @@ class JevCliBridgeTests(unittest.TestCase):
         return JevProviderCallback(factory, self.context)
 
     def consult_trusted(self, controller, *, fallback=None, callback=None):
+        if fallback is not None:
+            self.assert_reason("fallback-disabled", lambda: controller.consult(self.context, fallback=fallback))
         return controller.consult(self.context, provider=callback or self.trusted_callback(controller),
-            fallback=fallback, availability=lambda: {"status": "present"},
+            availability=lambda: {"status": "present"},
             consent=lambda: copy.deepcopy(self.grant))
 
     def journal_events(self, controller, event):
@@ -708,8 +712,10 @@ class JevCliBridgeTests(unittest.TestCase):
         commands = len(self.commands())
         for _ in range(2):
             controller = DecisionController(self.workspace, "run-1")
+            self.assert_reason("fallback-disabled", lambda: controller.consult(self.context,
+                availability=lambda: {"status": "not-installed"}, fallback=calls.append))
             record = controller.consult(self.context, provider=self.trusted_callback(controller),
-                fallback=lambda ctx: calls.append(ctx), availability=lambda: {"status": "not-installed"},
+                availability=lambda: {"status": "not-installed"},
                 consent=lambda: copy.deepcopy(self.grant))
             self.assertEqual((record["status"], record["reasonCode"]), ("request-input", "ambiguous-paid-attempt"))
             self.assertEqual(calls, [])
@@ -733,9 +739,11 @@ class JevCliBridgeTests(unittest.TestCase):
                                       "confidence": .8}, "anyFits": {"type": "noul", "noul": 1}},
                     "usage": {"input_tokens": 3, "output_tokens": 1}}
         record = self.consult_trusted(controller, fallback=fallback)
-        self.assertEqual((record["status"], record["decider"]), ("answered", "model:host-model"))
-        self.assertEqual(len(calls), 1)
-        self.assertTrue(any(row.get("fallbackAuthorized") is True
+        self.assertEqual((record["status"], record["decider"]), ("unavailable", None))
+        self.assertEqual(calls, [])
+        failure = self.journal_events(controller, "attempt-failure")[-1]
+        self.assertEqual(failure["tokens"], 12)
+        self.assertFalse(any(row.get("fallbackAuthorized") is True
                             for row in self.journal_events(controller, "probe")))
 
     def test_legacy_unbound_result_is_not_a_verified_cache_settlement(self):
@@ -785,8 +793,10 @@ class JevCliBridgeTests(unittest.TestCase):
         for limit in (1, 128, 63999, 64001):
             with self.subTest(limit=limit):
                 calls = []
+                self.assert_reason("fallback-disabled", lambda: controller.consult(self.context,
+                    fallback=lambda ctx: calls.append(ctx), request_token_limit=limit))
                 record = controller.consult(self.context, provider=self.trusted_callback(controller),
-                    request_token_limit=limit, fallback=lambda ctx: calls.append(ctx),
+                    request_token_limit=limit,
                     availability=lambda: {"status": "present"}, consent=lambda: copy.deepcopy(self.grant))
                 self.assertEqual((record["status"], record["reasonCode"]), ("request-input", "provider-contract-unproven"))
                 self.assertEqual(calls, [])
@@ -983,8 +993,9 @@ class JevCliBridgeRealProviderTests(unittest.TestCase):
     def consult(self, response):
         self.response.write_text(json.dumps(response))
         fallback_calls = []
+        with self.assertRaisesRegex(DecisionError, "fallback-disabled"):
+            self.controller.consult(self.context, fallback=lambda context: fallback_calls.append(context))
         record = self.controller.consult(self.context, provider=self.factory.provider(self.context),
-            fallback=lambda context: fallback_calls.append(context),
             availability=lambda: {"status": "present"}, consent=lambda: copy.deepcopy(self.grant))
         self.assertEqual(fallback_calls, [])
         self.assertEqual(self.posts.read_text().splitlines(), ['"POST"'])

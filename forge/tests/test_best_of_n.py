@@ -383,20 +383,10 @@ class BestOfNTests(unittest.TestCase):
         self.assertEqual(result["attempts"][1]["reasonCode"], "deadline-exhausted")
 
     def test_model_fallback_record_cannot_authorize_trials(self):
-        context = self.context()
-        def fallback(projected):
-            return {"kind": "img2.decision-advisory", "version": 1, "group": "routing",
-                    "subject": projected["subject"], "contextDigest": canonical_digest(projected),
-                    "model": "fixture-model", "answers": {
-                        "selection": {"type": "choice", "choice": "a",
-                                      "probabilities": {"a": 0.9, "b": 0.08, "c": 0.02}, "confidence": 0.9},
-                        "anyFits": {"type": "noul", "noul": 1}},
-                    "usage": {"input_tokens": 1, "output_tokens": 1}}
-        record = self.controller.consult(context, fallback=fallback,
-                                         availability=lambda: {"status": "not-installed"},
-                                         consent=self.consent, request_token_limit=128)
-        self.assert_reason("best-of-n-not-authorized",
-                           lambda: self.executor().run(record, context, consent=self.consent))
+        with self.assertRaisesRegex(DecisionError, "fallback-disabled"):
+            self.controller.consult(self.context(), fallback=lambda _: self.fail("fallback ran"),
+                                    availability=lambda: {"status": "not-installed"},
+                                    consent=self.consent, request_token_limit=128)
         self.assertEqual(self.started_handles, [])
 
     def test_shell_string_is_not_an_argv(self):

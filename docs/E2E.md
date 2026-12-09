@@ -134,12 +134,11 @@ IMG2_HOME=... IMG2_HARNESS_DIR=... python3 .../jev/tools/jev.py consent authoriz
   --accept-image-disclosure --accept-paid-calls
 ```
 
-Running it is a human decision with two consequences:
-
-- Jev receives the reference image and derived crops (`--accept-image-disclosure`).
-- Routing, build-strategy, quality-review and repair calls may be charged, up to
-  the shared token budget (`--accept-paid-calls`). Each dispatch reserves
-  64,000 tokens, so the script refuses budgets below that.
+Approval lets the subsequent explicit Jev route disclose the reference image and
+derived crops (`--accept-image-disclosure`) and make paid calls (`--accept-paid-calls`).
+Jev still requires the grant to list all four purposes, but this release calls
+it only for routing. Each dispatch reserves 64,000 tokens against the Jev
+budget, so the script refuses budgets below that.
 
 If Jev credentials are missing or rejected, the route output carries
 `requestedCommand: img2-jev login`. Run it yourself. Never paste the key into a
@@ -157,8 +156,8 @@ owner route [whole-image]: pixi2d:<sha256>
 decided by: Jev (jev-1.14.0)
 journal: WS/.img2threejs/route/journal.jsonl
 decision: .img2threejs/route/decision-<sha256>.json
-decision record: .img2threejs/decisions/routing/<id>.json group=routing decider=jev:... tokens in/out=2816/166
-tokens charged: 2982
+decision record: .img2threejs/decisions/routing/<id>.json group=routing decider=jev:... outcome=answered tokens in/out=2816/166 (Jev-reported counters)
+Jev ledger token total (not measured charges or an enforced host-spend cap): 2982
 ```
 
 - `status`: `decided` is the only success value. `request-input` means the
@@ -167,16 +166,16 @@ tokens charged: 2982
 - `owner route`: the owner chosen per object, read from the content-addressed
   object inventory. `decided` can still list objects as `unresolved`
   (for example an unresolved best-of-N); the script then exits 21.
-- `decided by`: `Jev (<model>)` when Jev answered. `FALLBACK MODEL <id>` means a
-  host-approved fallback program answered after a journalled Jev outage. This
-  script passes no `--fallback-command`, so a fallback model appearing here
-  would indicate a configuration you did not request. It is never Jev acceptance.
+- `decided by`: `Jev (<model>)` when Jev answered; a historical host-model
+  record is labelled separately and is not Jev acceptance. Executable outage
+  fallback is disabled in this release.
 - `journal` and `decision`: hash-chained route journal and the immutable
   decision file. `decision record` lines are the per-consultation records.
-- `tokens charged`: sum of `chargedTokens` in Jev's private budget ledger for
-  this run. It includes the full reservation for failed or unknown attempts,
-  so it can exceed the usage shown on the record lines. `unknown` means the
-  ledger could not be read.
+- Host `0/0` counters mean unavailable or unverified, not measured zero;
+  positive host counts are self-reported and unverified. The Jev ledger token
+  total sums the private budget ledger, including reservations for unknown
+  attempts. It is not measured charges or an enforced host-spend cap.
+  `unknown` means the ledger could not be read.
 - `unresolved:` lines list suspension reasons and objects that did not resolve.
 
 Exit codes: 0 decided and resolved, 1 route crashed or printed no result,

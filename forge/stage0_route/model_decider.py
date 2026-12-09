@@ -17,7 +17,8 @@ from .storage import snapshot
 HOST_USAGE_NOTE = (
     "Host usage counters are v1 compatibility fields. If telemetry is unavailable, retain 0/0; this means "
     "unavailable or unverified usage, not measured zero. Positive counts are host-reported and unverified. "
-    "Limits apply to supplied counters, not verified runtime or billable usage. "
+    "The 64,000 per-decision limit and run budget apply to supplied counters, not verified runtime or billable usage. "
+    "Ledger totals are not measured charges and the budget is not an enforced host-spend cap. "
     "Do not replace known counts with zero to avoid a limit.")
 
 

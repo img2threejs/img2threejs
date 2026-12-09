@@ -12,6 +12,7 @@ sys.path.insert(0, str(ROOT / "_shared"))
 sys.path.insert(0, str(ROOT / "stage3_build"))
 from status_banner import emit_status
 from orchestrate_passes import current_pass, pass_acceptance, pass_order, completed_passes
+from routing_release import ROUTING_ONLY, refuse
 from workflow_state import (
     WorkflowStateError,
     load_state,
@@ -75,78 +76,6 @@ def native_binding(state_path: Path, local_state: dict) -> tuple[bool, bool]:
     return any(claimed), all(agreed)
 
 
-def _run_known(workspace: Path, run_id: str) -> bool:
-    """Read-only: the lease is this run's and the journal already started it."""
-    try:
-        lease = json.loads((workspace / ".img2threejs/route/lease.json").read_text(encoding="utf-8"))
-        journal = (workspace / ".img2threejs/route/journal.jsonl").read_text(encoding="utf-8")
-        return type(lease) is dict and lease.get("runId") == run_id and any(
-            entry.get("event") == "run-started" and entry.get("data", {}).get("runId") == run_id
-            for entry in map(json.loads, journal.splitlines()))
-    except (OSError, ValueError, AttributeError):
-        return False
-
-
-def native_main(args, local_state) -> int:
-    """Resolve an authenticated native child's pass; never sculpt synchronization.
-
-    Fails closed (exit 2) without a pinned host policy carrying native callbacks and
-    live authorization. Only currentPass and its derived step fields are updated:
-    loop counts and budgets are never recomputed or reset here.
-    """
-    if args.spec is not None:
-        print("state error: native child does not accept a positional spec", file=sys.stderr)
-        return 2
-    if not native_binding(args.state, local_state)[1]:
-        print("native error: native-selection-invalid", file=sys.stderr)
-        return 2
-    pending = {row["id"]: row["status"] for row in local_state["checklist"]}
-    if pending.get("native-plan-author") == "pending":
-        # Pre-plan phase: report the checklist only. No plan exists to validate, nothing
-        # is written, and currentPass stays untouched.
-        payload = status_payload(local_state)
-        emit_local_state(payload)
-        return 3 if payload["status"] == "stopped" else 0
-    if args.policy_module is None or args.policy_sha256 is None:
-        print("native error: native-authority-unavailable", file=sys.stderr)
-        return 2
-    try:
-        parts = args.state.resolve(strict=True).parts
-        if (local_state["routeChild"].get("workflow") != _NATIVE_WORKFLOW or len(parts) < 7
-                or parts[-5:-3] != (".img2threejs", "objects")
-                or _NATIVE_STATE.fullmatch("/".join(parts[-5:])) is None):
-            print("native error: child-state-mismatch", file=sys.stderr)
-            return 2
-        workspace = Path(*parts[:-5])
-        state_path = "/".join(parts[-5:])
-        if not (workspace / ".img2threejs/route/lease.json").is_file():
-            print("native error: lease-lost", file=sys.stderr)
-            return 2
-        # Lazy: only a native child pays for, or depends on, the decision stack.
-        sys.path.insert(0, str(ROOT.parent))
-        from forge.decision import load_policy
-        from decision_control import DecisionController, DecisionError
-        from workflow_decisions import WorkflowDecisions
-        run_id = local_state["routeChild"]["runId"]
-        # Host approval and run identity are proven BEFORE any write: constructing the
-        # controller would otherwise append run-started to the journal for an unseen run.
-        policy = load_policy(args.policy_module, args.policy_sha256, workspace=workspace,
-                             state_path=state_path, excluded_roots=[Path(root) for root in args.excluded_root])
-        if not _run_known(workspace, run_id):
-            print("native error: lease-lost", file=sys.stderr)
-            return 2
-        controller = DecisionController(workspace, run_id)
-        workflow = WorkflowDecisions(controller, state_path, policy,
-                                     consent=lambda: None, availability=lambda: {"status": "absent"})
-        resolved = workflow.resolve_native_pass()
-    except (DecisionError, WorkflowStateError, OSError, ValueError, KeyError) as error:
-        print(f"native error: {getattr(error, 'reason_code', error)}", file=sys.stderr)
-        return 2
-    payload = status_payload(resolved)
-    emit_local_state(payload)
-    return 3 if payload["status"] == "stopped" else 0
-
-
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="Report the exact next sculpt pipeline command")
     parser.add_argument("spec", type=Path, nargs="?")
@@ -166,6 +95,8 @@ def main(argv: list[str]) -> int:
             print(f"state error: {error}", file=sys.stderr)
             return 2
         route_child = local_state.get("routeChild")
+        if route_child is not None or native_binding(args.state, local_state)[0]:
+            return refuse(ROUTING_ONLY, kind="img2.next-command", version=1)
         if local_state.get("profile") == "textured":
             # A generated model has no sculpt spec, passes or review history: the checklist is the
             # whole state, and nothing here may recompute loop counts from a spec.
@@ -180,8 +111,6 @@ def main(argv: list[str]) -> int:
                 print(f"textured: generation {block['generation']}/{block['maxGenerations']}"
                       + (f", accepted generation {block['accepted']}" if block.get("accepted") else ""))
             return 3 if payload["status"] == "stopped" else 0
-        if native_binding(args.state, local_state)[0]:
-            return native_main(args, local_state)
         if local_state.get("routeDecision"):
             if spec_path is not None:
                 print("state error: routed parent does not accept a positional spec", file=sys.stderr)

@@ -236,7 +236,7 @@ def read_json_file(path):
 
 
 def ledger_tokens(img2_home, workspace, run_id):
-    """Tokens charged for this run, from Jev's private budget ledger; None if unreadable.
+    """Sum Jev ledger counters for this run, including unsettled reservations; None if unreadable.
 
     Mirrors jev_consent._decision_ledger_path: the file name hashes uid, the
     resolved HOME, the resolved workspace and the run id.
@@ -258,7 +258,7 @@ def summarize(workspace, output, img2_home, run_id):
                "journal": str(workspace / ".img2threejs/route/journal.jsonl"),
                "decisionRef": output.get("decisionRef"), "owners": [], "deciders": [],
                "records": [], "unresolved": [], "fallbackDecisions": output.get("fallbackDecisions") or [],
-               "tokensCharged": ledger_tokens(img2_home, workspace, run_id)}
+               "ledgerTokenTotal": ledger_tokens(img2_home, workspace, run_id)}
     reference = output.get("decisionRef")
     match = re.fullmatch(r"\.img2threejs/route/decision-([0-9a-f]{64})\.json", reference or "")
     if match is None:
@@ -286,11 +286,19 @@ def summarize(workspace, output, img2_home, run_id):
         for consultation in row.get("consultations") or []:
             record = read_json_file(workspace / consultation["decisionRef"]) if consultation.get("decisionRef") else None
             usage = (record or {}).get("usage") or {}
+            decider = consultation.get("decider") or ""
+            counts = usage.get("input_tokens"), usage.get("output_tokens")
+            if None in counts or (decider.startswith("model:") and counts == (0, 0)):
+                usage_status = "unavailable-or-unverified"
+            elif decider.startswith("jev:"):
+                usage_status = "jev-reported"
+            else:
+                usage_status = "reported-unverified"
             summary["records"].append({
                 "ref": consultation.get("decisionRef"), "group": (record or {}).get("group"),
                 "decider": consultation.get("decider"), "outcome": consultation.get("outcome"),
                 "reasonCode": consultation.get("reasonCode"),
-                "inputTokens": usage.get("input_tokens"), "outputTokens": usage.get("output_tokens")})
+                "inputTokens": counts[0], "outputTokens": counts[1], "usageStatus": usage_status})
     return summary
 
 
@@ -300,7 +308,7 @@ def describe_decider(decider):
     if decider.startswith("jev:"):
         return "Jev (%s)" % decider[4:]
     if decider.startswith("model:"):
-        return "FALLBACK MODEL %s (not Jev; not Jev acceptance)" % decider[6:]
+        return "host model %s (not Jev; not Jev acceptance)" % decider[6:]
     return decider
 
 
@@ -322,12 +330,15 @@ def print_summary(summary, out):
         line("fallback decision: %s" % json.dumps(fallback, sort_keys=True))
     line("journal: %s" % summary["journal"])
     line("decision: %s" % (summary["decisionRef"] or "none"))
+    usage_labels = {"unavailable-or-unverified": "unavailable or unverified; not measured zero",
+                    "reported-unverified": "self-reported, unverified", "jev-reported": "Jev-reported counters"}
     for record in summary["records"]:
-        line("decision record: %s group=%s decider=%s outcome=%s tokens in/out=%s/%s" % (
+        line("decision record: %s group=%s decider=%s outcome=%s tokens in/out=%s/%s (%s)" % (
             record["ref"], record["group"], record["decider"], record["outcome"],
-            record["inputTokens"], record["outputTokens"]))
-    charged = summary["tokensCharged"]
-    line("tokens charged: %s" % ("unknown (ledger unreadable)" if charged is None else charged))
+            record["inputTokens"], record["outputTokens"], usage_labels[record["usageStatus"]]))
+    total = summary["ledgerTokenTotal"]
+    line("Jev ledger token total (not measured charges or an enforced host-spend cap): %s" % (
+        "unknown (ledger unreadable)" if total is None else total))
     for problem in summary["unresolved"]:
         line("unresolved: %s" % problem)
     line("routing is decision-only: nothing was built or delivered.")
@@ -396,8 +407,8 @@ def main(argv=None, *, runner=subprocess_runner, out=None):
         print("No route was run and nothing was spent. Jev receives the image and charges tokens "
               "only after YOU authorize. Review the workspace, then run:", file=out)
         print("\n  %s\n" % shell_line(env_values, commands[1][1]), file=out)
-        print("Budget %d tokens covers routing, build-strategy, quality-review and repair together; "
-              "each dispatch reserves %d." % (args.token_budget, MIN_TOKEN_BUDGET), file=out)
+        print("Jev requires a grant listing four purposes; this release only runs routing. "
+              "The Jev token budget is %d; each dispatch reserves %d." % (args.token_budget, MIN_TOKEN_BUDGET), file=out)
         print("If Jev reports credential-missing or credential-rejected, run `img2-jev login` yourself.", file=out)
         print("Then re-run this same command to route.", file=out)
         return EXIT_CONSENT

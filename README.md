@@ -200,26 +200,24 @@ by hand ([`docs/INSTALL.md` §3](docs/INSTALL.md#3-required-plugins-and-runtime-
 cannot see an installed plugin, and how plugins reach the pipeline: [`docs/PLUGINS.md`](docs/PLUGINS.md).
 To write a plugin, follow [WRITING_A_PLUGIN.md](https://github.com/img2threejs/img2/blob/main/docs/WRITING_A_PLUGIN.md).
 
-**Routed workflows (unreleased integration).** Read
-[`grimoire/intake/routing.md`](grimoire/intake/routing.md) before routing, Jev, child operations or
-reporting results. The mandatory four groups are routing, build strategy, quality review and repair
-when required. `forge/route.py` and `forge/decision.py` provide the actual lifecycle hooks; routing
-alone does not run the other groups. The base owns eligibility, consent, independent hard gates and
-acceptance. Neither provider advice nor parent checklist completion is a deliverable.
+**Routed integration: routing only.** Read [`grimoire/intake/routing.md`](grimoire/intake/routing.md)
+before routing or creating children. Decide an eligible owner, then optionally initialize pending
+child states with independently approved harness pins. Neither result builds or accepts anything.
 Ordinary `forge/route.py` uses `--decider model` (default), with no Jev installation, login or TTY
 requirement. Missing answers return `questions-ready` and a `questionsRef`; read the bound images,
 answer with the current host model, then resume using accumulated `--model-answers`. The local
 `authorizationId` binds this routing request only, not build/review/repair or delivery authority.
 `--model-id` defaults to the logical selector `host-agent`; it is not a verified provider identity.
-Explicit `--decider jev` retains release pins and external paid-call consent.
-Host-decided pending children can later use separate explicit Jev or no-account lifecycle consent:
-the original active host routing proof is verified read-only, never widened into lifecycle authority.
-Explicit `--no-jev-account` supports the routed lifecycle under a live v2 user grant. Consent each
-purpose with repeatable `--purpose`; v1 grants require personal re-attestation, not automatic upgrade.
-In that legacy mode, routing, child strategy, terminal review and completion bind the same run/reference/model authority;
-all independent terminal gates remain mandatory. Receipts say `model:<id>`, `presentedAsJev: false`.
-Missing or unprovable credentials never grant this exception. Confirmation is read from `/dev/tty`,
-not isolation from same-user code; token usage and model identity are host/user claims.
+Explicit `--decider jev` still requires pinned Jev and the user's image-disclosure and paid-call
+consent for routing. The legacy `--no-jev-account` attestation can still be used for routing but
+does not grant integrated lifecycle access. Build strategy, review, repair, and completion are
+unsupported in this release (routing only), including for Jev and with caller-supplied policy.
+No production lifecycle policy is shipped; do not ask users to log in to unlock these commands.
+
+Host usage: `0/0` means unavailable or unverified, not measured zero. Positive counts are
+self-reported. CLI receipt displays and exports are not measured charges; `--token-budget` limits
+supplied counters, not host spend. `--require-enforceable-spend-cap` refuses before routing.
+The v1 per-decision limit remains 64,000 tokens: the 227,239-token dragon case still overruns it.
 See [deciders](grimoire/intake/routing.md#51-explicit-no-account-routing-decider).
 
 | Plugin | Adds | Output kind | Reached when |
@@ -228,7 +226,7 @@ See [deciders](grimoire/intake/routing.md#51-explicit-no-account-routing-decider
 | `character` | Rigged characters with frozen-pose parity and blocking rig gates | `rigged-3d` | explicit rig intent and actual per-child approved runtime/rig evidence; a narrow live probe is not blanket qualification |
 | `cs2` | CS2 skin spec augmentation inside a base child | `spec-augmentation`, ending as a `3d-object` | authoritative source/classification approval plus mechanical and semantic terminal gates |
 | `pixi2d` | Editable artwork in an existing PixiJS host | `2d-scene` | explicitly `--expected-output 2d`; never a downgrade from 3D |
-| `jev` | Bounded image-aware advice for all four groups | none; advice only | explicit login and per-run four-purpose disclosure/paid-call consent |
+| `jev` | Optional image-aware routing advice | none; advice only | explicit login and per-run four-purpose disclosure/paid-call consent |
 
 `interior`, `pixi2d` and `jev` are absent from the generated catalog table above: confirm local
 availability with `img2 plugins` and `img2 doctor`; routing installs nothing. When requested, the
@@ -240,14 +238,10 @@ img2-jev consent authorize-decisions --workspace WS --run-id RUN --token-budget 
   --accept-image-disclosure --accept-paid-calls
 ```
 
-Never paste a key into chat. One token budget covers all four groups. Missing consent suspends;
-authenticated explicit refusal is distinct. Optional host fallback requires its own executable pin,
-host approval and a journalled proven-outage/refusal path; it never bypasses hard gates.
-
-Host-approved policy modules supply live permissions, source approval and producer authority;
-`--policy-module`/`--policy-sha256` pin executable host code, not the truth of its claims or imports.
-A digest does not approve source rights or provenance. Native/JavaScript source approval is never
-inferred; reviewed Pixi code runs trusted in the same realm, not an arbitrary-JavaScript sandbox.
+Never paste a key into chat. Missing consent suspends explicit Jev routing; an authenticated
+decline is distinct from an outage. Neither permits disclosure to another recipient.
+`--fallback-command` and `--fallback-sha256` are refused before any executable fallback work;
+the standalone OMP fallback adapter also refuses.
 
 CS2 0.3.0 uses a paired, incompatible `--terminal-request` gate ABI. Core binds an immutable
 per-run descriptor into the authenticated review; the global locator is discovery only.
@@ -402,9 +396,9 @@ The net effect: you still get a faithful 3D model from an image, but the expensi
 
 | Script | Role |
 | --- | --- |
-| `route.py` | Route eligible owners, initialize children, or independently verify one completed child; never delivery. |
-| `decision.py` | `strategy-spec`, `strategy-build`, `quality`, `repair`: host-policy-gated child lifecycle decisions and receipts. |
-| `terminal.py` | `prepare` actual approved terminal evidence; `consult` shared semantic review and bind its journal record. |
+| `route.py` | Route eligible owners and initialize pending children; refuses `--complete-child`. |
+| `decision.py` | Integrated strategy, review and repair commands refuse in the routing-only release. |
+| `terminal.py` | Integrated `prepare` and `consult` refuse in the routing-only release. |
 | `stage1_intake/probe_image.py` | Image metadata and obvious technical issues (not a visual check). |
 | `stage2_spec/new_pre_spec_assessment.py` | Classify the object, score complexity, emit a quality contract. |
 | `stage2_spec/new_sculpt_spec.py` | Author the ObjectSculptSpec from the assessment. |
@@ -439,10 +433,10 @@ The net effect: you still get a faithful 3D model from an image, but the expensi
 
 This is a curated selection — `forge/` holds around ninety modules. The executable reference with every flag is [`grimoire/scripts.md`](grimoire/scripts.md), and the gate-by-gate contract is [`grimoire/review/gates_reference.md`](grimoire/review/gates_reference.md). The rest of `grimoire/` holds the rubrics each gate applies (validation, pre-spec assessment, procedural patterns, material and lighting realism, attachment correctness, action-ready models, self-correction).
 
-### Routed/native terminal commands (unreleased)
+### Routed entrypoints (routing only)
 
-Run from the base checkout. `WS` is the parent workspace; `REF` is its immutable route decision.
-Interior/native 3D uses the object proposals and intent; Pixi requires explicit 2D:
+Run from the base checkout. `WS` is the parent workspace. Interior/native 3D uses the object
+proposals and intent; Pixi requires explicit 2D:
 
 ```bash
 python3 forge/route.py --workspace WS --run-id RUN --image ref.png --objects objects.json --explicit-route interior
@@ -450,34 +444,19 @@ python3 forge/route.py --workspace WS --run-id RUN --image ref.png --objects obj
 python3 forge/route.py --workspace WS --run-id RUN --image ref.png --expected-output 2d --explicit-route pixi2d
 ```
 
-Child operations additionally need the independently approved harness pins. The host supplies two
-different policy factories: `build_policy(workspace, state_path)` for `decision.py`, and
-`build_route_policies(workspace, run_id)` for terminal/completion authority. Neither is candidate JSON
-or automatic source approval. See the canonical guide for request schemas and per-owner prerequisites.
+Child creation additionally needs the independently approved harness pins. Resume with real,
+accumulated host answers before requesting pending child states:
 
 ```bash
-# Bash arrays: independently approved canonical paths/digests, never workspace-supplied approvals.
+# Independently approved canonical paths and digests, never workspace-supplied approvals.
 PINS=(--harness-root R --harness-sha COMMIT --harness-executable R/bin/img2.mjs --harness-sha256 HEX)
-POLICY=(--policy-module /absolute/host/route-policy.py --policy-sha256 POLICY_SHA256)
-python3 forge/decision.py strategy-spec --workspace WS --run-id RUN \
-  --child-state .img2threejs/objects/ID/rev-N/state.json --request REQUEST.json \
-  --policy-module /absolute/host/workflow-policy.py --policy-sha256 WORKFLOW_SHA256 "${PINS[@]}"
-# Use strategy-build, quality and repair at their matching lifecycle boundaries.
-python3 forge/terminal.py prepare --workspace WS --run-id RUN --object-id ID \
-  --decision-ref REF "${POLICY[@]}" "${PINS[@]}"
-python3 forge/terminal.py consult --workspace WS --run-id RUN --object-id ID \
-  --decision-ref REF "${POLICY[@]}" "${PINS[@]}"
-python3 forge/route.py --workspace WS --run-id RUN --complete-child ID \
-  --decision-ref REF "${POLICY[@]}" "${PINS[@]}"
+python3 forge/route.py --workspace WS --run-id RUN --image ref.png --objects objects.json \
+  --model-answers answers.json --create-children "${PINS[@]}"
 ```
 
-These entrypoints are implemented but unreleased; command availability is not runtime qualification.
-[`grimoire/intake/routing.md` §9](grimoire/intake/routing.md#9-terminal-artifact-ownership-and-composition)
-defines the per-owner gates. Preparation makes no provider call; consultation occurs outside the held
-parent transaction and binds the actual immutable context/journal record. Completion independently
-replays native/Pixi/CS2 gates and lifecycle proofs; each consumer's decider restrictions still apply.
-All remain `deliverable: false`; source-only artifacts cannot be composed as GLBs, and 3D scene
-placement/measurement/acceptance require separate evidence.
+`decision.py`, `terminal.py` and `route.py --complete-child` return exit 3 with
+`status: unsupported` and `reasonCode: routing-only`, even when invoked directly through
+`img2 core-run` with policy flags. Do not treat a pending child as a build or a deliverable.
 
 ### Optional reference-fidelity tooling
 

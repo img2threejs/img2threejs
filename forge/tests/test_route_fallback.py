@@ -491,11 +491,10 @@ print(json.dumps(build(context, "host-image-model", 0.9, manifest["contextDigest
         controller = DecisionController(self.workspace, "run-1", clock=lambda: 1000.0)
         provider = Mock(side_effect=AssertionError("No Jev calls"))
         consent = lambda: copy.deepcopy(self.grant)
-        record = controller.consult(self.context, provider=provider, fallback=fallback,
-            availability=lambda: {"status": "not-installed"}, consent=consent, request_token_limit=128)
-        self.assertEqual((record["status"], record["decider"]), ("answered", "model:host-image-model"))
-        self.assertEqual(controller.consume(record, self.context, consent=consent), record)
-        self.assertEqual(len(self.invocations()), 1)
+        with self.assertRaisesRegex(DecisionError, "fallback-disabled"):
+            controller.consult(self.context, provider=provider, fallback=fallback,
+                availability=lambda: {"status": "not-installed"}, consent=consent, request_token_limit=128)
+        self.assertEqual(self.invocations(), [])
         provider.assert_not_called()
 
     def test_jpeg_bytes_keep_the_source_hash_and_use_signature_based_extension(self):
@@ -600,9 +599,10 @@ print(json.dumps(build(context, "host-image-model", 0.9, manifest["contextDigest
             context["subject"]["objectId"] = f"object-{index}"
             controller = DecisionController(self.workspace, "run-1", clock=lambda: 1000.0)
             with patch.object(fallback, "bind_context", side_effect=AssertionError("unselected hook")) as hook:
-                controller.consult(context, provider=jev_answer, fallback=fallback,
-                    availability=lambda: {"status": status}, consent=lambda: copy.deepcopy(self.grant),
-                    request_token_limit=128)
+                with self.assertRaisesRegex(DecisionError, "fallback-disabled"):
+                    controller.consult(context, provider=jev_answer, fallback=fallback,
+                        availability=lambda: {"status": status}, consent=lambda: copy.deepcopy(self.grant),
+                        request_token_limit=128)
             hook.assert_not_called()
         self.assertEqual(self.invocations(), [])
 
@@ -637,54 +637,43 @@ class FallbackControllerTests(FallbackFixture):
 
     def test_well_formed_answer_is_accepted_and_journalled_with_model_decider(self):
         path, sha = self.program()
-        record = self.consult(HostFallback(path, sha))
-        self.assertEqual((record["status"], record["reasonCode"]), ("answered", "answered"))
-        self.assertEqual(record["decider"], "model:host-model-1")
-        self.assertEqual(record["model"], "host-model-1")
-        self.assertEqual(record["unavailableReason"], "not-installed")
-        self.assertEqual(record["answers"]["selection"]["choice"], "a")
+        self.assert_reason("fallback-disabled", lambda: self.consult(HostFallback(path, sha)))
         self.jev.assert_not_called()
-        self.assertEqual(len(self.invocations()), 1)
-        self.assertEqual(self.controller.consume(record, self.context(), consent=self.consent), record)
-        self.assertTrue(any(item.get("fallbackAuthorized") for item in self.events("probe")))
-        self.assertEqual([item["decider"] for item in self.events("attempt-pending")], ["model"])
-        saved = json.loads((self.workspace / ".img2threejs/decisions/routing" / (record["recordId"] + ".json")).read_text())
-        self.assertEqual(saved, record)
+        self.assertEqual(self.invocations(), [])
+        self.assertEqual(self.events("attempt-pending"), [])
 
     def test_schema_violations_are_refused_by_the_controller_and_recorded_as_fallback_invalid(self):
         for mode in ("extra-option", "missing-option", "unknown-choice", "bad-sum", "missing-model",
                      "bad-json", "non-object", "duplicate-key", "trailing"):
             with self.subTest(mode=mode):
                 path, sha = self.program(mode)
-                record = self.consult(HostFallback(path, sha), object_id="object-" + mode)
-                self.assertEqual((record["status"], record["reasonCode"]), ("request-input", "fallback-invalid"))
-                self.assertIsNone(record["decider"])
-                self.assertEqual(record["answers"], {})
-                self.assertEqual(record["unavailableReason"], "not-installed")
+                self.assert_reason("fallback-disabled", lambda: self.consult(HostFallback(path, sha),
+                                                                            object_id="object-" + mode))
         self.jev.assert_not_called()
+        self.assertEqual(self.invocations(), [])
 
     def test_probability_floor_is_enforced_by_the_controller(self):
-        below, sha_below = self.program(probability=0.81)
-        record = self.consult(HostFallback(below, sha_below), object_id="below")
-        self.assertEqual((record["status"], record["reasonCode"]), ("request-input", "choice-uncertain"))
-        self.assertEqual(record["decider"], "model:host-model-1")
-        at_floor, sha_floor = self.program(probability=0.82)
-        record = self.consult(HostFallback(at_floor, sha_floor), object_id="floor")
-        self.assertEqual((record["status"], record["decider"]), ("answered", "model:host-model-1"))
+        for probability in (0.81, 0.82):
+            with self.subTest(probability=probability):
+                path, sha = self.program(probability=probability)
+                self.assert_reason("fallback-disabled", lambda: self.consult(HostFallback(path, sha)))
+        self.assertEqual(self.invocations(), [])
 
     def test_controller_error_types_are_not_swallowed(self):
         path, sha = self.program("wrong-digest")
-        self.assert_reason("context-digest-mismatch", lambda: self.consult(HostFallback(path, sha)))
+        self.assert_reason("fallback-disabled", lambda: self.consult(HostFallback(path, sha)))
+        self.jev.assert_not_called()
+        self.assertEqual(self.invocations(), [])
+        self.assertEqual(self.events("attempt-pending"), [])
 
     def test_changed_program_is_refused_before_invocation_and_releases_the_reservation(self):
         path, sha = self.program()
         fallback = HostFallback(path, sha)
         path.write_text(path.read_text() + "\n# edited after approval\n")
-        record = self.consult(fallback)
-        self.assertEqual((record["status"], record["reasonCode"]), ("request-input", "fallback-invalid"))
+        self.assert_reason("fallback-disabled", lambda: self.consult(fallback))
+        self.jev.assert_not_called()
         self.assertEqual(self.invocations(), [])
-        (failure,) = self.events("attempt-failure")
-        self.assertEqual((failure["reasonCode"], failure["tokens"], failure["release"]), ("stale-evidence", 0, 128))
+        self.assertEqual(self.events("attempt-pending"), [])
 
     def test_known_unsent_preflight_failures_release_budget_and_survive_reopen(self):
         for mode in ("invalid-image", "expired-pin"):
@@ -696,31 +685,12 @@ class FallbackControllerTests(FallbackFixture):
                     context["observations"]["images"] = [{"role": "reference", "asset": "source"}]
                 arguments = dict(provider=self.jev, fallback=fallback,
                     availability=lambda: {"status": "not-installed"}, consent=self.consent, request_token_limit=128)
-                verify = fallback._verify
-                now = [100.0]
-
-                def pin(*args):
-                    verify(*args)
-                    if mode == "expired-pin":
-                        now[0] += 2
-
-                with patch.object(fallback, "_verify", side_effect=pin), \
-                        patch("stage0_route.fallback.time.monotonic", side_effect=lambda: now[0]), \
-                        patch("stage0_route.fallback.subprocess.Popen") as launch:
-                    record = self.controller.consult(context, **arguments)
+                original = self.controller.journal_path.read_bytes()
+                with patch("stage0_route.fallback.subprocess.Popen") as launch:
+                    for active in (self.controller, DecisionController(self.workspace, "run-1", clock=lambda: 1000.0)):
+                        self.assert_reason("fallback-disabled", lambda: active.consult(context, **arguments))
                 launch.assert_not_called()
-                reason = "fallback-image-invalid" if mode == "invalid-image" else "fallback-preflight-timeout"
-                self.assertEqual((record["status"], record["reasonCode"]), ("request-input", "fallback-invalid"))
-                for active in (self.controller, DecisionController(self.workspace, "run-1", clock=lambda: 1000.0)):
-                    with active._locked():
-                        entries, state = active._load()
-                    run = state["runs"]["run-1"]
-                    self.assertEqual((run["tokensUsed"], run["tokensReserved"]), (0, 0))
-                    failures = [entry["data"] for entry in entries if entry["event"] == "attempt-failure"
-                                and entry["data"]["reasonCode"] == reason]
-                    self.assertEqual(len(failures), 1)
-                    self.assertEqual((failures[0]["tokens"], failures[0]["release"]), (0, 128))
-                    self.assertEqual(active.consult(context, **arguments), record)
+                self.assertEqual(self.controller.journal_path.read_bytes(), original)
                 self.assertEqual(self.invocations(), [])
         self.jev.assert_not_called()
 
@@ -730,35 +700,32 @@ class FallbackControllerTests(FallbackFixture):
             with self.subTest(mode=mode):
                 path, sha = self.program(mode)
                 fallback = HostFallback(path, sha, timeout=1 if mode == "timeout" else 60)
-                record = self.consult(fallback, object_id="object-" + mode)
-                self.assertEqual((record["status"], record["reasonCode"]), ("request-input", "fallback-invalid"))
-                self.assertEqual(self.events("attempt-failure")[-1]["reasonCode"], reason)
-                calls = len(self.invocations())
-                again = self.consult(fallback, object_id="object-" + mode)
-                self.assertEqual(again["reasonCode"], "fallback-invalid")
-                self.assertEqual(len(self.invocations()), calls)
+                for _ in range(2):
+                    self.assert_reason("fallback-disabled", lambda: self.consult(fallback, object_id="object-" + mode))
+                self.assertEqual(self.events("attempt-failure"), [])
+                self.assertEqual(self.invocations(), [])
 
     def test_jev_answer_never_invokes_the_fallback(self):
         path, sha = self.program()
-        record = self.consult(HostFallback(path, sha), status="present")
-        self.assertEqual(record["decider"], "jev:jev-1.14.0")
-        self.assertNotIn("unavailableReason", record)
-        self.assertEqual(self.jev.call_count, 1)
+        self.assert_reason("fallback-disabled", lambda: self.consult(HostFallback(path, sha), status="present"))
+        self.jev.assert_not_called()
         self.assertEqual(self.invocations(), [])
+        self.assertEqual(self.events("attempt-pending"), [])
 
     def test_uncertain_jev_never_invokes_the_fallback(self):
         path, sha = self.program()
         self.jev.side_effect = lambda projected: build_advisory(projected, "jev-1.14.0", 0.6, canonical_digest(projected))
-        record = self.consult(HostFallback(path, sha), status="present")
-        self.assertEqual(record["status"], "uncertain")
+        self.assert_reason("fallback-disabled", lambda: self.consult(HostFallback(path, sha), status="present"))
+        self.jev.assert_not_called()
         self.assertEqual(self.invocations(), [])
+        self.assertEqual(self.events("attempt-pending"), [])
 
     def test_unproven_availability_never_invokes_the_fallback(self):
         path, sha = self.program()
-        record = self.consult(HostFallback(path, sha), status="availability-unproven")
-        self.assertEqual((record["status"], record["reasonCode"]), ("request-input", "availability-unproven"))
+        self.assert_reason("fallback-disabled", lambda: self.consult(HostFallback(path, sha), status="availability-unproven"))
         self.jev.assert_not_called()
         self.assertEqual(self.invocations(), [])
+        self.assertEqual(self.events("attempt-pending"), [])
 
 
 class FallbackCliTests(FallbackFixture):
@@ -793,21 +760,20 @@ class FallbackCliTests(FallbackFixture):
         path, sha = self.program(mode)
         return ["--fallback-command", str(path), "--fallback-sha256", sha], path, sha
 
-    def parse_error(self, argv):
-        stderr = io.StringIO()
-        with patch.object(route_cli, "DecisionController") as controller, redirect_stderr(stderr):
-            with self.assertRaises(SystemExit) as caught:
-                route_cli.main(argv)
-        self.assertEqual(caught.exception.code, 2)
+    def assert_cli_disabled(self, argv):
+        stdout = io.StringIO()
+        with patch.object(route_cli, "DecisionController") as controller, redirect_stdout(stdout):
+            code = route_cli.main(argv)
+        self.assertEqual((code, json.loads(stdout.getvalue())["reasonCode"]), (3, "fallback-disabled"))
         controller.assert_not_called()
-        return stderr.getvalue()
+        self.assertEqual(self.invocations(), [])
 
     def decision(self, output):
         return json.loads((self.workspace / output["decisionRef"]).read_text())
 
     def test_no_flags_leaves_fallback_unbound_and_the_outage_ends_as_before(self):
         code, output, router, _, jev = self.run_cli()
-        self.assertIsNone(router.call_args.kwargs["fallback"])
+        self.assertNotIn("fallback", router.call_args.kwargs)
         self.assertEqual(code, 3)
         self.assertEqual(output["status"], "request-input")
         self.assertNotIn("fallbackDecisions", output)
@@ -819,14 +785,14 @@ class FallbackCliTests(FallbackFixture):
         _, path, sha = self.flags()
         for argv in (self.args("--fallback-command", str(path)), self.args("--fallback-sha256", sha)):
             with self.subTest(argv=argv[-2:]):
-                self.assertIn("must be supplied together", self.parse_error(argv))
+                self.assert_cli_disabled(argv)
         self.assertEqual(self.invocations(), [])
 
     def test_malformed_digest_and_child_completion_combination_are_parser_errors(self):
         _, path, sha = self.flags()
-        self.parse_error(self.args("--fallback-command", str(path), "--fallback-sha256", sha.upper()))
-        self.parse_error(self.args("--fallback-command", str(path), "--fallback-sha256", "abc"))
-        self.parse_error(["--workspace", str(self.workspace), "--run-id", "run-1", "--complete-child", "object-1",
+        self.assert_cli_disabled(self.args("--fallback-command", str(path), "--fallback-sha256", sha.upper()))
+        self.assert_cli_disabled(self.args("--fallback-command", str(path), "--fallback-sha256", "abc"))
+        self.assert_cli_disabled(["--workspace", str(self.workspace), "--run-id", "run-1", "--complete-child", "object-1",
                           "--decision-ref", ".img2threejs/route/decision-" + "c" * 64 + ".json",
                           "--fallback-command", str(path), "--fallback-sha256", sha])
 
@@ -834,7 +800,7 @@ class FallbackCliTests(FallbackFixture):
         _, path, _ = self.flags()
         code, output, router, controller, jev = self.run_cli(
             ["--fallback-command", str(path), "--fallback-sha256", "0" * 64])
-        self.assertEqual((code, output["status"], output["reasonCode"]), (3, "request-input", "fallback-digest-mismatch"))
+        self.assertEqual((code, output["status"], output["reasonCode"]), (3, "unsupported", "fallback-disabled"))
         controller.assert_not_called()
         router.assert_not_called()
         self.assertEqual(self.invocations(), [])
@@ -842,67 +808,53 @@ class FallbackCliTests(FallbackFixture):
     def test_missing_or_non_executable_command_is_refused(self):
         code, output, _, controller, _ = self.run_cli(
             ["--fallback-command", str(self.programs / "absent.py"), "--fallback-sha256", "0" * 64])
-        self.assertEqual((code, output["reasonCode"]), (3, "fallback-command-unsafe"))
+        self.assertEqual((code, output["reasonCode"]), (3, "fallback-disabled"))
         controller.assert_not_called()
         plain = self.programs / "plain.py"
         plain.write_text("#!/bin/sh\n")
         plain.chmod(0o644)
         code, output, _, controller, _ = self.run_cli(
             ["--fallback-command", str(plain), "--fallback-sha256", hashlib.sha256(plain.read_bytes()).hexdigest()])
-        self.assertEqual((code, output["reasonCode"]), (3, "fallback-command-unsafe"))
+        self.assertEqual((code, output["reasonCode"]), (3, "fallback-disabled"))
         controller.assert_not_called()
 
     def test_well_formed_fallback_decides_and_the_cli_reports_the_model_decider(self):
         extra, path, sha = self.flags()
-        code, output, router, _, jev = self.run_cli(extra)
-        fallback = router.call_args.kwargs["fallback"]
-        self.assertIsInstance(fallback, HostFallback)
-        self.assertEqual((fallback.path, fallback.sha256), (path.resolve(), sha))
-        self.assertEqual((code, output["status"]), (0, "decided"))
-        self.assertFalse(output["executionAuthorized"])
+        code, output, router, controller, jev = self.run_cli(extra, status='capability-unavailable')
+        self.assertEqual((code, output["status"], output["reasonCode"]), (3, "unsupported", "fallback-disabled"))
+        self.assertNotIn("fallbackDecisions", output)
+        router.assert_not_called()
+        controller.assert_not_called()
         jev.assert_not_called()
-        runs = self.invocations()
-        self.assertEqual([run["passId"] for run in runs], ["decomposition", "routing"])
-        self.assertTrue(all(Path(run["cwd"]).resolve() != self.workspace for run in runs))
-        reported = output["fallbackDecisions"]
-        self.assertEqual(len(reported), 2)
-        for item in reported:
-            self.assertEqual(item["decider"], "model:host-model-1")
-            self.assertEqual((item["unavailableReason"], item["outcome"], item["reasonCode"]),
-                             ("capability-unavailable", "answered", "answered"))
-            record = json.loads((self.workspace / ".img2threejs/decisions/routing" / (item["recordId"] + ".json")).read_text())
-            self.assertEqual((record["decider"], record["unavailableReason"]),
-                             (item["decider"], item["unavailableReason"]))
-        row = self.decision(output)["objects"][0]
-        self.assertEqual(row["decider"], "model:host-model-1")
-        self.assertEqual(row["status"], "resolved")
-        self.assertEqual({c["decider"] for c in row["consultations"]}, {"model:host-model-1"})
+        self.assertEqual(self.invocations(), [])
 
     def test_failed_fallback_is_visible_and_never_decides(self):
         extra, _, _ = self.flags("bad-json-routing")
-        code, output, _, _, _ = self.run_cli(extra)
-        self.assertEqual((code, output["status"], output["reasonCode"]), (3, "request-input", "fallback-invalid"))
-        reported = output["fallbackDecisions"]
-        self.assertEqual([item["decider"] for item in reported], ["model:host-model-1", None])
-        self.assertEqual(reported[1]["reasonCode"], "fallback-invalid")
-        self.assertEqual(reported[1]["unavailableReason"], "capability-unavailable")
-        self.assertEqual(len(self.invocations()), 2)
+        code, output, router, controller, jev = self.run_cli(extra, status='capability-unavailable')
+        self.assertEqual((code, output["status"], output["reasonCode"]), (3, "unsupported", "fallback-disabled"))
+        self.assertNotIn("fallbackDecisions", output)
+        router.assert_not_called()
+        controller.assert_not_called()
+        jev.assert_not_called()
+        self.assertEqual(self.invocations(), [])
 
     def test_jev_answer_never_invokes_the_configured_fallback(self):
         extra, _, _ = self.flags()
-        code, output, _, _, jev = self.run_cli(extra, status="present")
-        self.assertEqual((code, output["status"]), (0, "decided"))
+        code, output, router, controller, jev = self.run_cli(extra, status='present')
+        self.assertEqual((code, output["status"], output["reasonCode"]), (3, "unsupported", "fallback-disabled"))
         self.assertNotIn("fallbackDecisions", output)
-        self.assertEqual(jev.call_count, 2)
+        router.assert_not_called()
+        controller.assert_not_called()
+        jev.assert_not_called()
         self.assertEqual(self.invocations(), [])
-        row = self.decision(output)["objects"][0]
-        self.assertTrue(row["decider"].startswith("jev:"))
 
     def test_unproven_outage_never_invokes_the_configured_fallback(self):
         extra, _, _ = self.flags()
-        code, output, _, _, jev = self.run_cli(extra, status="availability-unproven")
-        self.assertEqual((code, output["status"]), (3, "request-input"))
+        code, output, router, controller, jev = self.run_cli(extra, status='availability-unproven')
+        self.assertEqual((code, output["status"], output["reasonCode"]), (3, "unsupported", "fallback-disabled"))
         self.assertNotIn("fallbackDecisions", output)
+        router.assert_not_called()
+        controller.assert_not_called()
         jev.assert_not_called()
         self.assertEqual(self.invocations(), [])
 

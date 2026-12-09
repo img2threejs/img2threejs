@@ -203,7 +203,8 @@ class ProvisionTests(unittest.TestCase):
         self.assertTrue(any("cs2" in problem for problem in record["problems"]))
 
 
-def make_decision_workspace(workspace, *, decider="jev:jev-1.14.0", owner="pixi2d:" + "3" * 64):
+def make_decision_workspace(workspace, *, decider="jev:jev-1.14.0", owner="pixi2d:" + "3" * 64,
+                            usage=(2816, 166)):
     """Faithful but trimmed fixture of a real routed run (adversarial-route-card openmoji-1F7EB).
 
     Only the fields scripts/e2e/route_one.py reads are kept; shapes, key names and
@@ -226,7 +227,7 @@ def make_decision_workspace(workspace, *, decider="jev:jev-1.14.0", owner="pixi2
         "objects": [{"objectId": "whole-image", "ownerRoute": owner, "label": "whole-image"}]})
     record_ref, record_digest = store("decisions/routing", "", {
         "kind": "img2.decision-record", "group": "routing", "decider": decider, "status": "answered",
-        "usage": {"input_tokens": 2816, "output_tokens": 166}})
+        "usage": dict(zip(("input_tokens", "output_tokens"), usage))})
     decision_ref, decision_digest = store("route", "decision-", {
         "kind": "img2.route-decision", "version": 1, "runId": "run-1", "phase": "decided",
         "suspendedAt": None, "inventoryRef": inventory_ref, "objects": [{
@@ -360,6 +361,8 @@ class RouteOneTests(unittest.TestCase):
         self.assertIn("journal: %s" % (self.workspace.resolve() / ".img2threejs/route/journal.jsonl"), text)
         self.assertIn("decision record: .img2threejs/decisions/routing/", text)
         self.assertIn("tokens in/out=2816/166", text)
+        self.assertIn("Jev-reported counters", text)
+        self.assertIn("Jev ledger token total (not measured charges or an enforced host-spend cap)", text)
         self.assertIn("nothing was built", text)
 
     def test_2d_route_has_no_objects_file_and_no_objects_flag(self):
@@ -381,7 +384,7 @@ class RouteOneTests(unittest.TestCase):
         self.assertEqual(code, 21)
         self.assertIn("requested command: img2-jev login", text)
 
-    def test_fallback_model_is_labelled_not_jev(self):
+    def test_host_model_is_labelled_not_jev(self):
         self.granted()
         original = self.runner
 
@@ -393,7 +396,17 @@ class RouteOneTests(unittest.TestCase):
         code = route_one.main(["--home", str(self.home), "--workspace", str(self.workspace), "--image", str(self.image),
                                "--label", "red-cube", "--kind", "3d", "--run-id", "run-1"], runner=routing, out=out)
         self.assertEqual(code, 0)
-        self.assertIn("FALLBACK MODEL host-model-1 (not Jev; not Jev acceptance)", out.getvalue())
+        self.assertIn("host model host-model-1 (not Jev; not Jev acceptance)", out.getvalue())
+        self.assertIn("tokens in/out=2816/166 (self-reported, unverified)", out.getvalue())
+
+    def test_zero_host_usage_is_not_measured_zero(self):
+        self.workspace.mkdir()
+        output = make_decision_workspace(self.workspace, decider="model:host-model-1", usage=(0, 0))
+        summary = route_one.summarize(self.workspace, output, self.home, "run-1")
+        self.assertEqual(summary["records"][0]["usageStatus"], "unavailable-or-unverified")
+        out = io.StringIO()
+        route_one.print_summary(summary, out)
+        self.assertIn("tokens in/out=0/0 (unavailable or unverified; not measured zero)", out.getvalue())
 
     def test_dry_run_executes_nothing_and_creates_no_workspace(self):
         code, text = self.run_main("--dry-run")

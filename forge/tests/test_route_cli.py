@@ -156,7 +156,7 @@ class RouteCliTests(unittest.TestCase):
         self.assertEqual(output["status"], "decided")
         self.assertNotIn("deliverable", output)
         self.assertNotIn("objects", output)
-        self.assertIsNone(self.router_kwargs["fallback"])
+        self.assertNotIn("fallback", self.router_kwargs)
         self.assertIs(self.router_kwargs["discovery"], self.discovery)
         self.assertIs(self.router_kwargs["provider_factory"], factory.return_value)
         self.assertEqual(factory.call_args.kwargs["approved_release"], self.release)
@@ -256,12 +256,13 @@ class RouteCliTests(unittest.TestCase):
         controller = DecisionController(self.workspace, "run-1")
         consent = self.live()
         with patch.object(route_cli, "_run_cli", side_effect=probe):
+            with self.assertRaisesRegex(DecisionError, "fallback-disabled"):
+                controller.consult(context, consent=consent, provider=provider,
+                                   availability=availability, fallback=fallback, request_token_limit=128)
             record = controller.consult(context, consent=consent, provider=provider,
-                                        availability=availability, fallback=fallback, request_token_limit=128)
-            self.assertEqual(controller.consume(record, context, consent=consent), record)
-        self.assertEqual(record["status"], "answered")
-        self.assertEqual(record["unavailableReason"], "consent-declined")
-        self.assertEqual(record["decider"], "model:offline-consent-fixture")
+                                        availability=availability, request_token_limit=128)
+        self.assertEqual((record["status"], record["reasonCode"]), ("unavailable", "consent-declined"))
+        self.assertIsNone(record["decider"])
         provider.assert_not_called()
         availability.assert_not_called()
 
@@ -723,7 +724,7 @@ class ChildInitializationTests(unittest.TestCase):
             status = route_cli.main(argv)
         result = json.loads(output.getvalue())
         self.assertEqual(status, 3)
-        self.assertEqual(result["reasonCode"], "child-terminal-gates-incomplete")
+        self.assertEqual(result["reasonCode"], "routing-only")
         self.assertFalse(result["deliverable"])
         self.assertEqual(state_path.read_bytes(), before)
         route.assert_not_called()

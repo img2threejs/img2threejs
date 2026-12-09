@@ -15,18 +15,16 @@ The isolated E2E runner accepts role/observations; pinned routing distinguishes 
 dependency executables from provider errors. Interior discovery and authority use trusted
 `IMG2_BLENDER_PYTHON` for `interior-bpy>=4.3`, retaining venv invocation identity. Missing bpy
 only makes interior ineligible; it never authorizes another native producer.
-The default installation policy requires all five routed plugins; users may explicitly choose
-a subset. No-account v2 grants explicitly cover selected routing/build/quality/repair purposes;
-v1 grants need re-attestation and are retained, never silently broadened. Textured model answers
-require live run/reference/generation/model authority and immutable, fresh pipeline bindings.
+The default host routing path needs no Jev. Explicit Jev routing retains paid consent. The routed
+release ends at a decided route and pending child states; integrated lifecycle and executable
+outage fallback are refused. Textured model answers use their separate live
+run/reference/generation/model authority and immutable, fresh pipeline bindings.
 CS2 uses the paired 0.3.0 immutable request ABI with context-bound per-run selection, strict
 replay envelopes and separate host-approved non-routed evidence receipts. Generic gate PASS
 remains mechanical-only; routed source/held-verifier/semantic requirements are unchanged.
-Remaining release gates: actual cross-plugin native/visual integration, character material
-captures, final Jev/harness pins, bundled installer/repair integration, public Jev packaging after
-secret-history review and clean-home install/routing acceptance. The procedural-code-only versus
-textured-default product conflict remains an owner release decision; these fixes do not change it.
-Offline checks do not establish those gates.
+Future lifecycle release gates include independently reviewed production policies, actual native
+integration and visual evidence. Separately track final release pins, bundled installer/repair and
+clean-home install/routing acceptance. Offline checks and a pending child do not prove delivery.
 
 ## Shipped
 

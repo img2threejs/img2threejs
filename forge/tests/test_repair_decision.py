@@ -96,7 +96,7 @@ class RepairDecisionTests(unittest.TestCase):
         arguments = {'subject': self.subject, 'bindings': self.bindings, 'failure': self.failure,
                      'candidates': self.candidates, 'scope': self.scope, 'criteria': self.criteria,
                      'requirements': {'criticalFeatures': [{'id': 'handle'}], 'requiredViews': [0, 90, 180, 270]},
-                     'provider': self.provider, 'fallback': self.fallback, 'availability': self.availability,
+                     'provider': self.provider, 'availability': self.availability,
                      'consent': lambda: deepcopy(self.grant), 'request_token_limit': 128}
         arguments.update(overrides)
         return prepare_repair(self.controller, **arguments)
@@ -364,11 +364,11 @@ class RepairDecisionTests(unittest.TestCase):
         self.fallback.assert_not_called()
 
     def test_unavailable_group_uses_shared_fallback_with_same_retention_gate(self):
-        selected = self.prepare(availability=lambda: {'status': 'capability-unavailable'})
-        self.assertEqual(selected['record']['unavailableReason'], 'capability-unavailable')
-        self.assertEqual(self.finish(selected, self.report('trial', intersections=4))['status'], 'reject')
+        result = self.prepare(availability=lambda: {"status": "capability-unavailable"}, fallback=self.fallback)
+        self.assertEqual((result["status"], result["reasonCode"]), ("request-input", "fallback-disabled"))
+        self.assertNotIn("selected", result)
         self.provider.assert_not_called()
-        self.fallback.assert_called_once()
+        self.fallback.assert_not_called()
 
     def test_login_suspends_and_exhausted_budget_never_authorizes_trial(self):
         selected = self.prepare(availability=lambda: {'status': 'credential-missing'})

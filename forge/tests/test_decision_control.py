@@ -72,7 +72,7 @@ class DecisionControlTests(unittest.TestCase):
                 "usage": {"input_tokens": 10, "output_tokens": 2}}
 
     def consult(self, context=None, **overrides):
-        arguments = {"provider": self.provider, "fallback": self.fallback,
+        arguments = {"provider": self.provider,
                      "availability": self.availability, "consent": self.consent, "request_token_limit": 128}
         arguments.update(overrides)
         return self.controller.consult(context or self.context(), **arguments)
@@ -162,15 +162,15 @@ class DecisionControlTests(unittest.TestCase):
                 (workspace / "reference.png").write_bytes(self.reference.read_bytes())
                 controller = DecisionController(workspace, "run-1", clock=lambda: self.now)
                 record = controller.consult(
-                    self.context(), provider=self.provider, fallback=self.fallback,
+                    self.context(), provider=self.provider,
                     availability=lambda: {"status": status, "reasonCode": "login-declined"},
                     consent=self.consent, request_token_limit=128)
-                self.assertEqual(record["unavailableReason"], "login-declined")
-                self.assertEqual(record["decider"], "model:gpt-sol")
+                self.assertEqual(record["reasonCode"], "login-declined")
+                self.assertIsNone(record["decider"])
                 next_record = controller.consult(
-                    self.context("repair"), provider=self.provider, fallback=self.fallback,
+                    self.context("repair"), provider=self.provider,
                     availability=self.availability, consent=self.consent, request_token_limit=128)
-                self.assertEqual(next_record["unavailableReason"], "login-declined")
+                self.assertEqual(next_record["reasonCode"], "login-declined")
                 events = [json.loads(line) for line in controller.journal_path.read_text().splitlines()]
                 self.assertTrue(any(item["event"] == "unavailable"
                                     and item["data"]["scope"] == "run"
@@ -221,18 +221,19 @@ class DecisionControlTests(unittest.TestCase):
 
     def test_proven_not_installed_is_run_wide(self):
         result = self.consult(availability=lambda: {"status": "not-installed"})
-        self.assertEqual(result["decider"], "model:gpt-sol")
-        self.assertEqual(result["unavailableReason"], "not-installed")
-        self.consult(self.context("repair", "second"))
-        self.assertEqual(self.fallback.call_count, 2)
+        self.assertIsNone(result["decider"])
+        self.assertEqual(result["reasonCode"], "not-installed")
+        self.assertEqual(self.consult(self.context("repair", "second"))["reasonCode"], "not-installed")
+        self.fallback.assert_not_called()
         self.provider.assert_not_called()
 
     def test_missing_capability_is_group_scoped(self):
-        self.consult(self.context("repair"), availability=lambda: {"status": "capability-unavailable"})
+        first = self.consult(self.context("repair"), availability=lambda: {"status": "capability-unavailable"})
+        self.assertEqual(first["reasonCode"], "capability-unavailable")
         result = self.consult(self.context("build-strategy"))
         self.assertEqual(result["decider"], "jev:jev-1.14.0")
         self.assertEqual(self.provider.call_count, 1)
-        self.assertEqual(self.fallback.call_count, 1)
+        self.fallback.assert_not_called()
 
     def test_timeout_is_request_scoped(self):
         def provider(context):
@@ -242,10 +243,10 @@ class DecisionControlTests(unittest.TestCase):
         self.provider.side_effect = provider
         first = self.consult()
         second = self.consult(self.context(object_id="second"))
-        self.assertEqual(first["unavailableReason"], "timeout")
+        self.assertEqual(first["reasonCode"], "timeout")
         self.assertTrue(second["decider"].startswith("jev:"))
         self.assertEqual(self.provider.call_count, 2)
-        self.assertEqual(self.fallback.call_count, 1)
+        self.fallback.assert_not_called()
 
     def test_uncertain_and_none_fits_do_not_use_model(self):
         self.provider.side_effect = lambda context: self.advisory(context, probability=0.6)
@@ -259,9 +260,9 @@ class DecisionControlTests(unittest.TestCase):
         self.fallback.assert_not_called()
 
     def test_low_probability_fallback_requests_input(self):
-        self.fallback.side_effect = lambda context: self.advisory(context, model="gpt-sol", probability=0.81)
-        result = self.consult(availability=lambda: {"status": "not-installed"})
-        self.assertEqual(result["status"], "request-input")
+        with self.assertRaisesRegex(DecisionError, "fallback-disabled"):
+            self.consult(fallback=self.fallback, availability=lambda: {"status": "not-installed"})
+        self.fallback.assert_not_called()
 
     def decomposition_context(self):
         context = self.context()
@@ -318,8 +319,8 @@ class DecisionControlTests(unittest.TestCase):
             result["model"] = "host-model"
             result["answers"]["object:cup:visible"]["noul"] = 0
             return result
-        record = self.consult(context, fallback=fallback, availability=lambda: {"status": "not-installed"})
-        self.assertEqual((record["status"], record["decider"]), ("answered", "model:host-model"))
+        with self.assertRaisesRegex(DecisionError, "fallback-disabled"):
+            self.consult(context, fallback=fallback, availability=lambda: {"status": "not-installed"})
 
     def test_localization_semantic_labels_reject_filenames_uppercase_and_punctuation_before_dispatch(self):
         provider = Mock(side_effect=self.decomposition_advisory)
@@ -492,11 +493,11 @@ class DecisionControlTests(unittest.TestCase):
         self.assertEqual(self.consult()["reasonCode"], "consent-required")
         self.provider.assert_not_called()
         self.grant["granted"] = False
-        self.assertEqual(self.consult()["unavailableReason"], "consent-declined")
+        self.assertEqual(self.consult()["reasonCode"], "consent-declined")
         self.grant["granted"] = True
         self.grant["purposes"] = list(GROUPS)
         result = self.consult(self.context("repair"))
-        self.assertEqual(result["unavailableReason"], "consent-declined")
+        self.assertEqual(result["reasonCode"], "consent-declined")
         self.provider.assert_not_called()
 
     def test_elapsed_budget_survives_reopen_and_group_switch(self):

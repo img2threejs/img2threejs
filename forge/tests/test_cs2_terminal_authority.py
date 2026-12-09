@@ -576,23 +576,13 @@ class CS2AuthorityTests(CS2ProtocolFixture):
         fallback = Mock(side_effect=self.model_advisory)
         with patch.object(capture, "_browser", side_effect=self.browser):
             context = self.prepare()
-            record = controller.consult(context, provider=provider, fallback=fallback,
-                availability=lambda: {"status": "capability-unavailable"}, consent=consent, request_token_limit=128)
-            self.assertEqual(record["status"], "answered")
-            self.assertEqual(record["decider"], "model:offline-host-model")
-            self.assertEqual(record["unavailableReason"], "capability-unavailable")
-            record_path = ".img2threejs/decisions/quality-review/" + record["recordId"] + ".json"
-            self.publish_link(context, {"path": record_path, "sha256": sha(_read(self.parent, record_path)[0])})
-            with controller.workspace_transaction(consent=consent) as verify:
-                actual = self.authority.verify_terminal(verify, object_id="subject", child_workspace=self.child,
-                                                        state=self.state, artifact=self.artifact)
-        self.assertEqual(actual, record)
+            with self.assertRaisesRegex(DecisionError, "fallback-disabled"):
+                controller.consult(context, provider=provider, fallback=fallback,
+                    availability=lambda: {"status": "capability-unavailable"}, consent=consent, request_token_limit=128)
         provider.assert_not_called()
-        fallback.assert_called_once()
-        entries = [json.loads(line) for line in controller.journal_path.read_text().splitlines()]
-        self.assertTrue(any(entry["event"] == "probe" and entry["data"].get("fallbackAuthorized") is True
-                            and entry["data"].get("reasonCode") == "capability-unavailable" for entry in entries))
-        self.assertEqual(self.browser_calls, 10)
+        fallback.assert_not_called()
+        self.assertFalse(any(row.get("event") == "attempt-pending"
+                             for row in map(json.loads, controller.journal_path.read_text().splitlines())))
 
     def test_real_journal_rejects_self_asserted_model_outage(self):
         controller = DecisionController(self.parent, "unit-run")
@@ -691,32 +681,40 @@ class CS2HostEvidenceTests(CS2ProtocolFixture):
         self.factory = Mock()
         self.factory.provider.side_effect = AssertionError("offline outage fixture must not dispatch Jev")
 
-    def consult_evidence(self, prepared, *, fallback=None):
+    def consult_evidence(self, prepared, *, fallback=None, provider=None, status=None):
+        if provider is not None:
+            def primary(context):
+                answer = provider(context)
+                answer["model"] = context["requestedModel"]
+                return answer
+            self.factory.provider.side_effect = None
+            self.factory.provider.return_value = primary
         return self.reviews.consult("subject", prepared["context"], controller=self.controller,
             consent=self.consent, provider_factory=self.factory,
-            availability=lambda: {"status": "capability-unavailable"}, fallback=fallback)
+            availability=lambda: {"status": status or ("present" if provider else "capability-unavailable")},
+            fallback=fallback)
 
     def test_actual_journal_review_is_evidence_only_and_cached_resume_does_not_capture_again(self):
-        fallback = Mock(side_effect=self.model_advisory)
+        primary = Mock(side_effect=self.model_advisory)
         with patch.object(capture, "_browser", side_effect=self.browser):
             prepared = self.reviews.prepare("subject")
             # Global discovery state does not select the authenticated review attempt.
             self.put(AREA + "gate-request.json", {"changedDiscoveryOnly": True})
-            reviewed = self.consult_evidence(prepared, fallback=fallback)
-            resumed = self.consult_evidence(prepared, fallback=fallback)
+            reviewed = self.consult_evidence(prepared, provider=primary)
+            resumed = self.consult_evidence(prepared, provider=primary)
         self.assertEqual(reviewed["status"], "reviewed")
         self.assertIs(reviewed["terminalAuthority"], False)
         self.assertIs(reviewed["terminalAcceptance"], False)
         self.assertEqual(reviewed["scope"], "mechanical-replay-only")
         self.assertEqual(reviewed["receipt"], resumed["receipt"])
         self.assertEqual(self.browser_calls, 5)
-        fallback.assert_called_once()
-        self.factory.provider.assert_not_called()
+        primary.assert_called_once()
+        self.factory.provider.assert_called_once()
         self.assertFalse(hasattr(self.reviews, "verify_terminal"))
         receipt = _decode(_read(self.child, reviewed["receipt"]["path"])[0])
         self.assertEqual(receipt, {k: v for k, v in reviewed.items() if k != "receipt"})
         record = _decode(_read(self.child, receipt["record"]["path"])[0])
-        self.assertEqual(record["decider"], "model:offline-host-model")
+        self.assertEqual(record["decider"], "jev:jev-1.14.0")
         with self.controller.workspace_transaction(consent=self.consent) as verify:
             verify(record, _decode(_read(self.child, receipt["context"]["path"])[0]))
         self.assertEqual(_decode(_read(self.child, AREA + "gate-request.json")[0]), {"changedDiscoveryOnly": True})
@@ -763,17 +761,17 @@ class CS2HostEvidenceTests(CS2ProtocolFixture):
         with patch.object(capture, "_browser", side_effect=self.browser):
             prepared = self.reviews.prepare("subject")
             with patch.object(self.reviews._producer, "_gate") as gate:
-                self.reject("cs2-semantic-quality-failed", self.consult_evidence, prepared, fallback=failing)
+                self.reject("cs2-semantic-quality-failed", self.consult_evidence, prepared, provider=failing)
                 gate.assert_not_called()
         self.assertEqual(list(self.child.glob(AREA + "run-*/host-review-receipt-*.json")), [])
 
     def test_pending_review_resumes_original_context_without_recapture(self):
         with patch.object(capture, "_browser", side_effect=self.browser):
             prepared = self.reviews.prepare("subject")
-            pending = self.consult_evidence(prepared)
+            pending = self.consult_evidence(prepared, status="availability-unproven")
             self.assertEqual(pending["status"], "request-input")
             self.assertEqual(pending["context"], prepared["context"])
-            reviewed = self.consult_evidence(prepared, fallback=self.model_advisory)
+            reviewed = self.consult_evidence(prepared, provider=self.model_advisory)
         self.assertEqual(reviewed["status"], "reviewed")
         self.assertEqual(self.browser_calls, 5)
 

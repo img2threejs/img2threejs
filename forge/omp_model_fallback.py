@@ -1,29 +1,5 @@
 #!/usr/bin/env python3
-"""HostFallback's no-argv stdin adapter to an explicitly approved OMP model.
-
-Set IMG2_FALLBACK_OMP to the absolute canonical executable and
-IMG2_FALLBACK_MODEL to an exact provider/model id. The host approves this script
-and its interpreter/dependencies separately through HostFallback's file pin.
-The model receives projected JSON plus only explicitly bound PNG/JPEG attachments,
-not workspace paths. This image disclosure requires a fresh exact host program
-digest approval; declining Jev alone does not enroll this or any other program.
-OMP runs without tools, extensions, skills, rules or session persistence. This
-is process isolation, not an OS/network sandbox. Actual model and token usage
-must be present in OMP's assistant message; model-authored counters are ignored.
-Supported CLI is exactly omp/19.0.1: its built-in no-tools flag alone does not
-disable MCP. A private per-run overlay disables every compiled MCP discovery
-source, retries and model substitution. Other versions fail before a model send.
-Providers whose inference id collides with a disabled discovery source fail
-closed rather than silently restoring that source. No installed config is changed.
-Completed, approved no-tool turns return observed usage even for invalid answers:
-the controller owns advisory validation and the durable debit on rejection.
-Malformed answer bodies use answers=None, never a fabricated valid decision.
-Transport guard failures still raise and leave the reservation unresolved.
-Preflight is inside the deadline; a native decode cannot be preempted, but no
-process launches after expiry. Under HostFallback supervision only an isolated
-wrapper group leader joins version/model children to its own group, allowing
-the outer timeout to kill descendants. Standalone calls own their child groups.
-"""
+"""Disabled executable outage fallback entrypoint; never forwards model inputs."""
 from __future__ import annotations
 
 import hashlib
@@ -42,9 +18,10 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "_shared"))
 from decision_control import DecisionError, _json_bytes, _safe_data, canonical_digest
 from jev_cli_bridge import _file, _json
-from stage0_route.fallback import (HostFallback, _reap, _image_rows, _image_suffix, _check_deadline,
-                                  MAX_IMAGE_BYTES, MAX_IMAGE_FILE,
-                                  IMAGE_MANIFEST_ENV, IMAGE_MANIFEST_SHA_ENV, SUPERVISED_ENV)
+from routing_release import FALLBACK_DISABLED, MESSAGES
+from stage0_route.fallback import (_image_rows, _image_suffix, _check_deadline,
+                                   MAX_IMAGE_BYTES, MAX_IMAGE_FILE,
+                                   IMAGE_MANIFEST_ENV, IMAGE_MANIFEST_SHA_ENV)
 
 MAX_INPUT = 256 * 1024
 TIMEOUT = 55
@@ -261,86 +238,13 @@ def parse_events(raw, projected, approved_model, *, observe=None):
 
 
 def run(projected, *, environment=None, observe=None):
-    deadline = time.monotonic() + TIMEOUT
-    environment = dict(os.environ if environment is None else environment)
-    # Only an isolated wrapper group leader can promise outer group supervision.
-    supervised = environment.get(SUPERVISED_ENV) == "1" and os.getpgrp() == os.getpid()
-    executable, model = configuration(environment)
-    _check_deadline(deadline)
-    digest = hashlib.sha256(_file(executable.parent, executable.name,
-                                  maximum=512 * 1024 * 1024, capture=True)).hexdigest()
-    _check_deadline(deadline)
-    payload = prompt(projected)
-    _check_deadline(deadline)
-    process = None
-    # Supervised scratch belongs to the outer request too: its group-kill cleanup
-    # removes nested files even when SIGKILL prevents this wrapper's finally block.
-    with tempfile.TemporaryDirectory(prefix="img2-omp-",
-                                     dir=Path.cwd() if supervised else None) as scratch:
-        scratch = str(Path(scratch).resolve(strict=True))
-        attachments = _attachments(projected, environment, Path(scratch), deadline=deadline)
-        overlay = Path(scratch) / "isolation.json"
-        overlay.write_text(json.dumps({"disabledProviders": list(_DISCOVERY_DENY),
-                                       "mcp": {"enableProjectConfig": False},
-                                       "retry": {"enabled": False, "maxRetries": 0,
-                                                 "modelFallback": False, "usageAwareFallback": False,
-                                                 "waitForUsageReset": False}}), encoding="utf-8")
-        environment = {key: value for key, value in environment.items()
-                       if not key.startswith(("NODE_", "PYTHON", "BUN_", "PI_", "OMP_"))
-                       and key not in {"TYPESAFE_API_KEY", IMAGE_MANIFEST_ENV,
-                                       IMAGE_MANIFEST_SHA_ENV, SUPERVISED_ENV}}
-        version_process = None
-        try:
-            _check_deadline(deadline)
-            version_process = subprocess.Popen([str(executable), "--version"], cwd=scratch,
-                env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE, shell=False, start_new_session=not supervised)
-            version = HostFallback._exchange(version_process, b"", min(deadline, time.monotonic() + 10))
-            if (version_process.returncode != 0
-                    or version.decode("utf-8").strip() != "omp/" + _SUPPORTED_VERSION):
-                _fail("fallback-omp-version-unsupported")
-        finally:
-            _reap(version_process, own_group=not supervised)
-        _check_deadline(deadline)
-        _file(executable.parent, executable.name, maximum=512 * 1024 * 1024, expected=digest)
-        _check_deadline(deadline)
-        try:
-            # OMP 19.0.1 processes positional @images separately from piped stdin;
-            # initial-message.ts combines stdin with fileImages, not text @syntax.
-            _check_deadline(deadline)
-            process = subprocess.Popen([str(executable), *_FLAGS, "--config", str(overlay),
-                                        "--model", model, *attachments],
-                cwd=scratch, env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE, shell=False, start_new_session=not supervised)
-            raw = HostFallback._exchange(process, payload, deadline)
-            if process.returncode != 0:
-                _fail("fallback-omp-failed")
-            _check_deadline(deadline)
-            _file(executable.parent, executable.name, maximum=512 * 1024 * 1024, expected=digest)
-            _check_deadline(deadline)
-            return parse_events(raw, projected, model, observe=observe)
-        except subprocess.TimeoutExpired:
-            _fail("timeout")
-        except OSError:
-            _fail("fallback-omp-failed")
-        finally:
-            _reap(process, own_group=not supervised)
+    _fail(FALLBACK_DISABLED)
 
 
 def main():
-    try:
-        raw = sys.stdin.buffer.read(MAX_INPUT + 1)
-        if len(raw) > MAX_INPUT:
-            _fail("context-too-large")
-        result = run(_json(raw))
-        sys.stdout.buffer.write(_json_bytes(result) + b"\n")
-        return 0
-    except Exception as error:
-        reason = getattr(error, "reason_code", "fallback-invalid")
-        if type(reason) is not str or re.fullmatch(r"[a-z][a-z0-9-]{0,95}", reason) is None:
-            reason = "fallback-invalid"
-        print(json.dumps({"kind": "img2.fallback-error", "reasonCode": reason}), file=sys.stderr)
-        return 3
+    print(json.dumps({"kind": "img2.fallback-error", "reasonCode": FALLBACK_DISABLED,
+                      "message": MESSAGES[FALLBACK_DISABLED]}), file=sys.stderr)
+    return 3
 
 
 if __name__ == "__main__":

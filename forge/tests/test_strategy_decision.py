@@ -48,7 +48,7 @@ class StrategyDecisionTests(unittest.TestCase):
                       "sha256": "c" * 64, "tokenBudget": 10000}
         self.provider = Mock(side_effect=self.advisory)
         self.fallback = Mock(side_effect=lambda ctx: self.advisory(ctx, model="host-model"))
-        self.options = {"provider": self.provider, "fallback": self.fallback,
+        self.options = {"provider": self.provider,
                         "availability": lambda: {"status": "present"},
                         "consent": lambda: copy.deepcopy(self.grant), "request_token_limit": 128}
 
@@ -276,11 +276,11 @@ class StrategyDecisionTests(unittest.TestCase):
         self.fallback.assert_not_called()
 
     def test_model_fallback_uses_same_filtered_context_only_after_proven_outage(self):
-        self.context["candidates"][1]["operations"] = ["unknown"]
-        result = self.stage().consult(**dict(self.options, availability=lambda: {"status": "capability-unavailable"}))
-        self.assertEqual(result["record"]["decider"], "model:host-model")
-        self.assertEqual([p["id"] for p in self.fallback.call_args.args[0]["candidates"]], ["a"])
+        with self.assertRaisesRegex(DecisionError, "fallback-disabled"):
+            self.stage().consult(**dict(self.options, fallback=self.fallback,
+                availability=lambda: {"status": "capability-unavailable"}))
         self.provider.assert_not_called()
+        self.fallback.assert_not_called()
 
     def test_shared_object_deadline_is_not_reset_by_strategy_revision(self):
         self.select()

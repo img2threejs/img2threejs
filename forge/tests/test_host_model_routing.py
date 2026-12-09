@@ -655,55 +655,22 @@ class HostModelRoutingTests(unittest.TestCase):
                 "--harness-executable", str(self.workspace / "harness/bin/img2.mjs"),
                 "--harness-sha256", "b" * 64]
 
-        def completed(router, loaded, pinned_harness, consent, object_id, *, policies=None):
-            self.assertEqual(router.verify_decision(loaded["decisionRef"]), decision)
-            consent()
-            # Test-owned success boundary only; no native runtime/terminal acceptance claim.
-            return {"status": "in-progress"}
-
+        child = self.workspace / descriptor["statePath"]
+        before = child.read_bytes()
         for mode, flags in (("jev", ["--decider", "jev"]),
                             ("no-account", ["--no-jev-account", "--image", "ref.png"])):
             with self.subTest(lifecycle=mode):
                 output = io.StringIO()
-                with patch.object(cli, "PinnedDiscovery", side_effect=lambda controller:
-                        fixtures.FixtureDiscovery(self.workspace)), \
-                        patch.object(cli, "HarnessPin", return_value=harness), \
-                        patch.object(cli, "LiveConsent", return_value=jev_consent), \
-                        patch.object(cli, "_approved_lock", return_value={}), \
-                        patch.object(cli, "_complete_child", side_effect=completed), redirect_stdout(output):
+                with patch.object(cli, "LiveConsent", side_effect=AssertionError("Jev consent lookup")), \
+                        patch.object(cli, "_complete_child", side_effect=AssertionError("completion dispatch")), \
+                        redirect_stdout(output):
                     code = cli.main([*argv, *flags])
                 value = json.loads(output.getvalue())
-                self.assertEqual((code, value["status"]), (0, "child-completed"), value)
-                for key in ("decisionMode", "authorizationId", "presentedAsJev", "modelId",
-                            "routingPolicyVersion", "allowedPurposes"):
-                    self.assertEqual(value[key], decision[key])
-                self.assertEqual(value["decisionRef"], result["decisionRef"])
-                self.assertEqual(value["decider"], "model:" + decision["modelId"])
-                self.assertNotIn("attestationId", value)
+                self.assertEqual((code, value["status"], value["reasonCode"]), (3, "unsupported", "routing-only"))
+                self.assertFalse({"decider", "authorizationId", "lifecycleAuthority"} & value.keys())
                 self.assertFalse(value["terminalAcceptance"])
                 self.assertFalse(value["deliverable"])
-                if mode == "no-account":
-                    self.assertEqual(value["lifecycleAuthority"], grant.metadata())
-                    self.assertEqual(value["lifecycleAuthority"]["decider"], "model:" + grant.model_id)
-                else:
-                    self.assertNotIn("lifecycleAuthority", value)
-
-        def revoked_after_completion(*args, **kwargs):
-            completed(*args, **kwargs)
-            case.mint(revoke=True)
-            return {"status": "in-progress"}
-
-        output = io.StringIO()
-        with patch.object(cli, "PinnedDiscovery", side_effect=lambda controller:
-                fixtures.FixtureDiscovery(self.workspace)), \
-                patch.object(cli, "HarnessPin", return_value=harness), \
-                patch.object(cli, "_complete_child", side_effect=revoked_after_completion), \
-                redirect_stdout(output):
-            code = cli.main([*argv, "--no-jev-account", "--image", "ref.png"])
-        value = json.loads(output.getvalue())
-        self.assertEqual((code, value["reasonCode"]), (3, "attestation-revoked"))
-        self.assertEqual(value["decisionMode"], "no-jev-account-pending")
-        self.assertFalse({"decider", "authorizationId", "lifecycleAuthority"} & value.keys())
+                self.assertEqual(child.read_bytes(), before)
 
 
     def test_answer_envelope_refuses_malformed_shapes_before_any_debit(self):
@@ -861,9 +828,10 @@ class HostModelRoutingTests(unittest.TestCase):
         before = journal_path.read_bytes()
         argv = ["--workspace", str(self.workspace), "--run-id", "run-1",
                 "--complete-child", "object-0", "--decision-ref", output["decisionRef"]]
-        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as caught:
-            cli.main(argv)
-        self.assertEqual(caught.exception.code, 2)
+        refused = io.StringIO()
+        with redirect_stdout(refused):
+            code = cli.main(argv)
+        self.assertEqual((code, json.loads(refused.getvalue())["reasonCode"]), (3, "routing-only"))
         self.assertEqual(journal_path.read_bytes(), before)
         self.assertFalse((self.workspace / ".img2threejs/state.json").exists())
 
@@ -1011,6 +979,8 @@ class HostModelRoutingTests(unittest.TestCase):
                                          "model", "answers", "usage"})
         self.assertEqual((template["kind"], template["version"]), ("img2.decision-advisory", 1))
         self.assertEqual(template["usage"], {"input_tokens": 0, "output_tokens": 0})
+        self.assertIn("not an enforced host-spend cap", note)
+        self.assertIn("64,000", note)
         self.assertNotIn("hostUsage", self.pending_output)
         # A template zero is still accepted: unavailable telemetry must not block the flow.
         filled = self.answer(question)
@@ -1061,6 +1031,9 @@ class HostModelRoutingTests(unittest.TestCase):
                     self.assertEqual(set(row), USAGE_ROW_KEYS)
                     self.assertEqual((row["usageBasis"], row["capBasis"]),
                                      ("host-claim-unverified", "supplied-counters-only"))
+                    self.assertFalse(output["hostSpendCapEnforced"])
+                    self.assertIn("not measured charges", output["hostUsageNote"])
+                    self.assertIn("not an enforced host-spend cap", output["hostUsageNote"])
                     stored = json.loads((self.workspace / row["decisionRef"]).read_bytes())
                     self.assertEqual(stored["decisionMode"], "host-model")
                 text = json.dumps(rows).lower()
@@ -1068,6 +1041,12 @@ class HostModelRoutingTests(unittest.TestCase):
                     self.assertNotIn(claim, text.replace("unverified", "").replace("unavailable-or-", ""))
                 self.assertNotIn("input_tokens", text)
                 self.assertNotIn("hostUsage", json.dumps(decision))
+
+    def test_enforceable_host_spend_cap_request_is_refused_before_routing(self):
+        code, output = self.invoke("--require-enforceable-spend-cap")
+        self.assertEqual((code, output["reasonCode"]), (3, "host-spend-cap-unavailable"), output)
+        self.assertNotIn("questionsRef", output)
+        self.assertFalse((self.workspace / ".img2threejs").exists())
 
     def test_host_usage_mixed_and_partial_rounds(self):
         # No answers yet: no consumed receipt, so no field.
@@ -1153,8 +1132,10 @@ class HostModelRoutingTests(unittest.TestCase):
                 new_code, current = box.invoke(new, with_answers=True)
                 self.assertEqual(new_code, frozen_code)
                 rows = current["hostUsage"]
+                self.assertFalse(current["hostSpendCapEnforced"])
+                self.assertIn("not measured charges", current["hostUsageNote"])
                 # The aggregate decision carries timestamps, so its ref differs per invocation (as before).
-                volatile = {"hostUsage", "decisionRef", "sha256", "questionsRef"}
+                volatile = {"hostUsage", "hostUsageNote", "hostSpendCapEnforced", "decisionRef", "sha256", "questionsRef"}
                 self.assertEqual({k: v for k, v in current.items() if k not in volatile},
                                  {k: v for k, v in frozen_replay.items() if k not in volatile})
                 if partial:
@@ -1273,16 +1254,16 @@ class HostModelRoutingTests(unittest.TestCase):
         code, output = case.invoke()
         self.assertEqual((code, output["status"]), (0, "decided"), output)
         self.assertNotIn("hostUsage", output)
-        # Library paths without exact host authority (Jev-shaped provider; outage fallback).
-        case = fixtures.Stage0RouteTests()
-        case.setUp()
-        self.addCleanup(case.doCleanups)
-        for label, status in (("paid-provider", "present"), ("outage-fallback", "capability-unavailable")):
-            with self.subTest(label):
+        # Use fresh runs so the outage case cannot replay a successful paid receipt.
+        for status in ("present", "capability-unavailable"):
+            with self.subTest(status=status):
+                case = fixtures.Stage0RouteTests()
+                case.setUp()
+                self.addCleanup(case.doCleanups)
                 case.discovery.availability.return_value = {"status": status}
                 router = case.router()
                 result = router.route(image="reference.png", objects=case.proposals())
-                self.assertEqual(result["decision"]["phase"], "decided")
+                self.assertEqual(result["decision"]["phase"], "decided" if status == "present" else "suspended")
                 self.assertEqual(router.host_usage, [])
         # Historical host route completed under separate lifecycle authority: never labelled as host advice.
         result, descriptor, harness = self.create_host_child()
@@ -1312,8 +1293,7 @@ class HostModelRoutingTests(unittest.TestCase):
                         redirect_stdout(output):
                     code = cli.main([*argv, *flags])
                 value = json.loads(output.getvalue())
-                self.assertEqual((code, value["status"]), (0, "child-completed"), value)
-                self.assertEqual(value["decisionMode"], decision["decisionMode"])
+                self.assertEqual((code, value["reasonCode"]), (3, "routing-only"), value)
                 self.assertNotIn("hostUsage", value)
 
     def test_host_usage_forgery_and_invalid_inputs(self):

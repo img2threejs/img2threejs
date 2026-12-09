@@ -62,7 +62,7 @@ class TerminalReviewTests(unittest.TestCase):
         self.availability = Mock(return_value={"status": "present"})
         self.fallback = Mock(side_effect=AssertionError("fallback must not run"))
         self.reviews = terminal.TerminalReviews(self.parent, provider_factory=self.factory,
-            availability=self.availability, fallback=self.fallback)
+            availability=self.availability)
         self.link = self.child / (route_fixtures.AREA + "quality-review-link.json")
 
     def provider(self, context):
@@ -258,17 +258,18 @@ class TerminalCLIContractTests(unittest.TestCase):
         self.assertEqual(parser.parse_args(args).command, "prepare")
         for flag in ("--workspace", "--run-id", "--object-id", "--decision-ref", "--policy-module",
                      "--policy-sha256", "--harness-root", "--harness-sha", "--harness-executable", "--harness-sha256"):
-            shortened = args[:]
-            index = shortened.index(flag)
-            del shortened[index:index + 2]
-            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-                parser.parse_args(shortened)
+            index = args.index(flag)
+            output = io.StringIO()
+            with self.subTest(flag=flag), redirect_stdout(output):
+                code = terminal.main(args[:index] + args[index + 2:])
+            self.assertEqual((code, json.loads(output.getvalue())["reasonCode"]), (3, "routing-only"))
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             parser.parse_args(args + ["--context", "caller-authority.json"])
-        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-            terminal.main(args + ["--fallback-command", "/host/fallback"])
-        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-            terminal.main(args + ["--fallback-sha256", "f" * 64])
+        for flag, value in (("--fallback-command", "/host/fallback"), ("--fallback-sha256", "f" * 64)):
+            output = io.StringIO()
+            with redirect_stdout(output):
+                code = terminal.main([*args, flag, value])
+            self.assertEqual((code, json.loads(output.getvalue())["reasonCode"]), (3, "fallback-disabled"))
 
     def test_actionable_login_and_consent_remain_distinct_and_never_accept(self):
         for reason, command in (("credential-missing", "img2-jev login"),
@@ -286,11 +287,12 @@ class TerminalCLIContractTests(unittest.TestCase):
             args[args.index("--workspace") + 1] = temporary
             output = io.StringIO()
             error = DecisionError("private-secret-key")
-            with patch.object(route, "_load_decision", side_effect=error), redirect_stdout(output):
+            with patch.object(route, "_load_decision", side_effect=error) as load, redirect_stdout(output):
                 code = terminal.main(args)
+            load.assert_not_called()
         value = json.loads(output.getvalue())
         self.assertEqual(code, 3)
-        self.assertEqual(value["reasonCode"], "terminal-input-invalid")
+        self.assertEqual(value["reasonCode"], "routing-only")
         self.assertNotIn("private-secret", output.getvalue())
 
     def test_actual_cli_preserves_named_native_policy_refusal_without_raw_details(self):
@@ -299,11 +301,12 @@ class TerminalCLIContractTests(unittest.TestCase):
             args[args.index("--workspace") + 1] = temporary
             output = io.StringIO()
             error = terminal.ParentError("native-policy-unavailable:private-detail")
-            with patch.object(route, "_load_decision", side_effect=error), redirect_stdout(output):
+            with patch.object(route, "_load_decision", side_effect=error) as load, redirect_stdout(output):
                 code = terminal.main(args)
+            load.assert_not_called()
         value = json.loads(output.getvalue())
         self.assertEqual(code, 3)
-        self.assertEqual(value["reasonCode"], "native-policy-unavailable")
+        self.assertEqual(value["reasonCode"], "routing-only")
         self.assertNotIn("private-detail", output.getvalue())
         self.assertFalse(value["terminalAcceptance"])
 
@@ -349,44 +352,14 @@ class TerminalDeclinedFallbackTests(unittest.TestCase):
         case = route_fixtures.RouteAuthorityTests()
         self.addCleanup(case.doCleanups)
         router_class = route_fixtures.Router
+        fallback = Mock(side_effect=AssertionError("fallback must not receive images"))
         def declined_router(*args, **kwargs):
             case.grant.update(granted=False, purposes=[])
-            def answer(projected):
-                result = case.quality_answer(projected) if projected["group"] == "quality-review" else case.answer(projected)
-                result["group"] = projected["group"]
-                result["model"] = "offline-terminal-fixture"
-                return result
-            kwargs["fallback"] = answer
-            return router_class(*args, **kwargs)
+            return router_class(*args, **dict(kwargs, fallback=fallback))
         with patch.object(route_fixtures, "Router", side_effect=declined_router):
-            case.setUp()
-        fixture, authority = case.quality_fixture()
-        child = fixture[1]
-        parent = RouteParent(case.controller, verify_aggregate=authority, consent=case.consent)
-        parent_before = (case.workspace / ".img2threejs/state.json").read_bytes()
-        child_before = (child / "state.json").read_bytes()
-        factory = Mock()
-        factory.provider.side_effect = AssertionError("declined Jev must not receive a review")
-        def review(projected):
-            result = case.quality_answer(projected)
-            result["model"] = "offline-terminal-fixture"
-            return result
-        reviews = terminal.TerminalReviews(parent, provider_factory=factory,
-            availability=lambda: {"status": "credential-missing"}, fallback=review)
-        # Only capture transport is synthetic; route, journal and semantic consumer are real.
-        with patch.object(authority._pixi_capture_authority, "verify_capture", return_value=None):
-            result = reviews.consult("whole-image")
-        self.assertEqual(result["status"], "decision-recorded")
-        record = terminal._decode(terminal._read(case.workspace, result["record"]["path"])[0])
-        self.assertEqual(record["decider"], "model:offline-terminal-fixture")
-        self.assertEqual(record["unavailableReason"], "consent-declined")
-        with case.controller.workspace_transaction(consent=case.consent) as verify:
-            authenticated = authority.consume_pixi_quality(verify, "whole-image", child)
-            self.assertEqual(authenticated["recordId"], record["recordId"])
-        case.provider.assert_not_called()
-        factory.provider.assert_not_called()
-        self.assertEqual((case.workspace / ".img2threejs/state.json").read_bytes(), parent_before)
-        self.assertEqual((child / "state.json").read_bytes(), child_before)
+            with self.assertRaisesRegex(ValueError, "fallback-disabled"):
+                case.setUp()
+        fallback.assert_not_called()
 
 
 if __name__ == "__main__":

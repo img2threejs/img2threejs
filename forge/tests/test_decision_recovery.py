@@ -117,7 +117,7 @@ class DecisionRecoveryTests(unittest.TestCase):
                 "usage": {"input_tokens": 31, "output_tokens": 7}}
 
     def consult(self, context=None, **overrides):
-        arguments = {"provider": self.provider, "fallback": self.fallback,
+        arguments = {"provider": self.provider,
                      "availability": self.available, "consent": self.consent,
                      "request_token_limit": 128}
         arguments.update(overrides)
@@ -382,29 +382,29 @@ class DecisionRecoveryTests(unittest.TestCase):
     def test_refusal_is_run_wide_after_reopen_even_when_grant_changes(self):
         self.grant["granted"] = False
         first = self.consult()
-        self.assert_persisted(first)
-        self.assertEqual(first["unavailableReason"], "consent-declined")
+        self.assert_persisted(first, status="unavailable", reason="consent-declined")
+        self.assertEqual(first["reasonCode"], "consent-declined")
         self.controller = self.reopen()
         self.grant["granted"] = True
         second = self.consult(self.context("quality-review"))
-        self.assert_persisted(second, reason="review-evidence-only")
-        self.assertEqual(second["unavailableReason"], "consent-declined")
-        self.assertEqual(second["decider"], "model:gpt-sol")
+        self.assert_persisted(second, status="unavailable", reason="consent-declined")
+        self.assertEqual(second["reasonCode"], "consent-declined")
+        self.assertIsNone(second["decider"])
         self.provider.assert_not_called()
-        self.assertEqual(self.fallback.call_count, 2)
+        self.fallback.assert_not_called()
         refusal = [event for event in self.events("unavailable") if event["reasonCode"] == "consent-declined"]
         self.assertEqual(refusal[0]["scope"], "run")
 
     def test_program_probe_not_installation_absence_alone_proves_run_wide_outage(self):
         first = self.consult(provider=None, availability=lambda: {"status": "not-installed"})
-        self.assert_persisted(first)
-        self.assertEqual(first["unavailableReason"], "not-installed")
+        self.assert_persisted(first, status="unavailable", reason="not-installed")
+        self.assertEqual(first["reasonCode"], "not-installed")
         self.controller = self.reopen()
         second = self.consult(self.context("repair", object_id="other-cup"))
-        self.assert_persisted(second)
-        self.assertEqual(second["unavailableReason"], "not-installed")
+        self.assert_persisted(second, status="unavailable", reason="not-installed")
+        self.assertEqual(second["reasonCode"], "not-installed")
         self.provider.assert_not_called()
-        self.assertEqual(self.fallback.call_count, 2)
+        self.fallback.assert_not_called()
         self.assertEqual(self.events("unavailable")[0]["scope"], "run")
 
     def test_transient_provider_failures_do_not_disable_next_object(self):
@@ -412,26 +412,26 @@ class DecisionRecoveryTests(unittest.TestCase):
             with self.subTest(reason=reason):
                 context = self.context(object_id="failed-" + str(index))
                 failed = self.consult(context, provider=Mock(side_effect=DecisionError(reason)))
-                self.assert_persisted(failed)
-                self.assertEqual(failed["unavailableReason"], reason)
-                self.assertEqual(failed["decider"], "model:gpt-sol")
+                self.assert_persisted(failed, status="unavailable", reason=reason)
+                self.assertEqual(failed["reasonCode"], reason)
+                self.assertIsNone(failed["decider"])
                 self.controller = self.reopen()
                 healthy = self.consult(self.context("build-strategy", object_id="healthy-" + str(index)))
                 self.assert_persisted(healthy)
                 self.assertEqual(healthy["decider"], "jev:jev-1.14.0")
                 self.assertEqual(self.events("attempt-failure")[-1]["reasonCode"], reason)
         self.assertEqual(self.provider.call_count, 4)
-        self.assertEqual(self.fallback.call_count, 4)
+        self.fallback.assert_not_called()
         self.assertEqual(self.events("unavailable"), [])
 
     def test_missing_group_capability_does_not_disable_other_groups(self):
         first = self.consult(self.context("repair"), availability=lambda: {"status": "capability-unavailable"})
-        self.assert_persisted(first)
+        self.assert_persisted(first, status="unavailable", reason="capability-unavailable")
         self.controller = self.reopen()
         self.assert_persisted(self.consult(self.context("build-strategy")))
         self.assert_persisted(self.consult(self.context()))
         self.assertEqual(self.provider.call_count, 2)
-        self.assertEqual(self.fallback.call_count, 1)
+        self.fallback.assert_not_called()
         self.assertEqual(self.events("unavailable")[0]["scope"], "group")
 
     def test_valid_uncertain_advice_is_cached_and_never_model_overridden(self):

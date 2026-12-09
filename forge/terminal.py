@@ -1,22 +1,10 @@
 #!/usr/bin/env python3
-"""Prepare or consult a routed child's authenticated terminal quality review.
-
-Both commands reproduce context from approved actual local producers. No context
-or authority JSON is accepted. prepare never calls a decision provider or writes
-a quality-review link. consult publishes only a journal-verified answered record;
-neither command completes a child or grants terminal acceptance.
-
-The four explicit harness pins and an external, SHA256-pinned host policy module
-are required, exactly as for routing. Policy code and its dependencies are trusted
-host code, not sandboxed candidate code. Only route --complete-child can perform
-the independent terminal verification and lifecycle completion afterwards.
-"""
+"""Integrated terminal preparation and consultation are unsupported in this release (routing only)."""
 from __future__ import annotations
 
 import argparse
 from copy import deepcopy
 import hashlib
-import json
 from pathlib import Path
 import re
 import sys
@@ -26,15 +14,11 @@ sys.path.insert(0, str(ROOT.parent))
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "_shared"))
 
-from decision_control import DecisionController, DecisionError, canonical_digest
-from jev_provider_factory import JevProviderFactory
+from decision_control import DecisionError, canonical_digest
 from route_authority import RouteAuthority
 from route_parent import ParentError, _decode, _encode, _read, _write
-from stage0_route.discovery import read_only_probes
-from stage0_route.fallback import HostFallback
+from routing_release import FALLBACK_DISABLED, ROUTING_ONLY, add_fallback_flags, fallback_requested, refuse
 import route
-from route_no_account import RoutingNoAccount
-from stage0_route.model_decider import ModelDecider
 
 
 _AUTH = {"credential-missing", "credential-rejected", "credential-storage-error"}
@@ -124,21 +108,20 @@ class TerminalReviews:
 def build_parser():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("prepare", "consult"))
-    parser.add_argument("--workspace", type=Path, required=True)
-    parser.add_argument("--run-id", required=True)
-    parser.add_argument("--object-id", required=True)
-    parser.add_argument("--decision-ref", required=True)
-    parser.add_argument("--policy-module", type=Path, required=True)
-    parser.add_argument("--policy-sha256", required=True)
-    parser.add_argument("--harness-root", type=Path, required=True)
-    parser.add_argument("--harness-sha", required=True)
-    parser.add_argument("--harness-executable", type=Path, required=True)
-    parser.add_argument("--harness-sha256", required=True)
-    parser.add_argument("--fallback-command", type=Path)
-    parser.add_argument("--fallback-sha256")
+    parser.add_argument("--workspace", type=Path)
+    parser.add_argument("--run-id")
+    parser.add_argument("--object-id")
+    parser.add_argument("--decision-ref")
+    parser.add_argument("--policy-module", type=Path)
+    parser.add_argument("--policy-sha256")
+    parser.add_argument("--harness-root", type=Path)
+    parser.add_argument("--harness-sha")
+    parser.add_argument("--harness-executable", type=Path)
+    parser.add_argument("--harness-sha256")
+    add_fallback_flags(parser)
     parser.add_argument("--no-jev-account", action="store_true")
-    parser.add_argument("--image", help="Attested workspace-relative reference; required in no-account mode")
-    parser.add_argument("--model-answers", help="Workspace-relative attestation-bound model answers")
+    parser.add_argument("--image")
+    parser.add_argument("--model-answers")
     return parser
 
 
@@ -166,59 +149,8 @@ def command_output(result, *, consent=None, trusted_parent_error=False):
 def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
-    if (args.fallback_command is None) != (args.fallback_sha256 is None):
-        parser.error("fallback command and digest must be supplied together")
-    if args.no_jev_account and (not args.image or args.fallback_command):
-        parser.error("no-account mode requires --image and excludes outage fallback")
-    if not args.no_jev_account and (args.image or args.model_answers):
-        parser.error("--image/--model-answers require --no-jev-account")
-    if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,159}", args.object_id) is None:
-        parser.error("--object-id must be a valid object ID")
-    consent = None
-    try:
-        workspace = args.workspace.resolve(strict=True)
-        result = route._load_decision(workspace, args.decision_ref, args.run_id)
-        release = None if args.no_jev_account else route._approved_lock()
-        fallback = None if args.fallback_command is None else HostFallback(args.fallback_command, args.fallback_sha256)
-        consent = RoutingNoAccount(workspace, args.run_id, args.image) if args.no_jev_account else None
-        controller = DecisionController(workspace, args.run_id, routing_authority=consent)
-        discovery = route.PinnedDiscovery(controller)
-        if not args.no_jev_account:
-            consent = route.LiveConsent(discovery, release, args.run_id, Path(sys.executable))
-            discovery.consent_probe = consent
-        harness = route.HarnessPin(args.harness_root, args.harness_sha, args.harness_executable,
-                                   args.harness_sha256, route.HostGit() if args.no_jev_account else consent)
-        discovery.harness, discovery.runner = harness.argv, harness.runner
-        discovery.enumerate()
-        policies = route.load_route_policies(args.policy_module, args.policy_sha256,
-            workspace=workspace, run_id=args.run_id, excluded_roots=route.route_policy_roots(discovery, harness))
-        factory = (ModelDecider(controller, consent, args.model_answers) if args.no_jev_account else
-                   JevProviderFactory(discovery, approved_release=release, run_id=args.run_id,
-                                      consent=consent, python_executable=consent.executable))
-        router = route.Router(workspace, args.run_id, controller=controller, discovery=discovery,
-                              consent=consent, provider_factory=factory, fallback=fallback,
-                              **({"requested_model": consent.model_id} if args.no_jev_account else {}))
-        parent = route._route_parent(router, result, harness, consent, policies=policies)
-        reviews = TerminalReviews(parent, provider_factory=factory, availability=discovery.availability,
-                                  fallback=fallback)
-        with read_only_probes(discovery):
-            result = getattr(reviews, args.command)(args.object_id)
-        value = command_output(result, consent=consent)
-        if args.no_jev_account:
-            if value["status"] == "decision-recorded":
-                value.update(consent.metadata())
-            else:
-                value["decisionMode"] = "no-jev-account-pending"
-            if factory.pending is not None:
-                value.update(status="questions-ready", questionsRef=factory.pending)
-    except Exception as error:
-        reason = getattr(error, "reason_code", "terminal-input-invalid")
-        if isinstance(error, ParentError) and type(reason) is str:
-            reason = reason.split(":", 1)[0]
-        value = command_output({"status": "request-input", "reasonCode": reason}, consent=consent,
-                               trusted_parent_error=isinstance(error, ParentError))
-    print(json.dumps(value, sort_keys=True, allow_nan=False))
-    return 0 if value["status"] in {"prepared", "decision-recorded", "questions-ready"} else 3
+    return refuse(FALLBACK_DISABLED if fallback_requested(args) else ROUTING_ONLY,
+                  kind="img2.terminal-review-command", version=1)
 
 
 if __name__ == "__main__":

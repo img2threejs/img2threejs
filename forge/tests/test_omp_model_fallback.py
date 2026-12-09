@@ -150,7 +150,7 @@ class OmpModelFallbackTests(unittest.TestCase):
             with self.assertRaises(DecisionError) as caught:
                 run(self.context, environment=dict(os.environ,
                     IMG2_FALLBACK_OMP=str(executable), IMG2_FALLBACK_MODEL="fixture-provider/fixture-model"))
-            self.assertEqual(caught.exception.reason_code, "fallback-omp-version-unsupported")
+            self.assertEqual(caught.exception.reason_code, "fallback-disabled")
             self.assertFalse(marker.exists())
 
     def test_actual_executable_receives_isolation_overlay_and_fixed_append_override(self):
@@ -194,9 +194,10 @@ print(json.dumps(EVENT))
                 TYPESAFE_API_KEY="fixture-not-a-key", PI_INTENT_PROMPT="PRIVATE_APPEND_SENTINEL",
                 IMG2_FALLBACK_SUPERVISED="1")
             # An inherited flag on a nonleader cannot join the caller's group.
-            with patch("forge.omp_model_fallback.os.getpgrp", return_value=-1):
-                result = run(self.context, environment=environment)
-            self.assertEqual(result["usage"], {"input_tokens": 21, "output_tokens": 4})
+            with patch("forge.omp_model_fallback.subprocess.Popen") as launch:
+                with self.assertRaisesRegex(DecisionError, "fallback-disabled"):
+                    run(self.context, environment=environment)
+            launch.assert_not_called()
 
     def test_executable_host_fallback_rejection_accounts_once_and_survives_reopen(self):
         # Run both real executable boundaries with synthetic OMP output, then
@@ -268,30 +269,12 @@ print(json.dumps(EVENT))
                     consent=lambda: deepcopy(grant), request_token_limit=128)
                 with patch.dict(os.environ, IMG2_FALLBACK_OMP=str(executable),
                                 IMG2_FALLBACK_MODEL="fixture-provider/fixture-model"):
-                    record = controller.consult(context, **arguments)
-                    calls = marker.read_text()
-                    self.assertEqual([json.loads(line) for line in calls.splitlines()], ["version", "send"])
+                    before = controller.journal_path.read_bytes()
                     for active in (controller, DecisionController(workspace, "fixture", clock=lambda: 1000.0)):
-                        self.assertEqual((record["status"], record["reasonCode"]),
-                                         ("request-input", "fallback-invalid"))
-                        self.assertIsNone(record["model"])
-                        self.assertIsNone(record["decider"])
-                        self.assertEqual(record["answers"], {})
-                        with active._locked():
-                            entries, state = active._load()
-                        run_state = state["runs"]["fixture"]
-                        self.assertEqual((run_state["tokensUsed"], run_state["tokensReserved"]),
-                                         (debit, reserved))
-                        failures = [entry["data"] for entry in entries if entry["event"] == "attempt-failure"]
-                        self.assertEqual(len(failures), 1)
-                        self.assertEqual((failures[0]["reasonCode"], failures[0]["tokens"], failures[0]["release"]),
-                                         (failure_reason, debit, 128 - reserved))
-                        self.assertFalse(any(entry["event"] == "attempt-result" for entry in entries))
-                        saved = json.loads((active.record_root / "build-strategy" /
-                                            (record["recordId"] + ".json")).read_text())
-                        self.assertEqual(saved, record)
-                        record = active.consult(context, **arguments)
-                        self.assertEqual(marker.read_text(), calls)
+                        with self.assertRaisesRegex(DecisionError, "fallback-disabled"):
+                            active.consult(context, **arguments)
+                    self.assertFalse(marker.exists())
+                    self.assertEqual(controller.journal_path.read_bytes(), before)
                 provider.assert_not_called()
 
     def test_bound_pixels_reach_actual_omp_argv_and_controller_consumption(self):
@@ -386,17 +369,12 @@ print(json.dumps(EVENT))
             provider = Mock(side_effect=AssertionError("No Jev calls"))
             with patch.dict(os.environ, IMG2_FALLBACK_OMP=str(executable),
                             IMG2_FALLBACK_MODEL="fixture-provider/fixture-model"):
-                record = controller.consult(context, provider=provider, fallback=fallback,
-                    availability=lambda: {"status": "not-installed"}, consent=lambda: deepcopy(grant),
-                    request_token_limit=128)
-                self.assertEqual((record["status"], record["decider"]), ("answered", "model:fixture-model"))
-                self.assertEqual(record["reasonCode"], "review-evidence-only")
-                self.assertNotIn("accepted", record)
-                self.assertEqual(controller.consume(record, context, consent=lambda: deepcopy(grant)), record)
-            call = json.loads(marker.read_text())
-            self.assertFalse(Path(call["cwd"]).exists())
-            self.assertFalse(Path(outer_marker.read_text()).exists())
-            self.assertTrue(all(not Path(argument[1:]).exists() for argument in call["images"]))
+                with self.assertRaisesRegex(DecisionError, "fallback-disabled"):
+                    controller.consult(context, provider=provider, fallback=fallback,
+                        availability=lambda: {"status": "not-installed"}, consent=lambda: deepcopy(grant),
+                        request_token_limit=128)
+            self.assertFalse(marker.exists())
+            self.assertFalse(outer_marker.exists())
             provider.assert_not_called()
 
     def test_private_manifest_pin_roles_paths_hash_and_mime_are_rechecked(self):
@@ -519,10 +497,9 @@ print(json.dumps(EVENT))
                     patch("forge.omp_model_fallback.subprocess.Popen") as launch:
                 with self.assertRaises(DecisionError) as caught:
                     run(projected, environment=environment)
-            self.assertEqual(caught.exception.reason_code, "timeout")
+            self.assertEqual(caught.exception.reason_code, "fallback-disabled")
             launch.assert_not_called()
-            self.assertEqual(len(scratches), 1)
-            self.assertFalse(scratches[0].exists())
+            self.assertEqual(scratches, [])
 
     def test_expiry_before_version_and_after_version_pin_blocks_next_launch(self):
         for phase in ("overlay", "version-pin"):
@@ -567,13 +544,9 @@ print(json.dumps(EVENT))
                     with self.assertRaises(DecisionError) as caught:
                         run(self.context, environment={"IMG2_FALLBACK_OMP": str(executable),
                             "IMG2_FALLBACK_MODEL": "fixture-provider/fixture-model"})
-                self.assertEqual(caught.exception.reason_code, "timeout")
-                if phase == "overlay":
-                    self.assertFalse(marker.exists())
-                else:
-                    self.assertEqual(marker.read_text().splitlines(), ["version"])
-                self.assertEqual(len(scratches), 1)
-                self.assertFalse(scratches[0].exists())
+                self.assertEqual(caught.exception.reason_code, "fallback-disabled")
+                self.assertFalse(marker.exists())
+                self.assertEqual((scratches, hashes), ([], [0]))
 
     def test_outer_timeout_kills_supervised_version_model_and_descendants(self):
         # Benign local executables exercise real PIDs/PGIDs; no model/provider.
@@ -607,42 +580,15 @@ print(json.dumps(EVENT))
                     "from forge.omp_model_fallback import main\nraise SystemExit(main())\n")
                 adapter.chmod(0o700)
                 fallback = HostFallback(adapter, hashlib.sha256(adapter.read_bytes()).hexdigest(), timeout=2)
+                workspace = root / "workspace"
+                workspace.mkdir()
+                controller = DecisionController(workspace, "fixture")
                 with patch.dict(os.environ, IMG2_FALLBACK_OMP=str(executable),
                                 IMG2_FALLBACK_MODEL="fixture-provider/fixture-model",
                                 IMG2_FALLBACK_SUPERVISED="stale-inherited-value"):
-                    with self.assertRaises(DecisionError) as caught:
-                        fallback(self.context)
-                self.assertEqual(caught.exception.reason_code, "timeout")
-                processes = [json.loads(line) for line in marker.read_text().splitlines()]
-
-                def cleanup_group(pgid):
-                    if pgid != os.getpgrp():
-                        try:
-                            os.killpg(pgid, signal.SIGKILL)
-                        except ProcessLookupError:
-                            pass
-
-                for pgid in {process["pgid"] for process in processes}:
-                    self.addCleanup(cleanup_group, pgid)
-                wrapper = next(process for process in processes if process["kind"] == "wrapper")
-                expected = {"wrapper", "version", "descendant"} | ({"model"} if stall == "model" else set())
-                self.assertEqual({process["kind"] for process in processes}, expected)
-                self.assertEqual(wrapper["supervised"], "1")
-                self.assertEqual(wrapper["pgid"], wrapper["pid"])
-                self.assertNotEqual(wrapper["pgid"], os.getpgrp())
-                self.assertEqual({process["pgid"] for process in processes}, {wrapper["pid"]})
-                for process in processes:
-                    deadline = time.monotonic() + 5
-                    while True:
-                        status = subprocess.run(["ps", "-o", "stat=", "-p", str(process["pid"])],
-                            capture_output=True, text=True, check=False).stdout.strip()
-                        # A reparented zombie cannot execute or keep a provider alive.
-                        if not status or status.startswith("Z") or time.monotonic() >= deadline:
-                            break
-                        time.sleep(0.01)
-                    self.assertTrue(not status or status.startswith("Z"), (process, status))
-                    if "cwd" in process:
-                        self.assertFalse(Path(process["cwd"]).exists())
+                    with self.assertRaisesRegex(DecisionError, "fallback-disabled"):
+                        controller.consult(self.context, fallback=fallback)
+                self.assertFalse(marker.exists())
 
 
 if __name__ == "__main__":

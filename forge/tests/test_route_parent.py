@@ -712,11 +712,13 @@ class RouteParentTests(unittest.TestCase):
         command = next(line.removeprefix("next command: ") for line in result.stdout.splitlines()
                        if line.startswith("next command: "))
         self.assertIn(parent["objects"][0]["objectId"], command)
+        child_path = self.workspace / parent["objects"][0]["statePath"]
+        before = child_path.read_bytes()
         child = subprocess.run(command, cwd=self.workspace, shell=True,
-                               capture_output=True, text=True, check=True)
-        self.assertIn("LOCAL_STATE", child.stdout)
-        self.assertIn("step=" + self.read(parent["objects"][0]["statePath"])["currentStep"],
-                      child.stdout)
+                               capture_output=True, text=True)
+        self.assertEqual(child.returncode, 3, child)
+        self.assertEqual(json.loads(child.stdout)["reasonCode"], "routing-only")
+        self.assertEqual(child_path.read_bytes(), before)
 
     def test_repeated_instances_share_one_child_and_exact_artifact_ownership(self):
         for entry, row in zip(self.inventory["objects"], self.decision["objects"]):

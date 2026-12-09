@@ -12,7 +12,6 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from dataclasses import replace
 from unittest.mock import patch
@@ -324,32 +323,31 @@ class NativeRouteTests(unittest.TestCase):
             self.assertEqual(factory_calls, [])
 
     def test_next_cli_native_state_is_policy_gated_and_never_synchronizes(self):
-        state = self.ready_child(setup_done=False)
+        self.ready_child(setup_done=False)
         path = self.workspace / self.state_path
         before = path.read_bytes()
         result = subprocess.run([sys.executable, str(ROOT / "forge/next.py"), "--state", str(path)],
                                 capture_output=True, text=True, cwd=self.workspace)
         # Pre-plan rows pending: report only, no write, no spec synchronization.
-        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((result.returncode, json.loads(result.stdout)["reasonCode"]), (3, "routing-only"))
         self.assertEqual(path.read_bytes(), before)
         self.ready_child_state_done()
         before = path.read_bytes()
         result = subprocess.run([sys.executable, str(ROOT / "forge/next.py"), "--state", str(path)],
                                 capture_output=True, text=True, cwd=self.workspace)
-        self.assertEqual((result.returncode, result.stdout), (2, ""))
-        self.assertIn("native-authority-unavailable", result.stderr)
+        self.assertEqual((result.returncode, json.loads(result.stdout)["reasonCode"]), (3, "routing-only"))
         self.assertEqual(path.read_bytes(), before)
         result = subprocess.run([sys.executable, str(ROOT / "forge/next.py"), "--state", str(path),
                                  str(self.workspace / "x.json")], capture_output=True, text=True)
-        self.assertEqual(result.returncode, 2)
+        self.assertEqual((result.returncode, json.loads(result.stdout)["reasonCode"]), (3, "routing-only"))
         self.assertEqual(path.read_bytes(), before)
         forged = self.read(self.state_path)
         forged["routeChild"]["workflow"] = "native-character-v9"
         self.put(self.state_path, canonical(forged))
         result = subprocess.run([sys.executable, str(ROOT / "forge/next.py"), "--state", str(path)],
                                 capture_output=True, text=True)
-        self.assertEqual(result.returncode, 2)
-        self.assertIn("native-selection-invalid", result.stderr)
+        self.assertEqual((result.returncode, json.loads(result.stdout)["reasonCode"]), (3, "routing-only"))
+        self.assertEqual(result.stderr, "")
 
     # -- security review regressions ---------------------------------------------------
 
@@ -391,15 +389,11 @@ def build_policy(workspace, state_path):
         original = self.ready_child()
         source, digest = self.external_policy()
         journal = self.journal()
-        result = self.next_cli(*self.policy_args(source, digest))
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("pass=native-build", result.stdout)
-        updated = self.read(self.state_path)
-        self.assertEqual(updated["currentPass"], "native-build")
-        self.assertEqual(updated["loops"], original["loops"])
-        self.assertEqual(self.journal(), journal)
-        stale = self.next_cli(*self.policy_args(source, "0" * 64))
-        self.assertEqual(stale.returncode, 2)
+        for pin in (digest, "0" * 64):
+            result = self.next_cli(*self.policy_args(source, pin))
+            self.assertEqual((result.returncode, json.loads(result.stdout)["reasonCode"]), (3, "routing-only"))
+            self.assertEqual(self.read(self.state_path), original)
+            self.assertEqual(self.journal(), journal)
 
     def test_deleted_null_or_altered_workflow_marker_fails_closed_never_sculpt(self):
         self.ready_child()
@@ -423,9 +417,8 @@ def build_policy(workspace, state_path):
                                (tuple(self.policy_args(source, digest)), child)):
                 with self.subTest(marker=name, extra=bool(extra), cwd=cwd.name):
                     result = self.next_cli(*extra, cwd=cwd)
-                    self.assertEqual(result.returncode, 2, result.stdout)
-                    self.assertIn("native-selection-invalid", result.stderr)
-                    self.assertEqual(result.stdout, "")
+                    self.assertEqual((result.returncode, json.loads(result.stdout)["reasonCode"]), (3, "routing-only"))
+                    self.assertEqual(result.stderr, "")
                     self.assertEqual(self.snapshot(), before)
             with self.subTest(marker=name, path="dispatch"):
                 with self.assertRaises(DecisionError):
@@ -437,7 +430,7 @@ def build_policy(workspace, state_path):
         parent["objects"][0].pop("workflow")
         self.put(".img2threejs/state.json", canonical(parent))
         self.put(self.state_path, canonical(pristine))
-        self.assertEqual(self.next_cli().returncode, 2)
+        self.assertEqual(self.next_cli().returncode, 3)
 
     def test_relative_excluded_root_is_rejected_like_an_absolute_one(self):
         from host_policy import pinned_policy_module
@@ -501,7 +494,7 @@ def build_policy(workspace, state_path):
         source, digest = self.external_policy()
         before, journal = self.snapshot(), self.journal()
         result = self.next_cli(*self.policy_args(source, "0" * 64))
-        self.assertEqual(result.returncode, 2)
+        self.assertEqual((result.returncode, json.loads(result.stdout)["reasonCode"]), (3, "routing-only"))
         self.assertEqual((self.snapshot(), self.journal()), (before, journal))
         # A run the journal has never started, whose lease and child agree on it: the
         # controller used to append run-started before the policy pin was checked.
@@ -515,7 +508,7 @@ def build_policy(workspace, state_path):
         for pin in ("0" * 64, digest):
             with self.subTest(pin=pin[:4]):
                 result = self.next_cli(*self.policy_args(source, pin))
-                self.assertEqual(result.returncode, 2)
+                self.assertEqual((result.returncode, json.loads(result.stdout)["reasonCode"]), (3, "routing-only"))
                 self.assertEqual((self.snapshot(), self.journal()), (before, journal))
 
     def test_skipped_setup_row_cannot_complete(self):
@@ -656,19 +649,10 @@ def build_policy(workspace, state_path):
         with (self.controller.control_dir / "lock").open("r+b") as stream:
             route_parent.fcntl.flock(stream, route_parent.fcntl.LOCK_EX | route_parent.fcntl.LOCK_NB)
 
-    def run_native_lock_cli(self, source, pin, *, lock_timeout=None):
-        args = [sys.executable, str(ROOT / "forge/next.py")]
-        if lock_timeout is not None:
-            script = (
-                "import sys, runpy; "
-                f"sys.path.insert(0, {str(ROOT / 'forge/_shared')!r}); "
-                f"import route_parent; route_parent.STATE_LOCK_TIMEOUT = {lock_timeout!r}; "
-                "sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')"
-            )
-            args = [sys.executable, "-c", script, str(ROOT / "forge/next.py")]
+    def run_native_lock_cli(self, source, pin):
         return subprocess.run(
-            [*args, "--state", str(self.workspace / self.state_path), *self.policy_args(source, pin)],
-            cwd=self.workspace, capture_output=True, text=True, timeout=3)
+            [sys.executable, str(ROOT / "forge/next.py"), "--state", str(self.workspace / self.state_path),
+             *self.policy_args(source, pin)], cwd=self.workspace, capture_output=True, text=True, timeout=3)
 
     @unittest.skipIf(route_parent.fcntl is None, "requires POSIX flock")
     def test_unsafe_state_locks_fail_closed_and_release_controller(self):
@@ -693,8 +677,9 @@ def build_policy(workspace, state_path):
                 try:
                     before = self.snapshot()
                     result = self.run_native_lock_cli(source, pin)
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertIn("state-lock-unsafe", result.stdout + result.stderr)
+                    self.assertEqual((result.returncode, json.loads(result.stdout)["reasonCode"]), (3, "routing-only"))
+                    with self.assertRaisesRegex(ParentError, "state-lock-unsafe"):
+                        self.workflow(self.policy()).resolve_native_pass()
                     self.assertEqual(self.snapshot(), before)
                     self.assertEqual(other.read_bytes(), b"unrelated file")
                     self.assert_controller_lock_free()
@@ -720,13 +705,8 @@ def build_policy(workspace, state_path):
             self.assertTrue(select.select([holder.stdout], [], [], 5)[0], "holder did not start")
             self.assertEqual(holder.stdout.readline(), "locked\n")
             before = self.snapshot()
-            started = time.monotonic()
-            result = self.run_native_lock_cli(source, pin, lock_timeout=0.2)
-            elapsed = time.monotonic() - started
-            self.assertGreaterEqual(elapsed, 0.2)
-            self.assertLess(elapsed, 3)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("state-lock-timeout", result.stdout + result.stderr)
+            result = self.run_native_lock_cli(source, pin)
+            self.assertEqual((result.returncode, json.loads(result.stdout)["reasonCode"]), (3, "routing-only"))
             self.assertEqual(self.snapshot(), before)
             self.assert_controller_lock_free()
             # Exercise context-manager cleanup, not just OS cleanup on CLI exit.
@@ -737,9 +717,8 @@ def build_policy(workspace, state_path):
             self.assert_controller_lock_free()
         finally:
             holder.communicate(input="x", timeout=5)
-        # Once the contender releases, the same normal CLI resolution succeeds.
-        result = self.run_native_lock_cli(source, pin)
-        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        # The offline lock-owning library works again after the holder releases it.
+        self.workflow(self.policy()).resolve_native_pass()
         self.assertEqual(self.read(self.state_path)["currentPass"], "native-build")
 
     def test_state_lock_rejects_controller_identity_even_with_single_link_metadata(self):

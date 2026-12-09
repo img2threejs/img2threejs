@@ -6,15 +6,14 @@ Run ``python3 forge/route.py --workspace WORKSPACE --run-id RUN --image ref.png
 ``--decider model`` emits incremental questions for actual host-model answers, with
 no Jev installation, auth or terminal requirement. It grants local routing only.
 Explicit ``--decider jev`` requires pinned Jev and separate user-run four-purpose
-image-disclosure/paid-call consent. No automatic outage fallback is selected.
-``attest-no-jev-account`` is a separate interactive lifecycle user command;
-``--no-jev-account`` still requires that live grant. It is not default host authority.
+image-disclosure/paid-call consent. Executable outage fallback is disabled.
+Legacy user attestation is separate from default host routing and does not enable
+integrated lifecycle commands in this release.
 ``--create-children`` requires explicit local harness release/launcher pins. It
 creates pending child checklists only after concrete aggregate authentication.
 Explicit Jev routing may consult after consent; child initialization does not execute child builders,
 complete terminal gates, or produce a deliverable.
-``--complete-child OBJECT_ID --decision-ref REF`` revalidates a saved decision and
-child with the same explicit harness pins, without a new model consultation.
+Integrated build, consultation and child completion are unsupported in this release.
 """
 from __future__ import annotations
 
@@ -53,10 +52,12 @@ from stage0_route.discovery import (EDGES, read_only_probes, character_bpy_probe
                                     resolve_character_executable)
 from stage0_route.discovery import interior_bpy_probe
 from child_environment import child_environment
-from stage0_route.fallback import HostFallback, fallback_decisions
+from stage0_route.fallback import fallback_decisions
+from routing_release import (FALLBACK_DISABLED, HOST_SPEND_CAP_UNAVAILABLE, ROUTING_ONLY,
+                             add_fallback_flags, fallback_requested, refuse)
 from host_policy import pinned_policy_module
 from route_no_account import RoutingNoAccount, attest
-from stage0_route.model_decider import ModelDecider
+from stage0_route.model_decider import HOST_USAGE_NOTE, ModelDecider
 from host_model_routing import HostModelRouting, DEFAULT_TOKEN_BUDGET
 
 
@@ -79,7 +80,6 @@ _SAFE_ERRORS |= {"harness-pin-required", "harness-pin-mismatch", "harness-runtim
     "paid-or-licensed-owner-not-authorized", "stale-route-aggregate",
     "invalid-route-authority-input", "route-round-unsealed", "route-round-link-mismatch",
     "authority-command-not-authorized"}
-_SAFE_ERRORS |= {"fallback-command-unsafe", "fallback-digest-mismatch", "fallback-invalid"}
 _SAFE_ERRORS |= {"invalid-second-proposals", "second-proposal-context-mismatch",
                  "invalid-second-proposal-binding", "stale-second-proposal-source",
                  "second-proposals-empty"}
@@ -648,26 +648,25 @@ def build_parser():
                         help="Explicit user-attested primary host-model routing; never inferred from missing login")
     parser.add_argument("--model-answers", help="Workspace-relative img2.route-model-answers JSON")
     parser.add_argument("--model-id", help="Host model identity; default host-agent is a logical selector, not a provider claim")
-    parser.add_argument("--token-budget", type=int, help="Host routing token budget (default 256000), or attestation budget")
+    parser.add_argument("--token-budget", type=int,
+                        help="Run limit on supplied host counters (default 256000), or attestation budget; not a host-spend cap")
+    parser.add_argument("--require-enforceable-spend-cap", action="store_true",
+                        help="Refuse host routing if a hard host-spend cap is required (core cannot enforce one)")
     parser.add_argument("--purpose", action="append", choices=tuple(GROUPS),
                         help="Explicitly consent each no-account decision purpose (repeatable; attestation only)")
     parser.add_argument("--expires-in", type=int, default=1800, help="Attestation lifetime in seconds, at most 3600")
     parser.add_argument("--accept-image-disclosure", action="store_true", help="Accept the printed host-model disclosure")
     parser.add_argument("--create-children", action="store_true",
                         help="Initialize pending child states after concrete route verification; not model execution or delivery")
-    parser.add_argument("--complete-child", metavar="OBJECT_ID",
-                        help="Revalidate and complete one existing child without rerouting")
-    parser.add_argument("--decision-ref", help="Content-addressed route decision for --complete-child")
+    parser.add_argument("--complete-child", metavar="OBJECT_ID", help="Unsupported in this release (routing only)")
+    parser.add_argument("--decision-ref", help="Legacy completion input; does not authorize completion")
     parser.add_argument("--harness-root", type=Path, help="Host-approved canonical harness checkout (optional complete bundle for routing; required for child operations)")
     parser.add_argument("--harness-sha", help="Host-approved exact harness Git commit")
     parser.add_argument("--harness-executable", type=Path, help="Canonical harness bin/img2.mjs launcher")
     parser.add_argument("--harness-sha256", help="Host-approved launcher SHA256; never calculated from workspace input")
-    parser.add_argument("--policy-module", type=Path, help="Explicit host-approved external terminal policy module")
-    parser.add_argument("--policy-sha256", help="Exact SHA256 of --policy-module; not workspace authority")
-    parser.add_argument("--fallback-command", type=Path, metavar="PATH",
-                        help="Host-approved external model-fallback program; requires --fallback-sha256")
-    parser.add_argument("--fallback-sha256", metavar="HEX",
-                        help="Exact SHA256 of the --fallback-command file; re-verified before every invocation")
+    parser.add_argument("--policy-module", type=Path, help="Legacy completion policy; does not authorize completion")
+    parser.add_argument("--policy-sha256", help="Legacy completion policy file pin")
+    add_fallback_flags(parser)
     return parser
 
 
@@ -734,6 +733,13 @@ def _output(*, reason=None, result=None):
 def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
+    envelope = {"kind": "img2.route-command", "version": 1, "mode": "decision-only"}
+    if fallback_requested(args):
+        return refuse(FALLBACK_DISABLED, **envelope)
+    if args.complete_child is not None:
+        return refuse(ROUTING_ONLY, terminalStatus="incomplete", **envelope)
+    if args.require_enforceable_spend_cap:
+        return refuse(HOST_SPEND_CAP_UNAVAILABLE, **envelope)
     if args.decider == "jev" and args.no_jev_account:
         parser.error("--decider jev conflicts with --no-jev-account")
     host_model = args.decider == "model" and not args.no_jev_account
@@ -759,55 +765,29 @@ def main(argv=None):
             return 3
     if args.command == "questions" and args.decider == "jev":
         parser.error("questions requires the model decider")
-    if args.command == "questions" and (args.create_children or args.complete_child):
-        parser.error("questions does not initialize or complete children")
+    if args.command == "questions" and args.create_children:
+        parser.error("questions does not initialize children")
     if args.accept_image_disclosure or args.expires_in != 1800 or args.purpose:
         parser.error("disclosure/expiry/purpose flags apply only to the user attestation command")
     if (args.model_id is not None or args.token_budget is not None) and not host_model:
         parser.error("--model-id and --token-budget apply to host routing or the attestation command")
     if args.model_answers and args.decider == "jev":
         parser.error("--model-answers requires the model decider")
-    if (host_model or args.no_jev_account) and args.fallback_command:
-        parser.error("primary host-model authority is not outage fallback; select --decider jev for fallback")
-    if (args.fallback_command is None) != (args.fallback_sha256 is None):
-        parser.error("--fallback-command and --fallback-sha256 must be supplied together")
     if (args.second_objects is None) != (args.second_objects_sha256 is None):
         parser.error("--second-objects and --second-objects-sha256 must be supplied together")
     if args.second_objects is not None:
-        if args.complete_child or args.expected_output != "3d":
+        if args.expected_output != "3d":
             parser.error("second-proposal data applies only to 3D routing")
         if _HEX.fullmatch(args.second_objects_sha256) is None:
             parser.error("--second-objects-sha256 must be 64 lowercase hex characters")
-    if (args.policy_module is None) != (args.policy_sha256 is None):
-        parser.error("--policy-module and --policy-sha256 must be supplied together")
-    if args.policy_module is not None and not args.complete_child:
-        parser.error("terminal policy flags require --complete-child")
-    if args.policy_sha256 is not None and _HEX.fullmatch(args.policy_sha256) is None:
-        parser.error("--policy-sha256 must be 64 lowercase hex characters")
-    if args.fallback_command is not None:
-        if args.complete_child:
-            parser.error("fallback approval flags apply to routing, not --complete-child")
-        if _HEX.fullmatch(args.fallback_sha256) is None:
-            parser.error("--fallback-sha256 must be 64 lowercase hex characters")
-    if args.complete_child:
-        if (args.create_children or not args.decision_ref or (args.image and not args.no_jev_account)
-                or args.objects or args.intent or args.explicit_route):
-            parser.error("--complete-child requires --decision-ref and excludes routing and creation options")
-        if args.no_jev_account and not args.image:
-            parser.error("no-account child completion requires the attested --image")
-        if host_model:
-            parser.error("host routing authority cannot complete children; select an explicit lifecycle decider")
-        if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,159}", args.complete_child) is None:
-            parser.error("--complete-child must be a valid object ID")
-    else:
-        if args.decision_ref:
-            parser.error("--decision-ref requires --complete-child")
-        if args.image is None:
-            parser.error("--image is required for routing")
-        if args.expected_output == "3d" and args.objects is None:
-            parser.error("--objects is required for --expected-output 3d")
+    if args.policy_module is not None or args.policy_sha256 is not None or args.decision_ref is not None:
+        parser.error("--policy-module, --policy-sha256 and --decision-ref are only for --complete-child")
+    if args.image is None:
+        parser.error("--image is required for routing")
+    if args.expected_output == "3d" and args.objects is None:
+        parser.error("--objects is required for --expected-output 3d")
     pins = (args.harness_root, args.harness_sha, args.harness_executable, args.harness_sha256)
-    if (args.create_children or args.complete_child) and any(value is None for value in pins):
+    if args.create_children and any(value is None for value in pins):
         parser.error("child operations require --harness-root, --harness-sha, --harness-executable and --harness-sha256")
     if any(value is not None for value in pins) and any(value is None for value in pins):
         parser.error("harness approval requires all four --harness-* pins")
@@ -818,20 +798,13 @@ def main(argv=None):
         if args.create_children and ((workspace / ".img2threejs/state.json").exists()
                                     or (workspace / ".img2threejs/state.json").is_symlink()):
             _fail("existing-parent-preserved")
-        if args.complete_child:
-            result = _load_decision(workspace, args.decision_ref, args.run_id)
-        else:
-            _file(workspace, args.image, maximum=64 * 1024 * 1024)
-            objects = _json(_file(workspace, args.objects, maximum=256 * 1024, capture=True)) if args.objects else None
-            if args.second_objects is not None:
-                second_proposals, second_proposal_binding = _recorded_second_proposals(
-                    workspace, args.second_objects, args.second_objects_sha256,
-                    image=args.image, objects=objects)
+        _file(workspace, args.image, maximum=64 * 1024 * 1024)
+        objects = _json(_file(workspace, args.objects, maximum=256 * 1024, capture=True)) if args.objects else None
+        if args.second_objects is not None:
+            second_proposals, second_proposal_binding = _recorded_second_proposals(
+                workspace, args.second_objects, args.second_objects_sha256,
+                image=args.image, objects=objects)
         release = _approved_lock() if args.decider == "jev" else None
-        fallback = None
-        if args.fallback_command is not None:
-            # Refuse an unapproved or changed program before any journal or lease is touched.
-            fallback = HostFallback(args.fallback_command, args.fallback_sha256)
         if host_model:
             request = {"expectedOutput": args.expected_output, "intent": args.intent,
                        "explicitRoute": args.explicit_route}
@@ -852,32 +825,21 @@ def main(argv=None):
             discovery.runner = harness.runner
         if host_model or args.no_jev_account:
             factory = ModelDecider(controller, consent, args.model_answers)
-        elif not args.complete_child:
+        else:
             factory = JevProviderFactory(discovery, approved_release=release, run_id=args.run_id,
                                          consent=consent, python_executable=consent.executable)
         router_kwargs = {"requested_model": consent.model_id} if host_model or args.no_jev_account else {}
         router = Router(workspace, args.run_id, controller=controller, discovery=discovery,
-                        consent=consent, provider_factory=factory, fallback=fallback,
+                        consent=consent, provider_factory=factory,
                         second_proposals=second_proposals, second_proposal_binding=second_proposal_binding,
                         **router_kwargs)
-        if args.complete_child:
-            discovery.enumerate()
-            policies = None if args.policy_module is None else load_route_policies(
-                args.policy_module, args.policy_sha256, workspace=workspace, run_id=args.run_id,
-                excluded_roots=route_policy_roots(discovery, harness))
-            parent = _complete_child(router, result, harness, consent, args.complete_child, policies=policies)
-            value = _output(result=result)
-            value.update(mode="child-completed", status="child-completed",
-                         childObjectId=args.complete_child, parentStatePath=".img2threejs/state.json",
-                         parentStatus=parent["status"])
-        else:
-            result = router.route(image=args.image, objects=objects, expected_output=args.expected_output,
-                                  intent=args.intent, explicit_route=args.explicit_route)
-            value = _output(reason=consent.last_failure, result=result)
-            usage_rows = router.host_usage if host_model else []
-            decisions = fallback_decisions(workspace, result.get("decision"), attempted=fallback is not None)
-            if decisions:
-                value["fallbackDecisions"] = decisions
+        result = router.route(image=args.image, objects=objects, expected_output=args.expected_output,
+                              intent=args.intent, explicit_route=args.explicit_route)
+        value = _output(reason=consent.last_failure, result=result)
+        usage_rows = router.host_usage if host_model else []
+        decisions = fallback_decisions(workspace, result.get("decision"), attempted=False)
+        if decisions:
+            value["fallbackDecisions"] = decisions
         if args.create_children and value["status"] == "decided":
             parent = _create_children(router, result, harness, consent)
             value.update(status="children-initialized", childrenCreated=True,
@@ -899,12 +861,13 @@ def main(argv=None):
             if host_model and router is not None and reason == "model-answers-required":
                 # Only the ordinary pending path keeps earlier validated receipts; any other error shows none.
                 usage_rows = router.host_usage
-    completed_host = (args.complete_child and value["status"] == "child-completed"
-                      and _model_decided(result)
-                      and result["decision"].get("decisionMode") == "host-model")
     if host_model or args.no_jev_account:
+        if value.get("requestedCommand") in {"img2-jev login", "img2-jev consent authorize-decisions"}:
+            value.pop("requestedCommand")
+            value.pop("requiredFlags", None)
+            value.pop("purposes", None)
         value["decisionMode"] = "host-model-pending" if host_model else "no-jev-account-pending"
-        if (consent is not None and value["status"] in {"decided", "children-initialized", "child-completed"}
+        if (consent is not None and value["status"] in {"decided", "children-initialized"}
                 and _model_decided(result)):
             try:
                 # Re-read at output time: a mid-run revoke or replacement must not leave a stale id behind.
@@ -915,28 +878,19 @@ def main(argv=None):
                 value["decisionMode"] = "host-model-pending" if host_model else "no-jev-account-pending"
                 usage_rows = []
             else:
-                if completed_host and args.no_jev_account:
-                    value["lifecycleAuthority"] = metadata
-                else:
-                    value.update(metadata)
+                value.update(metadata)
                 if host_model:
                     value["decider"] = "model:" + consent.model_id
-    if completed_host and value["status"] == "child-completed":
-        decision = result["decision"]  # Original routing proof was verified by completion.
-        value.update({key: decision[key] for key in (
-            "decisionMode", "authorizationId", "presentedAsJev", "modelId",
-            "routingPolicyVersion", "allowedPurposes")})
-        value["decider"] = "model:" + decision["modelId"]
-    if args.create_children or args.complete_child:
+    if args.create_children:
         value.update(terminalStatus="incomplete", terminalAcceptance=False, deliverable=False)
-        if args.create_children:
-            value.setdefault("childrenCreated", False)
-            if value["childrenCreated"]:
-                value["mode"] = "children-initialized"
+        if value.setdefault("childrenCreated", False):
+            value["mode"] = "children-initialized"
     if usage_rows:
         value["hostUsage"] = usage_rows
+        value["hostSpendCapEnforced"] = False
+        value["hostUsageNote"] = HOST_USAGE_NOTE
     print(json.dumps(value, sort_keys=True))
-    return 0 if value["status"] in {"decided", "questions-ready", "children-initialized", "child-completed"} else 3
+    return 0 if value["status"] in {"decided", "questions-ready", "children-initialized"} else 3
 
 
 if __name__ == "__main__":

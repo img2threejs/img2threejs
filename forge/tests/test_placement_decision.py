@@ -34,7 +34,7 @@ class PlacementDecisionTests(unittest.TestCase):
         self.consent = lambda: deepcopy(self.grant)
         self.provider = Mock(side_effect=self.answer)
         self.fallback = Mock(side_effect=lambda ctx: self.answer(ctx, model="host-fixture"))
-        self.callbacks = {"provider": self.provider, "fallback": self.fallback,
+        self.callbacks = {"provider": self.provider,
                           "availability": lambda: {"status": "present"}, "consent": self.consent,
                           "request_token_limit": 128}
 
@@ -98,14 +98,11 @@ class PlacementDecisionTests(unittest.TestCase):
         self.assertEqual(caught.exception.reason_code, "stale-evidence")
 
     def test_run_outage_not_routing_decider_controls_subsequent_placement(self):
-        self.callbacks["availability"] = lambda: {"status": "not-installed"}
-        first = consult_placement(self.controller, self.context(), **self.callbacks)
-        self.callbacks["availability"] = lambda: {"status": "present"}
-        second = consult_placement(self.controller, self.context("yaw"), **self.callbacks)
-        for result in (first, second):
-            self.assertEqual(result["answer"]["decider"], "model:host-fixture")
-            self.assertEqual(result["answer"]["reasonCode"], "not-installed")
-        self.assertEqual(self.fallback.call_count, 2)
+        for question, status in (("size", "not-installed"), ("yaw", "present")):
+            with self.subTest(question=question), self.assertRaisesRegex(DecisionError, "fallback-disabled"):
+                consult_placement(self.controller, self.context(question), **dict(self.callbacks,
+                    availability=lambda: {"status": status}, fallback=self.fallback))
+        self.fallback.assert_not_called()
         self.provider.assert_not_called()
 
     def test_uncertain_jev_does_not_run_fallback_or_emit_placement_answer(self):

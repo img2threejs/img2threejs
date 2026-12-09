@@ -95,7 +95,7 @@ class Stage0RouteTests(unittest.TestCase):
 
     def router(self, **kwargs):
         return Router(self.workspace, "run-1", controller=self.controller, discovery=self.discovery,
-                      provider=kwargs.get("provider", self.provider), fallback=kwargs.get("fallback", self.fallback),
+                      provider=kwargs.get("provider", self.provider), fallback=kwargs.get("fallback"),
                       consent=kwargs.get("consent", self.consent), second_proposals=kwargs.get("second_proposals"),
                       second_proposal_binding=kwargs.get("second_proposal_binding"))
 
@@ -330,15 +330,13 @@ class Stage0RouteTests(unittest.TestCase):
         self.fallback.assert_not_called()
 
     def test_real_controller_outage_proof_is_required_for_fallback(self):
-        self.discovery.availability.return_value = {"status": "availability-unproven"}
-        self.route()
-        self.fallback.assert_not_called()
-        self.discovery.availability.return_value = {"status": "capability-unavailable"}
-        decision = self.route()["decision"]
-        self.assertEqual(decision["phase"], "decided")
-        self.assertTrue(decision["objects"][0]["decider"].startswith("model:"))
+        for status in ("availability-unproven", "capability-unavailable"):
+            self.discovery.availability.return_value = {"status": status}
+            with self.subTest(status=status), self.assertRaisesRegex(RouteError, "fallback-disabled"):
+                self.router(fallback=self.fallback)
+        self.discovery.availability.assert_not_called()
         self.provider.assert_not_called()
-        self.assertEqual(self.fallback.call_count, 2)
+        self.fallback.assert_not_called()
 
     def test_absent_trusted_adapters_and_consent_do_not_synthesize_answers(self):
         router = self.router(provider=None, fallback=None)
@@ -650,7 +648,7 @@ class Stage0RouteTests(unittest.TestCase):
             return provider
         factory.provider.side_effect = build
         router = Router(self.workspace, "run-1", controller=self.controller, discovery=self.discovery,
-                        provider_factory=factory, provider=self.provider, fallback=self.fallback, consent=self.consent)
+                        provider_factory=factory, provider=self.provider, consent=self.consent)
         result = router.route(image="reference.png", objects=self.proposals())
         self.assertEqual(result["decision"]["phase"], "decided")
         self.assertEqual([ctx["subject"]["passId"] for ctx in originals], ["decomposition", "routing"])
