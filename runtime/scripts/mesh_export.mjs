@@ -57,6 +57,7 @@ function collectMeshes({ scene, mode, include, exclude, maxTriangles, includeInv
     const normals = vertices.map(() => [0, 0, 0]);
     for (let i = 0; i < indices.length; i += 3) {
       const a = vertices[indices[i]], b = vertices[indices[i + 1]], c = vertices[indices[i + 2]];
+      if (!a || !b || !c) return undefined; // Preserve the bad indices for the geometry gate.
       const ax = b[0] - a[0], ay = b[1] - a[1], az = b[2] - a[2];
       const bx = c[0] - a[0], by = c[1] - a[1], bz = c[2] - a[2];
       const x = ay * bz - az * by, y = az * bx - ax * bz, z = ax * by - ay * bx;
@@ -113,9 +114,11 @@ function collectMeshes({ scene, mode, include, exclude, maxTriangles, includeInv
     if (!obj.isMesh) return;
     const name = obj.name || `mesh-${ordinal}`;
     ordinal++;
-    const skip = reason => skipped.push({ name, reason });
+    const skip = (reason, id = name) => skipped.push({ name: id, reason });
+    const cluster = world && obj.isInstancedMesh;
+    const included = !selected || selected.test(name);
     if (excluded?.test(name)) return skip('excluded');
-    if (selected && !selected.test(name)) return skip('not included');
+    if (!included && !cluster) return skip('not included');
     if (world && !includeInvisible) {
       for (let parent = obj; parent; parent = parent.parent) {
         if (parent.visible === false) return skip('not visible');
@@ -129,20 +132,32 @@ function collectMeshes({ scene, mode, include, exclude, maxTriangles, includeInv
     const elements = index?.count ?? position.count;
     if (elements < 3 || elements % 3) return skip('incomplete triangle buffer');
     const triangleCount = elements / 3;
-    const instances = world && obj.isInstancedMesh ? obj.count : 1;
-    if (instances === 0) return skip('no active instances');
+    if (cluster && obj.count === 0) return skip('no active instances');
+    // Source-name filters address the whole cluster; member-name filters can narrow it.
+    const members = cluster && (!included || excluded) ? [] : null;
+    if (members) {
+      for (let i = 0; i < obj.count; i++) {
+        const id = `${name}#${i}`;
+        if (excluded?.test(id)) skip('excluded', id);
+        else if (!included && !selected.test(id)) skip('not included', id);
+        else members.push(i);
+      }
+    }
+    const instances = members?.length ?? (cluster ? obj.count : 1);
+    if (!instances) return;
     if (maxTriangles !== undefined && triangleCount * instances > maxTriangles) return skip('triangle cap exceeded');
-    if (world && obj.isInstancedMesh) {
+    if (cluster) {
       // Each instance has a distinct world volume; collapsing a cluster hides penetrations.
       const matrix = obj.matrixWorld.clone();
       for (let i = 0; i < instances; i++) {
-        obj.getMatrixAt(i, matrix);
+        const instance = members ? members[i] : i;
+        obj.getMatrixAt(instance, matrix);
         matrix.premultiply(obj.matrixWorld);
-        meshes.push(worldMesh(obj, `${name}#${i}`, matrix, position, index, triangleCount));
+        meshes.push(worldMesh(obj, `${name}#${instance}`, matrix, position, index, triangleCount));
       }
-    }
-    else if (world) meshes.push(worldMesh(obj, name, obj.matrixWorld, position, index, triangleCount));
-    else {
+    } else if (world) {
+      meshes.push(worldMesh(obj, name, obj.matrixWorld, position, index, triangleCount));
+    } else {
       // Freeze the source numbers, not normalized attribute getters, GPU deformation or transforms.
       const attributes = Object.fromEntries(Object.entries(geometry.attributes).map(([key, value]) => [key, rawBuffer(value)]));
       meshes.push({ name, attributes, index: index ? rawBuffer(index) : null, triangleCount });

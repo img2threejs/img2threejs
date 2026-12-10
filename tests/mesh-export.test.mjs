@@ -89,6 +89,21 @@ test('world review includes each transformed instance alongside ordinary geometr
   assert.ok(!payload.skipped.some(mesh => mesh.name === 'instances'));
 });
 
+test('world include and exclude filters select emitted instance names before the triangle cap', async () => {
+  for (const [flag, pattern, reason] of [
+    ['--include', '^instances#1$', 'not included'],
+    ['--exclude', '^instances#0$', 'excluded'],
+  ]) {
+    const flags = flag === '--exclude' ? ['--include', '^instances$'] : [];
+    const { payload, summary } = await exportMesh('geometry', `instance-${flag.slice(2)}.json`, {
+      flags: [...flags, flag, pattern, '--max-triangles', '12'],
+    });
+    assert.deepEqual(payload.meshes.map(mesh => mesh.name), ['instances#1']);
+    assert.equal(summary.triangles, 12);
+    assert.deepEqual(payload.skipped.find(mesh => mesh.name === 'instances#0'), { name: 'instances#0', reason });
+  }
+});
+
 test('bind-pose and deformed concave skin export pass self-intersection with measured normals', async () => {
   for (const [pose, expectedY] of [['bind', 0], ['posed', .6]]) {
     const { out, payload } = await exportMesh('geometry', `ring-${pose}.json`, {
@@ -102,6 +117,20 @@ test('bind-pose and deformed concave skin export pass self-intersection with mea
     assert.equal(review.meshes[0].triangleCount, 768);
     assert.equal(review.insideVertexCount, 0);
   }
+});
+
+test('invalid skinned indices reach the gate without dropping other meshes', async () => {
+  const { out } = await exportMesh('geometry', 'invalid-index.json', {
+    search: '?ring=invalid', flags: ['--include', '^(box|ring)$'],
+  });
+  await assert.rejects(exec('python3', ['forge/stage4_review/self_intersection.py', out, '--json'], { cwd: root }),
+    error => {
+      assert.equal(error.code, 2);
+      const review = JSON.parse(error.stdout);
+      assert.deepEqual(review.errors, ['ring: triangle index out of range']);
+      assert.equal(review.meshes.find(mesh => mesh.name === 'box').sampledVertexCount, 24);
+      return true;
+    });
 });
 
 test('packaged parity export preserves local buffers across transforms and visibility', async () => {

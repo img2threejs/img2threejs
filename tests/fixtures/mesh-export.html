@@ -62,6 +62,7 @@ if (params.has('ring')) {
   }
   geometry.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(indices, 4));
   geometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute(weights, 4));
+  if (params.get('ring') === 'invalid') geometry.getIndex().setX(0, positions.count);
   const stationary = new THREE.Bone();
   const moving = new THREE.Bone();
   stationary.add(moving);
