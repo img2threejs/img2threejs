@@ -109,18 +109,24 @@ def main(argv):
     try:
         state = load_state(state_path)
         # The selection algorithm is pure; the CLI validates every possible input first.
+        validated = {}
         for generation in range(1, state["textured"]["generation"] + 1):
             if load_likeness(workspace, generation) is not None:
-                chain.judged(workspace, generation)
+                validated[generation] = chain.judged(workspace, generation)
         outcome, chosen, reason, evidence = decide(workspace, state, args.accept_mean)
-        print(f"decide: {outcome} (generation {chosen}): {reason}")
+        description = f"decide: {outcome} (generation {chosen}): {reason}"
         if args.dry_run:
+            print(description)
             return 3 if outcome == "stop" else 0
         textured_apply_decision(state, outcome=outcome, generation=state["textured"]["generation"], evidence=evidence,
                                 reason=reason, accepted_generation=chosen if outcome == "accept" else None)
         if outcome == "accept":
-            state["textured"]["acceptedBinding"] = chain.judged(workspace, chosen)
+            accepted = chain.judged(workspace, chosen)
+            if accepted != validated.get(chosen):
+                raise C.TexturedError("likeness changed during the decision; rerun decide.py")
+            state["textured"]["acceptedBinding"] = accepted
         save_state(state_path, state)
+        print(description)
     except WorkflowStateError as error:
         raise C.TexturedError(str(error)) from None
     payload = status_payload(state)

@@ -43,7 +43,7 @@ Historical signatures cannot be reused and changing the state cannot raise the o
 its accepted generation and fresh source/receipt bindings. Legacy textured receipts lacking cap
 or hash authority fail closed for owner reconciliation, not silent promotion.
 
-Receipts live under `.img2threejs/textured/gen-N/`. Likeness is immutable and binds the reference,
+Receipts live under `.img2threejs/textured/gen-N/`. Likeness binds the reference,
 raw asset tree, inspection, normalization, normalized GLB, render bytes and comparison sheet.
 Both decision and delivery revalidate that chain. Delivery stages all confined, collision-free
 copies and its report before activating the replacement; preflight/copy/report/activation failure
@@ -91,12 +91,17 @@ live grant. Expiry, revocation or re-attestation invalidates cached authority. V
 personal re-attestation. A grant is user consent, not isolation from other programs running as
 the same OS user. Core makes no model call, cannot measure host spending, and cannot authenticate
 the named model. Receipts say `model:<id>` and `presentedAsJev: false`. Host scores are opinions,
-not independent measurements or comparable Jev scores. Recorded verdicts are immutable.
+not independent measurements or comparable Jev scores. After expiry or revocation, a fresh user
+attestation for the same run enables an explicit `record-model-answers --re-review` of the unchanged
+pipeline. Submit fresh answers; the prior host record remains archived, and Jev verdicts cannot be
+replaced. If a decision was already recorded, reopen it with `state.py mark decide --status pending`
+before rerunning `decide.py`. Delivery never uses the old acceptance for a refreshed review.
 
 For a head-to-head comparison, run `likeness.py pick --workspace WS --gens 1,2 --reference ref.png`
 to prepare an ordered comparison sheet and a typed question. Answer the same question under the live
-`quality-review` attestation, e.g. `{"closest_overall":"B"}`, then repeat the command with
-`--answers pick-answers.json --model-id provider:model --run-id RUN`. An unchanged, currently
+`quality-review` attestation and copy the question receipt's `requestId` into the answer envelope,
+e.g. `{"requestId":"<from pick-questions.json>","answers":{"closest_overall":"B"}}`. Repeat the pick
+command with `--answers pick-answers.json --model-id provider:model --run-id RUN`. An unchanged, currently
 authorized pick can break a close tie among passing candidates reviewed by that decider; it cannot
 clear a defect or promote a failed generation.
 

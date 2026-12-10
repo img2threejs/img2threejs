@@ -397,6 +397,7 @@ class NoAccountModeTest(unittest.TestCase):
             self.assertFalse((gen / "likeness.json").exists())
 
     def test_host_pick_records_a_live_hash_bound_non_jev_choice(self):
+        from types import SimpleNamespace
         from unittest.mock import patch
         with tempfile.TemporaryDirectory() as d:
             ws = Path(d).resolve()
@@ -419,12 +420,24 @@ class NoAccountModeTest(unittest.TestCase):
             self.assertEqual(D.decide(ws, state)[:2], ("accept", 1))
             sheet = write_png(C.textured_root(ws) / "pick-sheet.png", 320, 320, (21, 21, 21))
             panels = [reference, first / "renders/front.png", second / "renders/front.png"]
-            C.write_json(sheet.with_suffix(".json"), C.receipt("sheet", generation=None,
-                output=C.workspace_relative(ws, sheet), sha256=C.sha256_file(sheet),
-                panels=[{"path": C.workspace_relative(ws, p), "sha256": C.sha256_file(p)} for p in panels]))
-            C.write_json(ws / "answers.json", {"closest_overall": "B"})
-            argv = ["pick", "--workspace", str(ws), "--gens", "1,2", "--reference", str(reference),
-                    "--run-id", run_id, "--answers", "answers.json", "--model-id", "fixture"]
+            def prepare(order):
+                C.write_json(sheet.with_suffix(".json"), C.receipt("sheet", generation=None,
+                    output=C.workspace_relative(ws, sheet), sha256=C.sha256_file(sheet),
+                    panels=[{"path": C.workspace_relative(ws, p), "sha256": C.sha256_file(p)}
+                            for p in (panels[0], *(panels[index] for index in order))]))
+                argv = ["pick", "--workspace", str(ws), "--gens", ",".join(map(str, order)),
+                        "--reference", str(reference)]
+                # The sheet has a fixture receipt; only bpy composition is substituted in unit CI.
+                with patch("subprocess.run", return_value=SimpleNamespace(returncode=0)):
+                    self.assertEqual(L.main(argv), 0)
+                request = C.read_json(sheet.with_name("pick-questions.json"))
+                return argv, request["requestId"]
+            argv, request_id = prepare((1, 2))
+            def write_pick(answer, requested=request_id):
+                C.write_json(ws / "answers.json", {"requestId": requested, "answers": {"closest_overall": answer}})
+            write_pick("B")
+            answer_args = ["--run-id", run_id, "--answers", "answers.json", "--model-id", "fixture"]
+            argv += answer_args
             with patch.object(J, "PluginBackend", side_effect=AssertionError("provider called")):
                 self.assertEqual(L.main(argv), 0)
             pick_path = sheet.with_name("pick.json")
@@ -437,16 +450,51 @@ class NoAccountModeTest(unittest.TestCase):
             self.assertEqual(D.decide(ws, state)[:2], ("accept", 2))
             before = pick_path.read_bytes()
             for malformed in (["B"], {"choice": "B", "probabilities": ["A", "B"]}):
-                C.write_json(ws / "answers.json", {"closest_overall": malformed})
+                write_pick(malformed)
                 with self.assertRaises(C.TexturedError):
                     L.main(argv)
                 self.assertEqual(pick_path.read_bytes(), before)
-            C.write_json(ws / "answers.json", {"closest_overall": "B"})
+            write_pick("B")
+            reordered, reordered_id = prepare((2, 1))
+            self.assertNotEqual(request_id, reordered_id)
+            with self.assertRaisesRegex(C.TexturedError, "requestId"):
+                L.main(reordered + answer_args)
+            self.assertEqual(pick_path.read_bytes(), before)
+            write_pick("B", requested=reordered_id)
+            self.assertEqual(L.main(reordered + answer_args), 0)
+            self.assertEqual(C.read_json(pick_path)["winner"], 1)
+            before = pick_path.read_bytes()
             sheet.write_bytes(sheet.read_bytes() + b"changed")
             with self.assertRaisesRegex(C.TexturedError, "comparison"):
-                L.main(argv)
+                L.main(reordered + answer_args)
             self.assertEqual(pick_path.read_bytes(), before)
             self.assertEqual(D.decide(ws, state)[:2], ("accept", 1))
+            self.assertIn("model-mean", D.decide(ws, state)[2])
+
+    def test_explicit_jev_pick_retains_shared_reference_support(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d).resolve()
+            ws = root / "workspace"
+            ws.mkdir()
+            first, _, _ = pipeline(ws)
+            second, _, _ = pipeline(ws, generation=2, write_state=False)
+            reference = write_png(root / "shared.png", 16, 24, (19, 21, 23))
+            sheet = write_png(C.textured_root(ws) / "pick-sheet.png", 320, 320, (21, 21, 21))
+            panels = [reference, first / "renders/front.png", second / "renders/front.png"]
+            C.write_json(sheet.with_suffix(".json"), C.receipt("sheet", generation=None,
+                output=C.workspace_relative(ws, sheet), sha256=C.sha256_file(sheet),
+                panels=[{"path": C.workspace_relative(ws, p), "sha256": C.sha256_file(p)} for p in panels]))
+            args = ["pick", "--workspace", str(ws), "--gens", "1,2", "--reference", str(reference)]
+            backend = FakeBackend({}, answers={"closest_overall": "B"})
+            with self.assertRaises(C.TexturedError):
+                L.main(args)
+            with patch("subprocess.run", return_value=SimpleNamespace(returncode=0)):
+                self.assertEqual(L.main([*args, "--decider", "jev", "--run-id", "pick"], backend), 0)
+            self.assertEqual(L.chain.current_pick(ws)["winner"], 2)
+            self.assertEqual(backend.events, ["reserve", "post", "account", "complete"])
 
     def test_emitted_no_account_command_executes_the_supported_parser_and_records_bound_answers(self):
         import shlex

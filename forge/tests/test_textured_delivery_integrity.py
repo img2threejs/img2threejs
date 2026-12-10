@@ -41,6 +41,60 @@ class DeliveryIntegrityTests(unittest.TestCase):
         self.assertEqual((final / "comparison.png").read_bytes(), (directory / "sheet-front.png").read_bytes())
         self.assertIn("NOT by Jev", (final / "REPORT.md").read_text())
 
+    def test_renewed_grant_allows_explicit_rereview_without_regenerating_or_erasing_history(self):
+        import likeness
+        import route_no_account
+        from textured_chain_support import model_grant
+        from workflow_state import load_state, mark_steps, save_state
+        directory, reference, _ = pipeline(self.workspace)
+        run_id = record_model(self, self.workspace)
+        D.main(["--workspace", str(self.workspace)])
+        path = directory / "likeness.json"
+        before = path.read_bytes()
+        model_sha = C.sha256_file(directory / "normalized.glb")
+        argv = ["record-model-answers", "--workspace", str(self.workspace), "--gen", "1",
+                "--answers", "answers.json", "--model-id", "fixture", "--run-id", run_id,
+                "--reference", str(reference)]
+        with patch.object(route_no_account.time, "time", return_value=route_no_account.time.time() + 3601):
+            with self.assertRaisesRegex(C.TexturedError, "attestation-expired"):
+                self.deliver(reference)
+        model_grant(self, self.workspace, reference)
+        with self.assertRaisesRegex(C.TexturedError, "authority changed"):
+            self.deliver(reference)
+        self.assertEqual(likeness.main([*argv, "--re-review"]), 0)
+        with self.assertRaises(C.TexturedError):
+            self.deliver(reference)  # Previous acceptance cannot attest to the new likeness.
+        state_path = self.workspace / ".img2threejs/state.json"
+        state = load_state(state_path)
+        mark_steps(state, ["decide"], status="pending")
+        save_state(state_path, state)
+        D.main(["--workspace", str(self.workspace)])
+        self.assertEqual(self.deliver(reference), 0)
+        self.assertEqual(C.sha256_file(C.textured_root(self.workspace) / "final/model.glb"), model_sha)
+        (archived,) = directory.glob("likeness-*.history.json")
+        self.assertEqual(archived.read_bytes(), before)
+        with self.assertRaisesRegex(C.TexturedError, "different live attestation"):
+            likeness.main([*argv, "--re-review"])
+
+    def test_stricter_cap_decision_revokes_the_previous_delivery_authority(self):
+        from workflow_state import load_state, mark_steps, save_state
+        _, reference, _ = pipeline(self.workspace)
+        record_model(self, self.workspace)
+        state_path = self.workspace / ".img2threejs/state.json"
+        state = load_state(state_path)
+        state["textured"]["maxGenerations"] = 1
+        save_state(state_path, state)
+        D.main(["--workspace", str(self.workspace)])
+        state = load_state(state_path)
+        mark_steps(state, ["decide"], status="pending")
+        save_state(state_path, state)
+        self.assertEqual(D.main(["--workspace", str(self.workspace), "--accept-mean", "3.5"]), 3)
+        block = load_state(state_path)["textured"]
+        self.assertEqual([row["outcome"] for row in block["history"]], ["accept", "stop"])
+        self.assertNotIn("acceptedBinding", block)
+        with self.assertRaises(C.TexturedError):
+            self.deliver(reference)
+
     def test_judged_likeness_is_immutable_even_if_a_new_answer_is_valid(self):
         import likeness
         directory, _, _ = pipeline(self.workspace)
@@ -66,7 +120,7 @@ class DeliveryIntegrityTests(unittest.TestCase):
         answer_path = self.workspace / "answers.json"
         C.write_json(answer_path, answers)
         args = SimpleNamespace(model_id="fixture", gen=1, kind="generic", view="front", feature=[],
-            answers=str(answer_path), run_id="unattested", reference=str(reference))
+            answers=str(answer_path), run_id="unattested", reference=str(reference), re_review=False)
         with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, {"IMG2_HOME": str(Path(home).resolve())}):
             with self.assertRaises((DecisionError, C.TexturedError)):
                 likeness.cmd_record_model(args, self.workspace)

@@ -1,4 +1,6 @@
 """Fresh, local source-to-verdict bindings shared by judging, deciding and delivery."""
+import hashlib
+import json
 from pathlib import Path
 import unicodedata
 import _common as C
@@ -116,8 +118,9 @@ def model_authority(workspace, run_id, reference, model_id, generation, bindings
 
 def judged(workspace, generation):
     path = _file(C.gen_dir(workspace, generation), C.gen_dir(workspace, generation) / "likeness.json")
-    record = C.read_json(path)
     try:
+        raw = path.read_bytes()
+        record = json.loads(raw)
         _require(record["generation"] == generation, "likeness generation changed")
         relative = Path(record["sheet"]["path"])
         _require(not relative.is_absolute() and ".." not in relative.parts, "likeness sheet path changed")
@@ -136,15 +139,17 @@ def judged(workspace, generation):
             from jev_backend import MODEL
             _require(record["provider"] == "jev" and record["decider"] == MODEL and record["presentedAsJev"] is True,
                      "unrecognized likeness provider")
-        return {"generation": generation, "likenessSha256": C.sha256_file(path), "bindings": current}
+        return {"generation": generation, "likenessSha256": hashlib.sha256(raw).hexdigest(), "bindings": current}
     except (KeyError, TypeError, ValueError, OSError) as error:
         raise C.TexturedError("likeness lacks a complete source binding; rerun likeness") from error
 
 
-def pick_sources(workspace, generations, view, reference):
+def pick_sources(workspace, generations, view, reference, *, allow_shared_reference=False):
     """The ordered images for a comparison; candidate panels must be current renders."""
     view = C.safe_name(view, "--view")
-    reference = _file(workspace, (workspace / reference).resolve())
+    reference = (workspace / Path(reference).expanduser()).resolve()
+    _require(reference.is_file() and (allow_shared_reference or workspace in reference.parents),
+             "comparison reference is missing or outside the attested workspace")
     sources = [reference]
     for generation in generations:
         directory = C.gen_dir(workspace, generation)
@@ -185,7 +190,8 @@ def current_pick(workspace):
         if not 2 <= len(gens) <= 4 or row["winner"] != dict(zip(letters, gens))[row["answer"]["choice"]]:
             return None
         reference = row["bindings"]["reference"]["path"]
-        current = pick_bindings(workspace, pick_sources(workspace, gens, row["view"], reference))
+        sources = pick_sources(workspace, gens, row["view"], reference, allow_shared_reference=row["provider"] == "jev")
+        current = pick_bindings(workspace, sources)
         if row["bindings"] != current:
             return None
         if row["provider"] == "host-model" and row["presentedAsJev"] is False and row["decider"].startswith("model:"):

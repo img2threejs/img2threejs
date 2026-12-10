@@ -31,7 +31,9 @@ def accepted_generation(workspace, state_path, explicit):
         raise C.TexturedError(str(error)) from None
     block = state.get("textured") or {}
     accepted = block.get("accepted")
-    if (type(accepted) is not int or not any(row.get("outcome") == "accept" for row in block.get("history", []))
+    if (state.get("status") == "stopped" or type(accepted) is not int
+            or not block.get("history") or block["history"][-1].get("outcome") != "accept"
+            or not any(row["id"] == "decide" and row["status"] == "done" for row in state["checklist"])
             or not isinstance(block.get("acceptedBinding"), dict)):
         raise C.TexturedError("the workflow has no bound accepted generation; run decide.py")
     if explicit is not None and explicit != accepted:
@@ -187,7 +189,9 @@ def main(argv):
             "delivery", generation=generation, glb=C.workspace_relative(workspace, final / "model.glb"),
             sha256=C.sha256_file(stage / "model.glb"), decider=parts["likeness"]["decider"], files=names,
             acceptedBinding=accepted))
-        if chain.judged(workspace, generation) != accepted or C.read_json(state_path)["textured"].get("acceptedBinding") != accepted:
+        accepted_generation(workspace, state_path, generation)
+        if (chain.judged(workspace, generation) != accepted
+                or C.read_json(state_path)["textured"].get("acceptedBinding") != accepted):
             raise C.TexturedError("accepted evidence changed while staging delivery")
         backup = final.parent / (".delivery-backup-" + secrets.token_hex(16))
         previous = final.exists()

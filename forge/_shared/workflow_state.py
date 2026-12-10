@@ -268,6 +268,8 @@ def textured_apply_decision(
     decide.update(status="done", evidence=list(evidence), reason=reason.strip())
     block["history"].append({"generation": generation, "outcome": outcome, "reason": reason.strip(),
                              "evidence": list(evidence), "rows": deepcopy(rows)})
+    block.pop("accepted", None)
+    block.pop("acceptedBinding", None)
     if outcome == "accept":
         block["accepted"] = generation if accepted_generation is None else accepted_generation
     elif outcome == "stop":

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import fcntl
 import json
 import os
 import struct
@@ -311,9 +312,9 @@ def sheet_for(workspace: Path, generation: int, view: str) -> Path:
     return C.gen_dir(workspace, generation) / f"sheet-{C.safe_name(view, '--view')}.png"
 
 
-def write_likeness(workspace, generation, kind, decider, provider, sheet, questions, answers, **extra):
+def write_likeness(workspace, generation, kind, decider, provider, sheet, questions, answers, *, re_review=False, **extra):
     path = likeness_path(workspace, generation)
-    if os.path.lexists(path):
+    if not re_review and os.path.lexists(path):
         raise C.TexturedError("generation already judged (this exact request was already sent); keep its immutable likeness")
     bindings = chain.snapshot(workspace, generation, sheet)
     if extra.pop("bindings", bindings) != bindings:
@@ -336,18 +337,55 @@ def write_likeness(workspace, generation, kind, decider, provider, sheet, questi
         questions={k: {"type": v["type"], **({"criteria": v["criteria"]} if "criteria" in v else {}),
                        "instructions": v["instructions"]} for k, v in questions.items()},
         answers=answers, summary=summary, bindings=bindings, **extra)
-    fd, temporary = tempfile.mkstemp(prefix=".likeness-", dir=path.parent)
-    os.close(fd)
-    try:
-        C.write_json(Path(temporary), record)
-        os.link(temporary, path)
-    except FileExistsError:
-        raise C.TexturedError("generation already judged; likeness is immutable") from None
-    finally:
-        Path(temporary).unlink(missing_ok=True)
+    if re_review:
+        replace_host_likeness(workspace, path, record)
+    else:
+        fd, temporary = tempfile.mkstemp(prefix=".likeness-", dir=path.parent)
+        os.close(fd)
+        try:
+            C.write_json(Path(temporary), record)
+            os.link(temporary, path)
+        except FileExistsError:
+            raise C.TexturedError("generation already judged; likeness is immutable") from None
+        finally:
+            Path(temporary).unlink(missing_ok=True)
     journal(workspace, {"event": "likeness", "generation": generation, "decider": decider,
                         "verdict": summary["overall"]["verdict"], "meanScore": summary["meanScore"]})
     return record
+
+
+def replace_host_likeness(workspace, path, record):
+    """Archive exact prior bytes before activating a fresh review under a new user grant."""
+    lock = path.with_name(".likeness-re-review.lock")
+    fd = os.open(lock, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        if path.is_symlink() or not path.is_file():
+            raise C.TexturedError("--re-review requires an existing host-model likeness")
+        previous = C.read_json(path)
+        if (record["provider"] != "host-model" or not isinstance(previous, dict)
+                or previous.get("provider") != "host-model" or previous.get("presentedAsJev") is not False
+                or any(previous.get(key) != record[key] for key in ("bindings", "kind", "questions"))):
+            raise C.TexturedError("--re-review requires the same pipeline and questions and a previous host-model likeness")
+        prior_auth, live = previous.get("authority", {}), record["authority"]
+        if (not isinstance(prior_auth, dict) or not prior_auth.get("attestationId")
+                or prior_auth.get("runId") != live["runId"] or prior_auth["attestationId"] == live["attestationId"]):
+            raise C.TexturedError("--re-review requires a different live attestation for the same run")
+        digest = C.sha256_file(path)
+        history = path.with_name(f"likeness-{digest}.history.json")
+        try:
+            os.link(path, history, follow_symlinks=False)
+        except FileExistsError:
+            if history.is_symlink() or C.sha256_file(history) != digest:
+                raise C.TexturedError("existing likeness archive does not match the current record") from None
+        bindings = record["bindings"]
+        current_authority = chain.model_authority(workspace, live["runId"], bindings["reference"]["path"],
+                                                 record["decider"][6:], record["generation"], bindings)
+        if live != current_authority:
+            raise C.TexturedError("model likeness authority changed during re-review")
+        C.write_json(path, {**record, "supersedesSha256": digest})
+    finally:
+        os.close(fd)
 
 
 # ---------------------------------------------------------------- commands
@@ -395,14 +433,19 @@ def cmd_run(args, workspace, backend=None):
     return 0
 
 
-def read_model_answers(workspace, questions, args):
+def read_model_answers(workspace, questions, args, *, request_id=None):
     from jev_cli_bridge import _file, _json
     path = Path(args.answers)
     try:
         relative = str(path.relative_to(workspace)) if path.is_absolute() else str(path)
-        return normalize_answers(questions, _json(_file(workspace, relative, maximum=2 * 1024 * 1024, capture=True)))
+        value = _json(_file(workspace, relative, maximum=2 * 1024 * 1024, capture=True))
     except (ValueError, OSError) as error:
         raise C.TexturedError("invalid or uncontained model answers") from error
+    if request_id is not None:
+        if not isinstance(value, dict) or set(value) != {"requestId", "answers"} or value["requestId"] != request_id:
+            raise C.TexturedError("pick answers must echo the current comparison requestId")
+        value = value["answers"]
+    return normalize_answers(questions, value)
 
 
 def cmd_record_model(args, workspace):
@@ -411,13 +454,13 @@ def cmd_record_model(args, workspace):
     questions = build_questions(args.kind, parse_extra_features(args.feature))
     sheet = sheet_for(workspace, args.gen, args.view)
     check_sheet(sheet)
-    if os.path.lexists(likeness_path(workspace, args.gen)):
+    if os.path.lexists(likeness_path(workspace, args.gen)) and not args.re_review:
         raise C.TexturedError("generation already judged; model answers cannot replace its verdict")
     bindings = chain.snapshot(workspace, args.gen, sheet)
     authority = chain.model_authority(workspace, args.run_id, args.reference, args.model_id, args.gen, bindings)
     answers = read_model_answers(workspace, questions, args)
     record = write_likeness(workspace, args.gen, args.kind, f"model:{args.model_id}", "host-model", sheet, questions, answers,
-                            bindings=bindings, authority=authority,
+                            bindings=bindings, authority=authority, re_review=args.re_review,
                             note="answered by the host model, not by Jev; scores are not comparable with Jev scores")
     s = record["summary"]
     print(f"likeness (model:{args.model_id}, NOT Jev): overall={s['overall']['verdict']} mean={s['meanScore']} "
@@ -433,7 +476,7 @@ def cmd_pick(args, workspace, backend=None):
     if not 2 <= len(gens) <= 4 or len(set(gens)) != len(gens):
         raise C.TexturedError("--gens needs 2..4 distinct generation numbers")
     sheet = C.textured_root(workspace) / "pick-sheet.png"
-    sources = chain.pick_sources(workspace, gens, args.view, args.reference)
+    sources = chain.pick_sources(workspace, gens, args.view, args.reference, allow_shared_reference=args.decider == "jev")
     if not args.answers:
         import subprocess
         command = [sys.executable, str(Path(__file__).with_name("sheet.py")), "--workspace", str(workspace),
@@ -452,11 +495,15 @@ def cmd_pick(args, workspace, backend=None):
                 for i, letter in enumerate(letters)}
     questions = {"closest_overall": {"type": "choice", "criteria": criteria, "instructions":
                  "Which candidate is the closest reproduction of the reference overall (design, proportions, colours, details, pose)?"}}
+    from decision_control import canonical_digest
+    request_id = canonical_digest({"gens": gens, "view": args.view, "bindings": bindings,
+                                   "context": PICK_CONTEXT, "questions": questions})
     extra = {}
     if args.answers:
         decider, provider = f"model:{args.model_id}", "host-model"
         extra["authority"] = chain.model_authority(workspace, args.run_id, sources[0], args.model_id, 0, bindings)
-        answers = read_model_answers(workspace, questions, args)
+        answers = read_model_answers(workspace, questions, args, request_id=request_id)
+        extra["requestId"] = request_id
     elif args.decider == "jev":
         decider, provider = J.MODEL, "jev"
         backend = backend or J.PluginBackend(Path(args.jev_dir) if args.jev_dir else None)
@@ -474,7 +521,8 @@ def cmd_pick(args, workspace, backend=None):
     else:
         out = sheet.with_name("pick-questions.json")
         C.write_json(out, C.receipt("pick-questions", sheet=C.workspace_relative(workspace, sheet), context=PICK_CONTEXT,
-                                    panelMap=dict(zip(letters, gens)), questions=questions))
+                                    panelMap=dict(zip(letters, gens)), questions=questions, requestId=request_id,
+                                    answerFormat={"requestId": request_id, "answers": {"closest_overall": "<letter>"}}))
         print(f"pick: typed host question -> {out}; get host-model consent before opening {sheet} for review")
         return 0
     if chain.pick_bindings(workspace, sources) != bindings:
@@ -514,6 +562,7 @@ def build_parser() -> argparse.ArgumentParser:
     record.add_argument("--model-id", required=True)
     record.add_argument("--run-id", required=True, help="Live user-attested v2 run")
     record.add_argument("--reference", required=True, help="Workspace-relative attested original reference (or contained absolute path)")
+    record.add_argument("--re-review", action="store_true", help="Archive a prior host likeness and review under a new live grant")
     pick = commands.add_parser("pick", help="prepare a host-model comparison, record answers, or explicitly ask Jev")
     common(pick, gen=False)
     pick.add_argument("--gens", required=True, help="comma separated generation numbers (2..4)")
