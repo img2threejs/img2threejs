@@ -168,7 +168,7 @@ class EncodeImageTest(unittest.TestCase):
 
 
 class MakeSamplerTest(unittest.TestCase):
-    def run_live_cli(self, target, measured, observed, *votes):
+    def run_live_cli(self, target, measured, observed, *votes, aliases=()):
         from vlm_gate import main
 
         responses = [_response(json.dumps({**_good_scores(observed), "matchesTarget": vote})) for vote in votes]
@@ -186,6 +186,8 @@ class MakeSamplerTest(unittest.TestCase):
                                "--target-class", target, "--json"]
                 if measured is not None:
                     argv.extend(["--geometry-class", measured])
+                for alias in aliases:
+                    argv.extend(["--target-alias", alias])
                 status = main(argv)
         return status, json.loads(output.getvalue()), send
 
@@ -205,6 +207,7 @@ class MakeSamplerTest(unittest.TestCase):
         cases = [
             ("bowl", "cup", True, "uncertain", "probe"),
             ("bowl", "bowl", False, "withhold", "refine-spec"),
+            ("bowl", "bowl", True, "uncertain", "probe"),
             (None, "bowl", False, "withhold", "refine-spec"),
             (None, "cup", True, "pass", "continue"),
         ]
@@ -218,9 +221,16 @@ class MakeSamplerTest(unittest.TestCase):
                 self.assertNotIn("bowl", prompt)
 
     def test_equivalent_names_can_pass_without_overriding_measured_geometry(self):
-        for measured, verdict in ((None, "pass"), ("mug", "pass"), ("bowl", "uncertain")):
-            with self.subTest(measured=measured):
-                _, result, send = self.run_live_cli("coffee mug", measured, "mug", True)
+        cases = [
+            (None, (), "pass"),
+            ("mug", (), "uncertain"),
+            ("Mug", ("mug",), "pass"),
+            ("coffee mug", ("mug",), "pass"),
+            ("bowl", ("mug",), "uncertain"),
+        ]
+        for measured, aliases, verdict in cases:
+            with self.subTest(measured=measured, aliases=aliases):
+                _, result, send = self.run_live_cli("coffee mug", measured, "mug", True, aliases=aliases)
                 self.assertEqual(result["verdict"], verdict)
                 prompt = json.loads(send.call_args.args[2])["messages"][-1]["content"][0]["text"]
                 self.assertIn("matchesTarget", prompt)

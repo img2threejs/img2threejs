@@ -99,6 +99,7 @@ def gate(
     calibration: list[list[float]] | None = None,
     geometry_class: str | None = None,
     target_class: str | None = None,
+    target_aliases: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """Decide the final verdict given the deterministic Eye result + an (injected) VLM sampler."""
     hard_failures = eye_result.get("hardGateFailures") or []
@@ -132,7 +133,13 @@ def gate(
             "reason": f"VLM sample spread {agg['maxSpread']:.2f} > {VARIANCE_SPREAD_MAX} (unstable opinion)",
         }
     # RULE 4: evidence cross-check against geometry.
-    if not evidence_consistent(agg.get("claimedClass"), geometry_class):
+    claimed = agg.get("claimedClass")
+    target_labels = set()
+    if target_class:
+        target_labels = {label.strip().casefold() for label in (target_class, *target_aliases) if label.strip()}
+    measured = (geometry_class or "").strip().casefold()
+    equivalent_labels = measured in target_labels and (claimed or "").strip().casefold() in target_labels
+    if not equivalent_labels and not evidence_consistent(claimed, geometry_class):
         return {
             "verdict": "uncertain", "action": "probe", "ranVlm": True,
             "criteria": calibrated, "claimedClass": agg.get("claimedClass"),
@@ -146,6 +153,12 @@ def gate(
                 "verdict": "withhold", "action": "refine-spec", "ranVlm": True,
                 "criteria": calibrated, "claimedClass": agg.get("claimedClass"),
                 "reason": f"VLM samples do not recognize the intended {target_class!r}",
+            }
+        if measured and measured not in target_labels:
+            return {
+                "verdict": "uncertain", "action": "probe", "ranVlm": True,
+                "criteria": calibrated, "claimedClass": claimed,
+                "reason": f"measured geometry {geometry_class!r} does not establish a match for {target_class!r}",
             }
         if not all(match is True for match in matches):
             return {
@@ -192,6 +205,8 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--n-samples", type=int, default=3, help="provider self-consistency samples")
     parser.add_argument("--target-class", help="intended object class used to score the live render")
     parser.add_argument("--geometry-class", help="independently measured object class for the evidence check")
+    parser.add_argument("--target-alias", action="append", default=[],
+                        help="known equivalent label for the intended class in the geometry descriptor (repeatable)")
     parser.add_argument("--criteria-min", type=float, default=DEFAULT_CRITERIA_MIN)
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
@@ -223,7 +238,8 @@ def main(argv: list[str]) -> int:
             n_samples = len(preloaded)
         result = gate(eye, sampler, n_samples=n_samples,
                       criteria_min=args.criteria_min, geometry_class=args.geometry_class,
-                      target_class=args.target_class if args.provider else None)
+                      target_class=args.target_class if args.provider else None,
+                      target_aliases=tuple(args.target_alias))
     except Exception as exc:  # noqa: BLE001
         print(f"error: {exc}", file=sys.stderr)
         return 2
