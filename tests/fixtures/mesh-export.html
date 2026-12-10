@@ -39,12 +39,38 @@ scene.add(invisible);
 mesh(invisible, 'hidden', new THREE.BoxGeometry());
 const instances = new THREE.InstancedMesh(new THREE.BoxGeometry(), material, 2);
 instances.name = 'instances';
+instances.position.x = 7;
+instances.scale.x = 2;
+instances.setMatrixAt(0, new THREE.Matrix4().makeTranslation(-2, 0, 0));
+instances.setMatrixAt(1, new THREE.Matrix4().makeTranslation(2, 0, 0));
 scene.add(instances);
 
-if (new URLSearchParams(location.search).has('moved')) {
+const params = new URLSearchParams(location.search);
+if (params.has('moved')) {
   group.position.x = -100;
   group.rotation.y = Math.PI / 3;
   invisible.visible = true;
+}
+if (params.has('ring')) {
+  const geometry = new THREE.TorusGeometry(2, 1, 16, 24);
+  const indices = [], weights = [];
+  const positions = geometry.getAttribute('position');
+  for (let i = 0; i < positions.count; i++) {
+    const moving = (positions.getX(i) + 3) / 6;
+    indices.push(0, 1, 0, 0);
+    weights.push(1 - moving, moving, 0, 0);
+  }
+  geometry.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(indices, 4));
+  geometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute(weights, 4));
+  const stationary = new THREE.Bone();
+  const moving = new THREE.Bone();
+  stationary.add(moving);
+  const ring = new THREE.SkinnedMesh(geometry, material);
+  ring.name = 'ring';
+  ring.add(stationary);
+  scene.add(ring);
+  ring.bind(new THREE.Skeleton([stationary, moving]));
+  if (params.get('ring') === 'posed') moving.position.y = .6;
 }
 window.__IMG2THREEJS_VIEWER__ = { scene };
 window.fixtureViewer = { scene };

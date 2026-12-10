@@ -52,8 +52,28 @@ function collectMeshes({ scene, mode, include, exclude, maxTriangles, includeInv
       array[Math.floor(i / itemSize) * stride + offset + i % itemSize]);
   }
 
-  function worldMesh(obj, name, position, index, triangleCount) {
-    const { matrixWorld, geometry, userData } = obj;
+  function surfaceNormals(vertices, indices) {
+    // Match the deformed surface, not the rest buffers. Accumulate area-weighted face normals.
+    const normals = vertices.map(() => [0, 0, 0]);
+    for (let i = 0; i < indices.length; i += 3) {
+      const a = vertices[indices[i]], b = vertices[indices[i + 1]], c = vertices[indices[i + 2]];
+      const ax = b[0] - a[0], ay = b[1] - a[1], az = b[2] - a[2];
+      const bx = c[0] - a[0], by = c[1] - a[1], bz = c[2] - a[2];
+      const x = ay * bz - az * by, y = az * bx - ax * bz, z = ax * by - ay * bx;
+      for (let j = 0; j < 3; j++) {
+        const n = normals[indices[i + j]];
+        n[0] += x; n[1] += y; n[2] += z;
+      }
+    }
+    for (const n of normals) {
+      const length = Math.hypot(n[0], n[1], n[2]);
+      if (length) { n[0] /= length; n[1] /= length; n[2] /= length; }
+    }
+    return normals;
+  }
+
+  function worldMesh(obj, name, matrixWorld, position, index, triangleCount) {
+    const { geometry, userData } = obj;
     const coords = obj.position.clone();
     const deformed = obj.isSkinnedMesh || obj.morphTargetInfluences?.some(weight => weight !== 0);
     const normal = deformed ? null : geometry.getAttribute('normal');
@@ -83,7 +103,8 @@ function collectMeshes({ scene, mode, include, exclude, maxTriangles, includeInv
         indices[i + 2] = previous;
       }
     }
-    return { id: name, name, vertices, positions, indices, normals, colors, triangleCount,
+    return { id: name, name, vertices, positions, indices, colors, triangleCount,
+      normals: deformed ? surfaceNormals(vertices, indices) : normals,
       role: userData.role, attachment: userData.attachment, explodeWithParent: userData.explodeWithParent };
   }
 
@@ -100,7 +121,6 @@ function collectMeshes({ scene, mode, include, exclude, maxTriangles, includeInv
         if (parent.visible === false) return skip('not visible');
       }
     }
-    if (world && obj.isInstancedMesh) return skip('instanced mesh');
     if (obj.isBatchedMesh) return skip('batched mesh');
     const geometry = obj.geometry;
     const position = geometry?.getAttribute('position');
@@ -109,8 +129,19 @@ function collectMeshes({ scene, mode, include, exclude, maxTriangles, includeInv
     const elements = index?.count ?? position.count;
     if (elements < 3 || elements % 3) return skip('incomplete triangle buffer');
     const triangleCount = elements / 3;
-    if (maxTriangles !== undefined && triangleCount > maxTriangles) return skip('triangle cap exceeded');
-    if (world) meshes.push(worldMesh(obj, name, position, index, triangleCount));
+    const instances = world && obj.isInstancedMesh ? obj.count : 1;
+    if (instances === 0) return skip('no active instances');
+    if (maxTriangles !== undefined && triangleCount * instances > maxTriangles) return skip('triangle cap exceeded');
+    if (world && obj.isInstancedMesh) {
+      // Each instance has a distinct world volume; collapsing a cluster hides penetrations.
+      const matrix = obj.matrixWorld.clone();
+      for (let i = 0; i < instances; i++) {
+        obj.getMatrixAt(i, matrix);
+        matrix.premultiply(obj.matrixWorld);
+        meshes.push(worldMesh(obj, `${name}#${i}`, matrix, position, index, triangleCount));
+      }
+    }
+    else if (world) meshes.push(worldMesh(obj, name, obj.matrixWorld, position, index, triangleCount));
     else {
       // Freeze the source numbers, not normalized attribute getters, GPU deformation or transforms.
       const attributes = Object.fromEntries(Object.entries(geometry.attributes).map(([key, value]) => [key, rawBuffer(value)]));

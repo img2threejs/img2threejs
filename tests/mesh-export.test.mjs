@@ -69,7 +69,7 @@ test('packaged world export preserves topology, baked transforms and omission re
   assert.ok(Math.abs(sheet.normals[0][1] - 2 / Math.sqrt(13)) < 1e-12);
   assert.deepEqual(Object.fromEntries(payload.skipped.map(({ name, reason }) => [name, reason])), {
     'over-budget': 'triangle cap exceeded', ignored: 'excluded', unselected: 'not included',
-    hidden: 'not visible', instances: 'instanced mesh',
+    hidden: 'not visible', instances: 'triangle cap exceeded',
   });
   const { stdout } = await exec('python3', ['forge/stage4_review/self_intersection.py', out, '--json'], { cwd: root });
   const review = JSON.parse(stdout);
@@ -77,6 +77,31 @@ test('packaged world export preserves topology, baked transforms and omission re
   assert.equal(review.meshCount, 2);
   assert.equal(review.sampledVertexCount, 27);
   assert.deepEqual(review.meshes.map(mesh => mesh.triangleCount), [12, 1]);
+});
+
+test('world review includes each transformed instance alongside ordinary geometry', async () => {
+  const { payload, summary } = await exportMesh('geometry', 'instance-review.json', {
+    flags: ['--include', '^(box|instances)$'],
+  });
+  assert.deepEqual(payload.meshes.map(mesh => mesh.name), ['box', 'instances#0', 'instances#1']);
+  assert.deepEqual(payload.meshes.slice(1).map(mesh => mesh.vertices[0]), [[4, .5, .5], [12, .5, .5]]);
+  assert.equal(summary.triangles, 36);
+  assert.ok(!payload.skipped.some(mesh => mesh.name === 'instances'));
+});
+
+test('bind-pose and deformed concave skin export pass self-intersection with measured normals', async () => {
+  for (const [pose, expectedY] of [['bind', 0], ['posed', .6]]) {
+    const { out, payload } = await exportMesh('geometry', `ring-${pose}.json`, {
+      search: `?ring=${pose}`, flags: ['--include', '^ring$'],
+    });
+    assert.ok(Math.abs(payload.meshes[0].vertices[0][1] - expectedY) < 1e-12);
+    const { stdout } = await exec('python3', ['forge/stage4_review/self_intersection.py', out, '--json'], { cwd: root });
+    const review = JSON.parse(stdout);
+    assert.equal(review.meshes[0].normalSource, 'vertexNormals');
+    assert.equal(review.meshes[0].normalFallbackCount, 0);
+    assert.equal(review.meshes[0].triangleCount, 768);
+    assert.equal(review.insideVertexCount, 0);
+  }
 });
 
 test('packaged parity export preserves local buffers across transforms and visibility', async () => {
