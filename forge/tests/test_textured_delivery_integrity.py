@@ -33,13 +33,25 @@ class DeliveryIntegrityTests(unittest.TestCase):
 
     def test_unchanged_accepted_pipeline_delivers_exact_bytes_and_honest_provenance(self):
         directory, reference, _ = pipeline(self.workspace)
-        record_model(self, self.workspace)
-        D.main(["--workspace", str(self.workspace)])
-        self.assertEqual(self.deliver(reference), 0)
+        with patch.dict(os.environ, {"TYPESAFE_API_KEY": "owned-no-network"}):
+            record_model(self, self.workspace)
+            D.main(["--workspace", str(self.workspace)])
+            self.assertEqual(self.deliver(reference), 0)
         final = C.textured_root(self.workspace) / "final"
         self.assertEqual((final / "model.glb").read_bytes(), (directory / "normalized.glb").read_bytes())
         self.assertEqual((final / "comparison.png").read_bytes(), (directory / "sheet-front.png").read_bytes())
-        self.assertIn("NOT by Jev", (final / "REPORT.md").read_text())
+        report = (final / "REPORT.md").read_text()
+        self.assertIn("Answered by the host model (`model:fixture`)", report)
+        self.assertIn("NOT by Jev", report)
+        self.assertNotIn("no Jev account", report)
+        self.assertNotIn("consent was available", report)
+
+    def test_jev_delivery_report_attributes_review_to_the_receipt_model(self):
+        _, reference, _ = pipeline(self.workspace, accepted=True)
+        self.assertEqual(self.deliver(reference), 0)
+        report = (C.textured_root(self.workspace) / "final/REPORT.md").read_text()
+        self.assertIn("Answered by Jev (`jev-1.14.0`) under per-run consent", report)
+        self.assertNotIn("Answered by the host model", report)
 
     def test_renewed_grant_allows_explicit_rereview_without_regenerating_or_erasing_history(self):
         import likeness

@@ -474,19 +474,24 @@ class NoAccountModeTest(unittest.TestCase):
     def test_explicit_jev_pick_retains_shared_reference_support(self):
         from types import SimpleNamespace
         from unittest.mock import patch
+        from decide import decide
+        from workflow_state import load_state
 
         with tempfile.TemporaryDirectory() as d:
             root = Path(d).resolve()
             ws = root / "workspace"
             ws.mkdir()
             first, _, _ = pipeline(ws)
-            second, _, _ = pipeline(ws, generation=2, write_state=False)
+            second, _, _ = pipeline(ws, generation=2)
             reference = write_png(root / "shared.png", 16, 24, (19, 21, 23))
             sheet = write_png(C.textured_root(ws) / "pick-sheet.png", 320, 320, (21, 21, 21))
             panels = [reference, first / "renders/front.png", second / "renders/front.png"]
             C.write_json(sheet.with_suffix(".json"), C.receipt("sheet", generation=None,
                 output=C.workspace_relative(ws, sheet), sha256=C.sha256_file(sheet),
                 panels=[{"path": C.workspace_relative(ws, p), "sha256": C.sha256_file(p)} for p in panels]))
+            state = load_state(ws / ".img2threejs/state.json")
+            state["textured"]["maxGenerations"] = 2
+            self.assertEqual(decide(ws, state)[:2], ("accept", 1))
             args = ["pick", "--workspace", str(ws), "--gens", "1,2", "--reference", str(reference)]
             backend = FakeBackend({}, answers={"closest_overall": "B"})
             with self.assertRaises(C.TexturedError):
@@ -494,27 +499,46 @@ class NoAccountModeTest(unittest.TestCase):
             with patch("subprocess.run", return_value=SimpleNamespace(returncode=0)):
                 self.assertEqual(L.main([*args, "--decider", "jev", "--run-id", "pick"], backend), 0)
             self.assertEqual(L.chain.current_pick(ws)["winner"], 2)
+            outcome, chosen, reason, _ = decide(ws, state)
+            self.assertEqual((outcome, chosen), ("accept", 2))
+            self.assertIn("by jev-pick", reason)
             self.assertEqual(backend.events, ["reserve", "post", "account", "complete"])
 
-    def test_emitted_no_account_command_executes_the_supported_parser_and_records_bound_answers(self):
+    def test_next_emits_the_same_selectable_kind_for_host_questions_and_answers(self):
         import shlex
-        import textured_profile
+        import subprocess
+        from workflow_state import load_state, mark_steps, save_state
         with tempfile.TemporaryDirectory() as d:
             ws = Path(d).resolve()
             gen, reference, _ = pipeline(ws)
             (gen / "likeness.json").unlink()
             run_id = model_grant(self, ws, reference)
-            questions = L.build_questions("generic")
+            state_path = ws / ".img2threejs/state.json"
+            state = load_state(state_path)
+            mark_steps(state, ["likeness"], status="pending")
+            save_state(state_path, state)
+            done = subprocess.run([sys.executable, str(ROOT / "forge/next.py"), "--state", str(state_path)],
+                                  capture_output=True, text=True, cwd=ws)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            emitted = next(line for line in done.stdout.splitlines() if line.startswith("next command:"))
+            self.assertEqual(emitted.count("--kind <kind>"), 2)
+            for kind in L.kinds():
+                self.assertIn(kind, emitted)
+            question_args = shlex.split(emitted.split("likeness.py questions", 1)[1].split(";", 1)[0])
+            self.assertEqual(L.main(["questions", *({"<kind>": "vehicle", ".": str(ws)}.get(arg, arg)
+                                                   for arg in question_args)]), 0)
+            question_set = C.read_json(gen / "likeness-questions.json")
+            self.assertEqual(question_set["kind"], "vehicle")
+            self.assertIn("score:wheels_running_gear", question_set["questions"])
             answers = {key: ("same" if row["type"] == "choice" else 3 if row["type"] == "score" else 0.1)
-                       for key, row in questions.items()}
+                       for key, row in question_set["questions"].items()}
             C.write_json(ws / "answers.json", answers)
-            emitted = dict(textured_profile.textured_rows(4))["likeness"]
-            emitted = emitted[emitted.index("record-model-answers"):].removesuffix(")")
-            argv = shlex.split(emitted.format(gen=1, reference=reference))
-            values = {".": str(ws), "<answers.json>": str(ws / "answers.json"),
+            argv = shlex.split(emitted[emitted.index("record-model-answers"):])
+            values = {".": str(ws), "<answers.json>": str(ws / "answers.json"), "<kind>": "vehicle",
                       "<provider:model>": "fixture", "<run-id>": run_id}
             self.assertEqual(L.main([values.get(value, value) for value in argv]), 0)
             record = C.read_json(gen / "likeness.json")
+            self.assertEqual(record["kind"], "vehicle")
             self.assertEqual(record["authority"]["runId"], run_id)
             self.assertEqual(record["authority"]["generation"], 1)
 

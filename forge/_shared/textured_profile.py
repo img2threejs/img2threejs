@@ -48,11 +48,13 @@ TEXTURED_STEPS: Final = (
     ("render", "python3 forge/textured/render.py --workspace . --gen {gen}"),
     (
         "likeness",
-        "AGENT STEP: prepare the sheet via python3 forge/textured/sheet.py --workspace . --gen {gen}"
-        " --reference {reference} and the typed questions via python3 forge/textured/likeness.py questions"
-        " --workspace . --gen {gen} --kind generic; before model review, get the user's terminal attestation"
+        "AGENT STEP: choose the subject <kind> (character, creature, vehicle, prop, furniture, building,"
+        " or generic) and use it in both likeness commands. Prepare the sheet via"
+        " python3 forge/textured/sheet.py --workspace . --gen {gen} --reference {reference}; prepare the typed"
+        " questions via python3 forge/textured/likeness.py questions --workspace . --gen {gen} --kind <kind>;"
+        " before model review, get the user's terminal attestation"
         " (forge/route.py attest-host-model, --purpose quality-review, see docs/TEXTURED.md), then"
-        " python3 forge/textured/likeness.py record-model-answers --workspace . --gen {gen} --kind generic"
+        " python3 forge/textured/likeness.py record-model-answers --workspace . --gen {gen} --kind <kind>"
         " --answers <answers.json> --model-id <provider:model> --run-id <run-id> --reference {reference}",
     ),
     (

@@ -70,9 +70,10 @@ def write_report(final, workspace, generation, parts, reference, files):
     scores = "\n".join(f"| {k} | {v:.2f} |" for k, v in summary["scores"].items())
     defects = "\n".join(f"| {k} | {v:.2f} |" for k, v in summary["defects"].items())
     decider = likeness["decider"]
-    honesty = ("Answered by Jev under per-run consent; Jev is noisy (differences below about 0.15 are noise) and is "
-               "advisory evidence, not acceptance authority." if likeness["presentedAsJev"] else
-               f"Answered by the host model (`{decider}`), NOT by Jev: no Jev account/consent was available. "
+    honesty = (f"Answered by Jev (`{decider}`) under per-run consent; Jev is noisy "
+               "(differences below about 0.15 are noise) and is advisory evidence, not acceptance authority."
+               if likeness["presentedAsJev"] else
+               f"Answered by the host model (`{decider}`), chosen for this review, NOT by Jev. "
                "These scores are not comparable with Jev scores and measure nothing independent of the model that built the loop.")
     size = norm["normalization"]["bbox"]["size"]
     text = f"""# Textured model report

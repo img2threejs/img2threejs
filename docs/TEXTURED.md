@@ -65,10 +65,11 @@ Question set (`likeness.py`), by object kind (`character`, `creature`, `vehicle`
 
 The user chooses the named host model even if a Jev key is present. The user must run the
 attestation themselves before sending the reference or derived comparison images to that model.
+Choose the kind that matches the subject and use it in both likeness commands (here, `vehicle`).
 Run from the skill checkout (with `IMG2_HOME` outside `WS` and the skill checkout):
 
 ```bash
-python3 forge/textured/likeness.py questions --workspace WS --gen 1 --kind generic
+python3 forge/textured/likeness.py questions --workspace WS --gen 1 --kind vehicle
 python3 forge/route.py attest-host-model --workspace WS --run-id RUN --image ref.png \
   --model-id provider:model --token-budget 64000 --purpose quality-review --accept-image-disclosure
 ```
@@ -81,7 +82,7 @@ After attesting, the host inspects the questions and bound sheet, writes a JSON 
 question id, then records it:
 
 ```bash
-python3 forge/textured/likeness.py record-model-answers --workspace WS --gen 1 --kind generic \
+python3 forge/textured/likeness.py record-model-answers --workspace WS --gen 1 --kind vehicle \
   --answers answers.json --model-id provider:model --run-id RUN --reference ref.png
 ```
 
