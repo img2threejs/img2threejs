@@ -35,7 +35,8 @@ jobs:
       - run: npm test
       - run: npm run package:check
   mesh-export:
-    runs-on: ubuntu-latest
+    # Playwright 1.57 does not ship Chromium for Ubuntu 26.04.
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
