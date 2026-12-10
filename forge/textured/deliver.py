@@ -31,7 +31,9 @@ def accepted_generation(workspace, state_path, explicit):
         raise C.TexturedError(str(error)) from None
     block = state.get("textured") or {}
     accepted = block.get("accepted")
-    if (type(accepted) is not int or not any(row.get("outcome") == "accept" for row in block.get("history", []))
+    if (state.get("status") == "stopped" or type(accepted) is not int
+            or not block.get("history") or block["history"][-1].get("outcome") != "accept"
+            or not any(row["id"] == "decide" and row["status"] == "done" for row in state["checklist"])
             or not isinstance(block.get("acceptedBinding"), dict)):
         raise C.TexturedError("the workflow has no bound accepted generation; run decide.py")
     if explicit is not None and explicit != accepted:
@@ -42,12 +44,14 @@ def accepted_generation(workspace, state_path, explicit):
 def collect(workspace, generation):
     directory = C.gen_dir(workspace, generation)
     needed = {"generate": directory / "generate.json", "normalize": directory / "normalize.json",
-              "render": directory / "render.json", "likeness": directory / "likeness.json",
+              "render": directory / "render.json", "likeness": chain.likeness_path(workspace, generation),
               "inspect": directory / "inspect.json", "glb": directory / "normalized.glb"}
     missing = [name for name, path in needed.items() if not path.is_file()]
     if missing:
         raise C.TexturedError(f"generation {generation} is incomplete: missing {', '.join(missing)}")
-    return directory, {name: (C.read_json(path) if path.suffix == ".json" else path) for name, path in needed.items()}
+    parts = {name: (C.read_json(path) if path.suffix == ".json" else path) for name, path in needed.items()}
+    parts["likenessPath"] = needed["likeness"]
+    return directory, parts
 
 
 def credits_total(workspace):
@@ -66,9 +70,10 @@ def write_report(final, workspace, generation, parts, reference, files):
     scores = "\n".join(f"| {k} | {v:.2f} |" for k, v in summary["scores"].items())
     defects = "\n".join(f"| {k} | {v:.2f} |" for k, v in summary["defects"].items())
     decider = likeness["decider"]
-    honesty = ("Answered by Jev under per-run consent; Jev is noisy (differences below about 0.15 are noise) and is "
-               "advisory evidence, not acceptance authority." if likeness["presentedAsJev"] else
-               f"Answered by the host model (`{decider}`), NOT by Jev: no Jev account/consent was available. "
+    honesty = (f"Answered by Jev (`{decider}`) under per-run consent; Jev is noisy "
+               "(differences below about 0.15 are noise) and is advisory evidence, not acceptance authority."
+               if likeness["presentedAsJev"] else
+               f"Answered by the host model (`{decider}`), chosen for this review, NOT by Jev. "
                "These scores are not comparable with Jev scores and measure nothing independent of the model that built the loop.")
     size = norm["normalization"]["bbox"]["size"]
     text = f"""# Textured model report
@@ -177,9 +182,8 @@ def main(argv):
         copy(reference, f"reference{reference.suffix.lower()}")
         for name in ("generate", "inspect", "normalize", "render"):
             copy(directory / f"{name}.json", f"{name}.json")
-        likeness = directory / "likeness.json"
-        shutil.copy2(likeness, stage / likeness.name)
-        if C.sha256_file(stage / likeness.name) != accepted["likenessSha256"]:
+        shutil.copy2(parts["likenessPath"], stage / "likeness.json")
+        if C.sha256_file(stage / "likeness.json") != accepted["likenessSha256"]:
             raise C.TexturedError("accepted likeness changed while copying")
         names += ["likeness.json", "REPORT.md"]
         write_report(stage, workspace, generation, parts, args.reference, {"glb": "model.glb", "list": names})
@@ -187,7 +191,9 @@ def main(argv):
             "delivery", generation=generation, glb=C.workspace_relative(workspace, final / "model.glb"),
             sha256=C.sha256_file(stage / "model.glb"), decider=parts["likeness"]["decider"], files=names,
             acceptedBinding=accepted))
-        if chain.judged(workspace, generation) != accepted or C.read_json(state_path)["textured"].get("acceptedBinding") != accepted:
+        accepted_generation(workspace, state_path, generation)
+        if (chain.judged(workspace, generation) != accepted
+                or C.read_json(state_path)["textured"].get("acceptedBinding") != accepted):
             raise C.TexturedError("accepted evidence changed while staging delivery")
         backup = final.parent / (".delivery-backup-" + secrets.token_hex(16))
         previous = final.exists()

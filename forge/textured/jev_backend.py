@@ -220,8 +220,8 @@ def consult(backend: JevBackend, workspace: Path, run_id: str, payload: dict[str
     check_run_id(run_id)
     if not backend.auth_present():
         raise JevUnavailable("credential-missing",
-                             "no Jev account: run `img2-jev login`, or use the no-account mode "
-                             "(likeness.py questions, then record-model-answers)")
+                             "Jev is optional. For this explicit Jev request, run `img2-jev login`, "
+                             "or choose the separately attested host review in docs/TEXTURED.md")
     grant = assert_grant(backend.consent_status(workspace, run_id))
     digest = request_digest(payload)
     with backend.session(workspace, run_id) as session:

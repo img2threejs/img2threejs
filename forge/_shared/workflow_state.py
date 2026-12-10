@@ -246,8 +246,7 @@ def textured_apply_decision(
     reason: str = "",
     accepted_generation: int | None = None,
 ) -> None:
-    """The only writer of the `decide` row. ``accept`` moves on to delivery; ``regenerate`` re-opens
-    the generation rows under a new generation number (bounded by textured.maxGenerations)."""
+    """The only writer of the `decide` row: deliver, open another generation, or hard-stop."""
     block = state.get("textured")
     if state.get("profile") != TEXTURED_PROFILE or not isinstance(block, dict):
         raise WorkflowStateError("not a textured workflow")
@@ -258,19 +257,27 @@ def textured_apply_decision(
         raise WorkflowStateError(f"out-of-order decision: expected {expected['id'] if expected else 'complete'}")
     if generation != block["generation"]:
         raise WorkflowStateError(f"decision is for generation {generation} but the current generation is {block['generation']}")
-    if outcome not in {"accept", "regenerate"}:
-        raise WorkflowStateError("decision outcome must be accept or regenerate")
+    if outcome not in {"accept", "regenerate", "stop"}:
+        raise WorkflowStateError("decision outcome must be accept, regenerate or stop")
     if not evidence:
         raise WorkflowStateError("a decision needs at least one evidence value")
     if outcome == "regenerate" and generation >= block["maxGenerations"]:
-        raise WorkflowStateError(f"generation cap {block['maxGenerations']} reached; accept the best generation instead")
+        raise WorkflowStateError(f"generation cap {block['maxGenerations']} reached; accept a passing generation or stop")
     rows = [entry for entry in state["checklist"] if entry["id"] in GENERATION_ROWS]
     decide = next(entry for entry in rows if entry["id"] == "decide")
     decide.update(status="done", evidence=list(evidence), reason=reason.strip())
     block["history"].append({"generation": generation, "outcome": outcome, "reason": reason.strip(),
                              "evidence": list(evidence), "rows": deepcopy(rows)})
+    block.pop("accepted", None)
+    block.pop("acceptedBinding", None)
+    # A new decision invalidates the previously scheduled delivery and its dependent rig evidence.
+    for entry in state["checklist"]:
+        if entry["scope"] in {"final", "rig"}:
+            entry.update(status="pending", evidence=[], reason="")
     if outcome == "accept":
         block["accepted"] = generation if accepted_generation is None else accepted_generation
+    elif outcome == "stop":
+        state.update(status="stopped", stopReason=reason)
     else:
         for entry in rows:
             entry.update(status="pending", evidence=[], reason="")

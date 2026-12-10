@@ -1,6 +1,6 @@
 ---
 name: img2threejs
-description: Turn a reference image into a textured, realistic 3D model (GLB) through a generator, Blender cleanup and a Jev likeness loop. Procedural code-built Three.js (sculpt specs, staged code generation, animation-ready characters) is the explicit opt-in. Use for image-to-3D, 3D model from a picture, textured GLB, and detail-accurate object or character rebuilds.
+description: Turn reference images into textured GLBs with a generator, Blender cleanup and host-model likeness review. Jev is optional. Also reconstruct in code as procedural, animation-ready Three.js models.
 license: Apache-2.0
 version: 2.0.1
 ---
@@ -8,18 +8,17 @@ version: 2.0.1
 # img2threejs — Image to textured 3D model
 
 img2threejs turns a reference image into a **textured, realistic 3D model (GLB)**: an image-to-3D
-generator makes the mesh and PBR textures, Blender (bpy) inspects, normalizes and renders it, and a
-Jev likeness loop measures it against the reference and decides accept or regenerate. The model is
-generated, never code-built. **Procedural** reconstruction (code-only Three.js from a sculpt spec,
-the older pipeline below) is an explicit opt-in: `--profile procedural-generic`,
-`procedural-character`, or any `procedural-<domain>`. An emission target (`--target <kind>`) stays a
-terminal transform of an already-built model, never a second way to build one.
+generator makes the mesh and PBR textures, Blender (bpy) inspects, normalizes and renders it, and
+the host model reviews likeness against the reference. The model is generated, not code-built.
+**Procedural** reconstruction uses a sculpt spec and Three.js: choose `--profile procedural-<domain>`
+or start without a configured generator. An emission target (`--target <kind>`) only transforms an
+already-built model.
 
 Requirements (the textured path fails closed without them, it never fakes a model):
 - a Tripo MCP tool in the host (`mcp__tripo_make`) with an account and credits — paid, per generation;
 - a bpy runtime from `img2 provision`, named by `IMG2_CHARACTER_BPY_PYTHON` or `IMG2_BLENDER_PYTHON`;
-- Jev: `img2-jev login` plus per-run consent (`jev.py consent authorize-decisions`). With no Jev account the
-  host model answers the same typed questions, journalled `decider: model:<id>`, never presented as Jev.
+- user attestation for the named host model before image review (`forge/route.py attest-host-model`);
+  host answers are `model:<id>`, never Jev. Explicit Jev needs separate disclosure and paid consent.
 
 Use the host's image reader, browser MCP, project preview or supplied screenshot for visual checks.
 
@@ -41,12 +40,10 @@ botanical/mechanical parts, and stylized reconstructions.
 ## Route decisions (mandatory for every routed workflow)
 
 Read [`grimoire/intake/routing.md`](grimoire/intake/routing.md) before routing or reporting results.
-This release supports deciding routes and creating pending children with approved harness pins only.
-Integrated build strategy, review, repair and completion are unsupported in this release (routing
-only), including with policy flags or explicit Jev; `decision.py`, `terminal.py`,
-`cs2_evidence.py` and `route.py --complete-child` return `routing-only` (exit 3).
-Do not request Jev login for these commands. Use `forge/next.py --state <child-state>` for
-read-only checklist status. Standalone textured `likeness.py` retains its own consent path.
+This release decides routes and creates pending children with approved harness pins. Integrated
+build strategy, review, repair and completion are unavailable for everyone, including Jev:
+`decision.py`, `terminal.py`, `cs2_evidence.py` and `route.py --complete-child` return `routing-only`
+(exit 3). Use `forge/next.py --state <child-state>` for read-only status; do not request login.
 Executable outage fallback is disabled; reject both fallback flags and do not use the OMP adapter.
 Do not report a decided route or pending child as a deliverable. Never downgrade 3D to 2D.
 
@@ -66,9 +63,8 @@ registration, pins, decision edges and auth remain mandatory.
 Default `--decider model` needs no Jev/TTY: inspect `questionsRef` and bound images; supply real,
 accumulated `--model-answers`, never canned answers. `authorizationId` is routing-only;
 `host-agent` is logical, or identify the answering model with `--model-id`.
-Explicit Jev routing requires user consent for image disclosure and paid calls. Legacy
-`--no-jev-account` needs the user's live v2 routing grant; v1 requires re-attestation. Never type
-`/dev/tty` consent for the user. Host usage `0/0` means unavailable or unverified; positive counts
+Explicit Jev needs separate user image-disclosure and paid-call consent. Never type `/dev/tty`
+consent for the user. Host usage `0/0` means unavailable or unverified; positive counts
 are self-reported. Ledger totals are not measured charges or an enforced host-spend cap. Refuse a
 hard-cap requirement with `--require-enforceable-spend-cap`; the 64,000 v1 decision limit is unchanged
 (227,239 reported tokens still overrun it).
@@ -82,16 +78,14 @@ interior probes trusted `IMG2_BLENDER_PYTHON` for `interior-bpy>=4.3`, not a sep
 
 ## Textured build (default for 3D)
 
-`forge/state.py init --reference <img>` selects `textured` when a generator MCP tool is configured
-(else it says so and starts procedural `generic`). Run `forge/next.py --state .img2threejs/state.json`
-before every step; rows, in order: `reference-admission`, `generate` (AGENT step: call the generator,
-then `forge/textured/generate.py record`), `inspect`, `normalize`, `render`, `likeness`, `decide`
-(`forge/textured/decide.py`; SAME accepts, DIFFERENT regenerates with a changed model, scenario, prompt
-or input, at most 4 generations, best by Jev), `deliver` (GLB, renders, comparison sheet, REPORT.md under
-`.img2threejs/textured/final/`). Each tool writes a JSON receipt; none prints a key. Plugins keep their
-domain checks: `state.py init --profile textured --domain animated-character` appends the installed character plugin's rig rows
-(the in-repo `character` domain declares none). Full contract: [`docs/TEXTURED.md`](docs/TEXTURED.md).
-The procedural sections below apply only under an explicit `procedural-*` profile.
+`forge/state.py init --reference <img>` selects `textured` when a generator is configured,
+otherwise procedural; `--domain D` keeps that choice and selects the corresponding domain.
+Run `forge/next.py --state .img2threejs/state.json` before each row: `reference-admission`,
+`generate` (agent calls generator, then `forge/textured/generate.py record`), `inspect`, `normalize`,
+`render`, `likeness`, `decide`, `deliver`. At the cap (default 4), choose the best passing candidate
+or stop. Delivery: GLB, renders, sheet and report under `.img2threejs/textured/final/`.
+`--profile textured --domain animated-character` adds the installed plugin's rig rows; `character`
+adds none. See [the textured checklist](docs/TEXTURED.md).
 
 ## Core Promise
 
@@ -273,8 +267,10 @@ Full flags: `grimoire/scripts.md`. Never let a script *score* visuals — that i
    gates pass by construction (a hole through a skull, a hat at hip height and a floating charm all
    survived eight front-only review rounds):
    `forge/stage4_review/turntable_gate.py --capture 0=front.png --capture 90=right.png --capture 180=rear.png --capture 270=left.png --json`
-   `node runtime/scripts/export_mesh_geometry.mjs --url <preview> --out meshes.json` then
-   `forge/stage4_review/self_intersection.py meshes.json --json`
+   Run `node runtime/scripts/export_mesh_geometry.mjs --url <preview> --out meshes.json` then
+   `forge/stage4_review/self_intersection.py meshes.json --json`. For frozen-buffer rig review,
+   use `node runtime/scripts/export_mesh_buffers.mjs --url <preview> --out mesh.json`.
+   If the installed checkout lacks the required exporter, the gate is unmeasured; do not pass it.
    `forge/stage4_review/attachment_anchor.py object-sculpt-spec.json --measured measured.json --json`
    All three exit `0` clean / `1` gate failure / `2` error. A failure blocks `continue` even when
    the global fidelity score passes. Read `sampledVertexCount` / `unmeasuredAttachments` /

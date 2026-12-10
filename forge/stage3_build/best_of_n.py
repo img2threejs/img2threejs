@@ -1,4 +1,4 @@
-"""Bounded Jev-only trials, with program-owned execution and evidence admission.
+"""Bounded trials from Jev or an attested host decision, with program-owned execution and evidence.
 
 Integration API: BestOfN(controller, programs, comparison).run(record, context,
 consent=..., n=2, approve_cost=...). ``programs`` is a trusted host registry, NOT
@@ -305,8 +305,11 @@ class BestOfN:
         _require(type(n) is int and 2 <= n <= 3, "invalid-best-of-n")
         context = deepcopy(context)
         decision = self.controller.consume(record, context, consent=consent)
+        decider = decision.get("decider") or ""
+        attested_host = (decision.get("decisionMode") == "no-account"
+                         and decision.get("presentedAsJev") is False and decider.startswith("model:"))
         _require(decision["group"] in {"routing", "build-strategy"}
-                 and str(decision.get("decider", "")).startswith("jev:"), "best-of-n-not-authorized")
+                 and (decider.startswith("jev:") or attested_host), "best-of-n-not-authorized")
         answers = decision.get("answers", {})
         selection = answers.get("selection", {})
         probabilities = selection.get("probabilities", {})

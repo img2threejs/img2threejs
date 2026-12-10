@@ -396,25 +396,149 @@ class NoAccountModeTest(unittest.TestCase):
                     "--run-id", run_id, "--reference", str(reference)])
             self.assertFalse((gen / "likeness.json").exists())
 
-    def test_emitted_no_account_command_executes_the_supported_parser_and_records_bound_answers(self):
+    def test_host_pick_records_a_live_hash_bound_non_jev_choice(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as d:
+            ws = Path(d).resolve()
+            first, reference, _ = pipeline(ws)
+            second, _, _ = pipeline(ws, generation=2)
+            run_id = model_grant(self, ws, reference, "fixture")
+            import decide as D
+            from workflow_state import load_state
+            for generation, directory, score in ((1, first, 3.0), (2, second, 2.9)):
+                (directory / "likeness.json").unlink()
+                questions = L.build_questions("generic")
+                answers = {key: {"choice": "same", "score": score, "noul": 0}[row["type"]]
+                           for key, row in questions.items()}
+                C.write_json(ws / "likeness-answers.json", answers)
+                self.assertEqual(L.main(["record-model-answers", "--workspace", str(ws), "--gen", str(generation),
+                    "--run-id", run_id, "--model-id", "fixture", "--reference", str(reference),
+                    "--answers", "likeness-answers.json"]), 0)
+            state = load_state(ws / ".img2threejs/state.json")
+            state["textured"]["maxGenerations"] = 2
+            self.assertEqual(D.decide(ws, state)[:2], ("accept", 1))
+            sheet = write_png(C.textured_root(ws) / "pick-sheet.png", 320, 320, (21, 21, 21))
+            panels = [reference, first / "renders/front.png", second / "renders/front.png"]
+            def prepare(order):
+                C.write_json(sheet.with_suffix(".json"), C.receipt("sheet", generation=None,
+                    output=C.workspace_relative(ws, sheet), sha256=C.sha256_file(sheet),
+                    panels=[{"path": C.workspace_relative(ws, p), "sha256": C.sha256_file(p)}
+                            for p in (panels[0], *(panels[index] for index in order))]))
+                argv = ["pick", "--workspace", str(ws), "--gens", ",".join(map(str, order)),
+                        "--reference", str(reference)]
+                # The sheet has a fixture receipt; only bpy composition is substituted in unit CI.
+                with patch("subprocess.run", return_value=SimpleNamespace(returncode=0)):
+                    self.assertEqual(L.main(argv), 0)
+                request = C.read_json(sheet.with_name("pick-questions.json"))
+                return argv, request["requestId"]
+            argv, request_id = prepare((1, 2))
+            def write_pick(answer, requested=request_id):
+                C.write_json(ws / "answers.json", {"requestId": requested, "answers": {"closest_overall": answer}})
+            write_pick("B")
+            answer_args = ["--run-id", run_id, "--answers", "answers.json", "--model-id", "fixture"]
+            argv += answer_args
+            with patch.object(J, "PluginBackend", side_effect=AssertionError("provider called")):
+                self.assertEqual(L.main(argv), 0)
+            pick_path = sheet.with_name("pick.json")
+            pick = C.read_json(pick_path)
+            self.assertEqual((pick["winner"], pick["decider"], pick["presentedAsJev"]), (2, "model:fixture", False))
+            self.assertEqual(L.tokens_spent(ws), 0)
+            with patch("route_no_account.credential_status", side_effect=AssertionError("credential probe")), \
+                    patch.dict(os.environ, {"TYPESAFE_API_KEY": "fake-no-network"}):
+                self.assertEqual(L.main(argv), 0)
+            self.assertEqual(D.decide(ws, state)[:2], ("accept", 2))
+            before = pick_path.read_bytes()
+            for malformed in (["B"], {"choice": "B", "probabilities": ["A", "B"]}):
+                write_pick(malformed)
+                with self.assertRaises(C.TexturedError):
+                    L.main(argv)
+                self.assertEqual(pick_path.read_bytes(), before)
+            write_pick("B")
+            reordered, reordered_id = prepare((2, 1))
+            self.assertNotEqual(request_id, reordered_id)
+            with self.assertRaisesRegex(C.TexturedError, "requestId"):
+                L.main(reordered + answer_args)
+            self.assertEqual(pick_path.read_bytes(), before)
+            write_pick("B", requested=reordered_id)
+            self.assertEqual(L.main(reordered + answer_args), 0)
+            self.assertEqual(C.read_json(pick_path)["winner"], 1)
+            before = pick_path.read_bytes()
+            sheet.write_bytes(sheet.read_bytes() + b"changed")
+            with self.assertRaisesRegex(C.TexturedError, "comparison"):
+                L.main(reordered + answer_args)
+            self.assertEqual(pick_path.read_bytes(), before)
+            self.assertEqual(D.decide(ws, state)[:2], ("accept", 1))
+            self.assertIn("model-mean", D.decide(ws, state)[2])
+
+    def test_explicit_jev_pick_retains_shared_reference_support(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from decide import decide
+        from workflow_state import load_state
+
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d).resolve()
+            ws = root / "workspace"
+            ws.mkdir()
+            first, _, _ = pipeline(ws)
+            second, _, _ = pipeline(ws, generation=2)
+            reference = write_png(root / "shared.png", 16, 24, (19, 21, 23))
+            sheet = write_png(C.textured_root(ws) / "pick-sheet.png", 320, 320, (21, 21, 21))
+            panels = [reference, first / "renders/front.png", second / "renders/front.png"]
+            C.write_json(sheet.with_suffix(".json"), C.receipt("sheet", generation=None,
+                output=C.workspace_relative(ws, sheet), sha256=C.sha256_file(sheet),
+                panels=[{"path": C.workspace_relative(ws, p), "sha256": C.sha256_file(p)} for p in panels]))
+            state = load_state(ws / ".img2threejs/state.json")
+            state["textured"]["maxGenerations"] = 2
+            self.assertEqual(decide(ws, state)[:2], ("accept", 1))
+            args = ["pick", "--workspace", str(ws), "--gens", "1,2", "--reference", str(reference)]
+            backend = FakeBackend({}, answers={"closest_overall": "B"})
+            with self.assertRaises(C.TexturedError):
+                L.main(args)
+            with patch("subprocess.run", return_value=SimpleNamespace(returncode=0)):
+                self.assertEqual(L.main([*args, "--decider", "jev", "--run-id", "pick"], backend), 0)
+            self.assertEqual(L.chain.current_pick(ws)["winner"], 2)
+            outcome, chosen, reason, _ = decide(ws, state)
+            self.assertEqual((outcome, chosen), ("accept", 2))
+            self.assertIn("by jev-pick", reason)
+            self.assertEqual(backend.events, ["reserve", "post", "account", "complete"])
+
+    def test_next_emits_the_same_selectable_kind_for_host_questions_and_answers(self):
         import shlex
-        import textured_profile
+        import subprocess
+        from workflow_state import load_state, mark_steps, save_state
         with tempfile.TemporaryDirectory() as d:
             ws = Path(d).resolve()
             gen, reference, _ = pipeline(ws)
             (gen / "likeness.json").unlink()
             run_id = model_grant(self, ws, reference)
-            questions = L.build_questions("generic")
+            state_path = ws / ".img2threejs/state.json"
+            state = load_state(state_path)
+            mark_steps(state, ["likeness"], status="pending")
+            save_state(state_path, state)
+            done = subprocess.run([sys.executable, str(ROOT / "forge/next.py"), "--state", str(state_path)],
+                                  capture_output=True, text=True, cwd=ws)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            emitted = next(line for line in done.stdout.splitlines() if line.startswith("next command:"))
+            self.assertEqual(emitted.count("--kind <kind>"), 2)
+            for kind in L.kinds():
+                self.assertIn(kind, emitted)
+            question_args = shlex.split(emitted.split("likeness.py questions", 1)[1].split(";", 1)[0])
+            self.assertEqual(L.main(["questions", *({"<kind>": "vehicle", ".": str(ws)}.get(arg, arg)
+                                                   for arg in question_args)]), 0)
+            question_set = C.read_json(gen / "likeness-questions.json")
+            self.assertEqual(question_set["kind"], "vehicle")
+            self.assertIn("score:wheels_running_gear", question_set["questions"])
             answers = {key: ("same" if row["type"] == "choice" else 3 if row["type"] == "score" else 0.1)
-                       for key, row in questions.items()}
+                       for key, row in question_set["questions"].items()}
             C.write_json(ws / "answers.json", answers)
-            emitted = dict(textured_profile.textured_rows(4))["likeness"]
-            emitted = emitted[emitted.index("record-model-answers"):].removesuffix(")")
-            argv = shlex.split(emitted.format(gen=1, reference=reference))
-            values = {".": str(ws), "<answers.json>": str(ws / "answers.json"),
+            argv = shlex.split(emitted[emitted.index("record-model-answers"):])
+            values = {".": str(ws), "<answers.json>": str(ws / "answers.json"), "<kind>": "vehicle",
                       "<provider:model>": "fixture", "<run-id>": run_id}
             self.assertEqual(L.main([values.get(value, value) for value in argv]), 0)
             record = C.read_json(gen / "likeness.json")
+            self.assertEqual(record["kind"], "vehicle")
             self.assertEqual(record["authority"]["runId"], run_id)
             self.assertEqual(record["authority"]["generation"], 1)
 

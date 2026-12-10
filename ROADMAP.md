@@ -17,8 +17,8 @@ dependency executables from provider errors. Interior discovery and authority us
 only makes interior ineligible; it never authorizes another native producer.
 The default host routing path needs no Jev. Explicit Jev routing retains paid consent. The routed
 release ends at a decided route and pending child states; integrated lifecycle and executable
-outage fallback are refused. Textured model answers use their separate live
-run/reference/generation/model authority and immutable, fresh pipeline bindings.
+outage fallback are refused. Standalone textured review defaults to the user-attested host model,
+independent of Jev installation or credentials. Review and delivery retain immutable pipeline bindings.
 CS2 uses the paired 0.3.0 immutable request ABI with context-bound per-run selection, strict
 replay envelopes and non-authorizing evidence checks at the library level; the CS2 evidence CLI
 is disabled in this release. Generic gate PASS remains mechanical-only; routed source,

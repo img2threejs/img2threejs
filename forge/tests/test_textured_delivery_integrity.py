@@ -33,13 +33,106 @@ class DeliveryIntegrityTests(unittest.TestCase):
 
     def test_unchanged_accepted_pipeline_delivers_exact_bytes_and_honest_provenance(self):
         directory, reference, _ = pipeline(self.workspace)
-        record_model(self, self.workspace)
-        D.main(["--workspace", str(self.workspace)])
-        self.assertEqual(self.deliver(reference), 0)
+        with patch.dict(os.environ, {"TYPESAFE_API_KEY": "owned-no-network"}):
+            record_model(self, self.workspace)
+            D.main(["--workspace", str(self.workspace)])
+            self.assertEqual(self.deliver(reference), 0)
         final = C.textured_root(self.workspace) / "final"
         self.assertEqual((final / "model.glb").read_bytes(), (directory / "normalized.glb").read_bytes())
         self.assertEqual((final / "comparison.png").read_bytes(), (directory / "sheet-front.png").read_bytes())
-        self.assertIn("NOT by Jev", (final / "REPORT.md").read_text())
+        report = (final / "REPORT.md").read_text()
+        self.assertIn("Answered by the host model (`model:fixture`)", report)
+        self.assertIn("NOT by Jev", report)
+        self.assertNotIn("no Jev account", report)
+        self.assertNotIn("consent was available", report)
+
+    def test_jev_delivery_report_attributes_review_to_the_receipt_model(self):
+        _, reference, _ = pipeline(self.workspace, accepted=True)
+        self.assertEqual(self.deliver(reference), 0)
+        report = (C.textured_root(self.workspace) / "final/REPORT.md").read_text()
+        self.assertIn("Answered by Jev (`jev-1.14.0`) under per-run consent", report)
+        self.assertNotIn("Answered by the host model", report)
+
+    def test_renewed_grant_allows_explicit_rereview_without_regenerating_or_erasing_history(self):
+        import likeness
+        import route_no_account
+        from textured_chain_support import model_grant
+        from workflow_state import load_state, mark_steps, save_state
+        directory, reference, _ = pipeline(self.workspace)
+        run_id = record_model(self, self.workspace)
+        D.main(["--workspace", str(self.workspace)])
+        final = C.textured_root(self.workspace) / "final"
+        self.assertEqual(self.deliver(reference), 0)
+        state_path = self.workspace / ".img2threejs/state.json"
+        state = load_state(state_path)
+        state["checklist"].append({"id": "owned-rig-check", "scope": "rig", "status": "pending",
+                                  "command": "owned fixture", "evidence": [], "reason": ""})
+        mark_steps(state, ["deliver", "owned-rig-check"], status="done", evidence=["delivery.json"])
+        save_state(state_path, state)
+        self.assertEqual(state["currentStep"], "complete")
+        first_receipt = (final / "delivery.json").read_bytes()
+        path = directory / "likeness.json"
+        before = path.read_bytes()
+        model_sha = C.sha256_file(directory / "normalized.glb")
+        argv = ["record-model-answers", "--workspace", str(self.workspace), "--gen", "1",
+                "--answers", "answers.json", "--model-id", "fixture", "--run-id", run_id,
+                "--reference", str(reference)]
+        with patch.object(route_no_account.time, "time", return_value=route_no_account.time.time() + 3601):
+            with self.assertRaisesRegex(C.TexturedError, "attestation-expired"):
+                self.deliver(reference)
+        model_grant(self, self.workspace, reference)
+        with self.assertRaisesRegex(C.TexturedError, "authority changed"):
+            self.deliver(reference)
+        answers = C.read_json(self.workspace / "answers.json")
+        answers["overall"] = "same"
+        C.write_json(self.workspace / "answers.json", answers)
+        self.assertEqual(likeness.main([*argv, "--re-review"]), 0)
+        with self.assertRaises(C.TexturedError):
+            self.deliver(reference)  # Previous acceptance cannot attest to the new likeness.
+        self.assertEqual((final / "delivery.json").read_bytes(), first_receipt)
+        state = load_state(state_path)
+        mark_steps(state, ["decide"], status="pending")
+        save_state(state_path, state)
+        D.main(["--workspace", str(self.workspace)])
+        refreshed = load_state(state_path)
+        with self.subTest("delivery reopens"):
+            self.assertEqual(refreshed["currentStep"], "deliver")
+            rig = next(row for row in refreshed["checklist"] if row["id"] == "owned-rig-check")
+            self.assertEqual((rig["status"], rig["evidence"]), ("pending", []))
+        history = refreshed["textured"]["history"]
+        earlier, later = [self.workspace / row["evidence"][0] for row in history]
+        with self.subTest("historical verdict paths remain immutable"):
+            self.assertNotEqual(earlier, later)
+            self.assertEqual(earlier.read_bytes(), before)
+            self.assertEqual(C.read_json(later)["summary"]["overall"]["verdict"], "same")
+        self.assertEqual(self.deliver(reference), 0)
+        self.assertEqual(C.sha256_file(final / "model.glb"), model_sha)
+        self.assertEqual((final / "likeness.json").read_bytes(), later.read_bytes())
+        self.assertNotEqual((final / "delivery.json").read_bytes(), first_receipt)
+        with self.assertRaisesRegex(C.TexturedError, "different live attestation"):
+            likeness.main([*argv, "--re-review"])
+        later.write_bytes(later.read_bytes() + b"\n")
+        with self.assertRaisesRegex(C.TexturedError, "likeness version bytes changed"):
+            self.deliver(reference)
+
+    def test_stricter_cap_decision_revokes_the_previous_delivery_authority(self):
+        from workflow_state import load_state, mark_steps, save_state
+        _, reference, _ = pipeline(self.workspace)
+        record_model(self, self.workspace)
+        state_path = self.workspace / ".img2threejs/state.json"
+        state = load_state(state_path)
+        state["textured"]["maxGenerations"] = 1
+        save_state(state_path, state)
+        D.main(["--workspace", str(self.workspace)])
+        state = load_state(state_path)
+        mark_steps(state, ["decide"], status="pending")
+        save_state(state_path, state)
+        self.assertEqual(D.main(["--workspace", str(self.workspace), "--accept-mean", "3.5"]), 3)
+        block = load_state(state_path)["textured"]
+        self.assertEqual([row["outcome"] for row in block["history"]], ["accept", "stop"])
+        self.assertNotIn("acceptedBinding", block)
+        with self.assertRaises(C.TexturedError):
+            self.deliver(reference)
 
     def test_judged_likeness_is_immutable_even_if_a_new_answer_is_valid(self):
         import likeness
@@ -58,7 +151,6 @@ class DeliveryIntegrityTests(unittest.TestCase):
         import likeness
         from types import SimpleNamespace
         from decision_control import DecisionError
-        import route_no_account
         directory, reference, _ = pipeline(self.workspace)
         (directory / "likeness.json").unlink()
         questions = likeness.build_questions("generic")
@@ -67,9 +159,8 @@ class DeliveryIntegrityTests(unittest.TestCase):
         answer_path = self.workspace / "answers.json"
         C.write_json(answer_path, answers)
         args = SimpleNamespace(model_id="fixture", gen=1, kind="generic", view="front", feature=[],
-            answers=str(answer_path), run_id="unattested", reference=str(reference))
-        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, {"IMG2_HOME": str(Path(home).resolve())}), \
-                patch.object(route_no_account, "credential_status", return_value="credential-missing"):
+            answers=str(answer_path), run_id="unattested", reference=str(reference), re_review=False)
+        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, {"IMG2_HOME": str(Path(home).resolve())}):
             with self.assertRaises((DecisionError, C.TexturedError)):
                 likeness.cmd_record_model(args, self.workspace)
         self.assertFalse((directory / "likeness.json").exists())

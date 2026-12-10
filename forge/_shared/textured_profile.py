@@ -1,5 +1,5 @@
 """The base-owned ``textured`` build profile: reference -> generated textured GLB -> Blender cleanup
--> Jev likeness loop -> delivery.
+-> host-model likeness review (or opt-in Jev) -> delivery.
 
 This is a base profile, not a registered domain: a plugin never splices into it and no plugin can
 change what its rows are. A domain id may be attached (``state["domain"]``) so that domain's own
@@ -48,16 +48,19 @@ TEXTURED_STEPS: Final = (
     ("render", "python3 forge/textured/render.py --workspace . --gen {gen}"),
     (
         "likeness",
-        "python3 forge/textured/sheet.py --workspace . --gen {gen} --reference {reference}"
-        " && python3 forge/textured/likeness.py run --workspace . --gen {gen} --kind <character|creature|vehicle|"
-        "prop|furniture|building|generic> --run-id <run-id>   (Jev; authorized no-account alternative after questions:"
-        " python3 forge/textured/likeness.py record-model-answers --workspace . --gen {gen} --kind generic"
-        " --answers <answers.json> --model-id <provider:model> --run-id <run-id> --reference {reference})",
+        "AGENT STEP: choose the subject <kind> (character, creature, vehicle, prop, furniture, building,"
+        " or generic) and use it in both likeness commands. Prepare the sheet via"
+        " python3 forge/textured/sheet.py --workspace . --gen {gen} --reference {reference}; prepare the typed"
+        " questions via python3 forge/textured/likeness.py questions --workspace . --gen {gen} --kind <kind>;"
+        " before model review, get the user's terminal attestation"
+        " (forge/route.py attest-host-model, --purpose quality-review, see docs/TEXTURED.md), then"
+        " python3 forge/textured/likeness.py record-model-answers --workspace . --gen {gen} --kind <kind>"
+        " --answers <answers.json> --model-id <provider:model> --run-id <run-id> --reference {reference}",
     ),
     (
         "decide",
         "python3 forge/textured/decide.py --workspace . --state .img2threejs/state.json"
-        " (SAME accepts; DIFFERENT regenerates with a changed input, up to {max_gen} generations; best by Jev)",
+        " (accept a passing candidate, regenerate with changed inputs, or stop if none passes at the cap of {max_gen})",
     ),
 )
 
