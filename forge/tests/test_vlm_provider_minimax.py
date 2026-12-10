@@ -8,6 +8,9 @@ import base64
 import json
 import sys
 import tempfile
+from contextlib import redirect_stdout
+from io import StringIO
+from unittest.mock import patch
 import unittest
 from pathlib import Path
 
@@ -149,6 +152,33 @@ class EncodeImageTest(unittest.TestCase):
 
 
 class MakeSamplerTest(unittest.TestCase):
+    def test_cli_sends_m4_image_and_output_budget(self):
+        from vlm_gate import main
+
+        scores = {**{key: 0.9 for key in CRITERIA}, "claimedClass": "cup"}
+        with tempfile.TemporaryDirectory() as tmp:
+            eye = Path(tmp) / "eye.json"
+            eye.write_text('{"verdict":"pass"}', encoding="utf-8")
+            render = Path(tmp) / "cup.png"
+            render.write_bytes(b"sample image")
+            output = StringIO()
+            with patch.dict("os.environ", {"MINIMAX_API_KEY": "example"}), patch(
+                "vlm_provider_minimax._http_transport", return_value=_response(json.dumps(scores))
+            ) as send, redirect_stdout(output):
+                status = main(["--eye", str(eye), "--image", str(render), "--provider", "minimax",
+                               "--model", "MiniMax-M4", "--max-tokens", "4096", "--n-samples", "1",
+                               "--geometry-class", "cup", "--json"])
+        self.assertEqual(status, 0)
+        self.assertEqual(json.loads(output.getvalue())["verdict"], "pass")
+        send.assert_called_once()
+        url, _, body, _ = send.call_args.args
+        self.assertEqual(url, "https://api.minimax.io/v1/chat/completions")
+        payload = json.loads(body)
+        self.assertEqual(payload["model"], "MiniMax-M4")
+        self.assertEqual(payload["max_tokens"], 4096)
+        self.assertEqual(payload["messages"][-1]["content"][1]["type"], "image_url")
+
+
     def test_sampler_uses_injected_transport(self):
         calls = {"n": 0, "url": None, "headers": None}
 

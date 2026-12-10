@@ -5,6 +5,566 @@ All notable changes to **img2threejs** are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+- Limit the integration release to deciding routes and creating pending children (`--create-children`).
+  Refuse integrated build, consultation and completion (`routing-only`, exit 3) before work,
+  disclosure or policy loading, including with explicit Jev and through direct core entrypoints.
+  No production lifecycle policy ships. Explicit Jev routing still requires its separate paid consent.
+  Pending child checklist status remains read-only through `next.py --state`.
+- Refuse executable outage fallback at CLI ingress, shared dispatch and the standalone OMP adapter
+  (`fallback-disabled`). Neither outage nor Jev consent authorizes another image recipient.
+- Label default-host usage in questions and CLI receipt exports: `0/0` is unavailable/unverified;
+  positive counts are self-reported. Ledger totals are not measured charges or an enforceable host
+  spend cap; `--require-enforceable-spend-cap` refuses before routing. V1 accounting is unchanged:
+  the 64,000 per-decision limit still rejects the reported 227,239-token dragon case.
+- Make ordinary routing use local host-model questions by default (`--decider model`), with
+  accumulated typed answers and honest non-Jev provenance. Journal-backed `authorizationId`
+  scopes the workspace/run/source/request/model/budget to routing only, without Jev auth or TTY.
+  Explicit `--decider jev` routing retains paid-call consent and release pins. Eligibility and
+  confidence thresholds are unchanged.
+  Default preflight likewise excludes Jev, including older all-five selections; explicit
+  `preflight.py --decider jev` adds its unchanged registration, pin, decision-edge and auth gates.
+  Explicit Jev can discover a registered pinned provider outside domain download selection;
+  the dedicated consented E2E Jev runner now selects `--decider jev` explicitly.
+  Expanded boundary regressions cover malformed/untrusted answer files, source/request replay,
+  workspace isolation, reservation-safe retries, Unicode paths, 2D routing, and refusals that must
+  not grant lifecycle, paid-action or native execution authority.
+- Prefer the selected Jev installation for explicit legacy no-account credential probes;
+  a stale default install cannot shadow valid selected auth, while invalid selected bytes
+  still fail closed and per-user credential presence remains a veto.
+- Verify committed Jev inventories with one bounded archive from a separately pinned host Git,
+  not per-file harness invocations. Live no-follow hashes and full harness execution checks
+  remain in place; no time- or modification-based trust cache is introduced.
+- Pair the CS2 0.3.0 immutable run-request gate ABI with authenticated context/run/report bindings;
+  reject incompatible gates and authorizing or mismatched replay envelopes. Global selection is
+  discovery only. Keep non-routed CS2 evidence protocol checks and non-authorizing receipts at the
+  library level; `cs2_evidence.py prepare|consult` refuses before policy loading, capture or consultation.
+  The required CI fixture is the exact published CS2 `edec2d3afcf9b4d63376ef63938d5727ea1baa20`,
+  not a final release-lock update. Native source/classification/calibration and semantic approval remain separate.
+- Render embedded GLB textures in delivered-model captures by allowing only the required blob
+  connections; image-loader failures now refuse capture instead of silently producing an untextured success.
+- Require typed placement camera/depth/support/size-prior facts from current hash-bound records;
+  reject missing, invalid or contradictory facts before Jev CLI dispatch. Legacy placement contexts
+  need fresh producer facts, never model-invented metric defaults; pin the complete Jev 0.5.0 CLI import surface.
+- Treat `invalid-credential`, `request-too-large`, `credential-in-context`,
+  `missing-placement-evidence` and `consent-busy` as hard input refusals, not model outages;
+  these errors never masquerade as provider outages; unproven send liabilities remain reserved.
+- Consume nonce/context/consent/prepared-asset-bound Jev send receipts with an exact 64000-token
+  reservation. Proven unsent/rejected calls release it, billed malformed responses keep their
+  actual debit, and unknown sends cannot authorize fallback. Cached reuse requires a persisted
+  host-verified settlement for the same request, subject and live consent; it never double-debits.
+- Parse bounded prepared-image manifests separately from model context JSON, so legitimate
+  base64 image bodies do not hit the 16384-character context-string limit before settlement.
+  Metadata, duplicate/nonfinite JSON rejection, manifest hashes and receipt bindings remain strict;
+  real pinned Jev CLI regressions exercise large images with mocked HTTPS, not paid API calls.
+- Retain purpose-scoped v2 legacy grant validation and unchanged historical records. A v1 grant
+  requires personal re-attestation; absent or inconclusive pinned auth is not proof of no account.
+  Only routing is exposed in this release, even with a broader historical grant.
+- Bind textured likeness to the complete generated/inspected/normalized/rendered/reference/sheet
+  hash chain and make judged receipts immutable. Model answers require a live v2 run/reference/
+  generation/model grant; they cannot replace Jev verdicts or declare an outage. `decide` and
+  delivery revalidate every binding; `--gen` cannot bypass acceptance. Render copy inputs are
+  confined and collision-free; delivery stages first and restores the prior final on activation failure.
+- Count superseded generation attempts against the original canonical workspace cap; refuse
+  duplicate historical inputs and cap increases. Legacy textured receipts without cap/hash authority
+  fail closed for explicit owner reconciliation; procedural sculpt specs are unchanged. OBJ material
+  references are checked regardless of filename extension.
+- Account known Jev usage before semantic validation and retain full reservations for invalid usage;
+  rejected responses remain auditable and identical requests are not resent. Allowlist authority/
+  best-of-N subprocess environments and durably record unsafe trial outputs as failures without suppressing `unsafe-output` rejection.
+- Restore Python 3.10 browser hashing, the existing skill budget and plugin install anchor.
+  CS2 contract fixtures now require an explicit pinned checkout rather than a guessed sibling;
+  CI runs disjoint unit and mandatory code-only CS2 profiles, with isolated HOME and no missing-fixture skip.
+  Jev 0.5.0 now has a complete verified CLI import pin; coordinated Harness pins remain PR candidates.
+  Full native/visual quality acceptance and character material baselines remain separate and unverified.
+- Add the `textured` build profile and `forge/textured/` (inspect, normalize, render, sheet, generate, likeness, decide, deliver): a reference image becomes a generated, textured GLB, cleaned and rendered with bpy, measured with a Jev likeness loop (consent-gated, budgeted, never printing keys; no-account mode journals `model:<id>`), with up to four generations. It is now the default for `forge/state.py init` when a generator MCP tool is configured; procedural profiles are an explicit opt-in (`--profile generic|<domain>` or `procedural-*`). Routing and plugin ownership are unchanged. SKILL.md and README now describe the textured product; `docs/TEXTURED.md` is the contract. Intentional test changes: tests that start a procedural run through `state.py init` now pass `--profile generic`, and the degraded `--profile` choice set is `generic,textured,procedural-generic`. Not done: no generator call is made by this repository (the host's MCP tool is an agent step), no rig/LOD, no live Jev run.
+- Harden the textured build path: the Jev plugin pin now covers every `REQUIRED_PROVIDER_FILES` entry (no-follow reads, verified bytes staged privately and run from the copy, scrubbed child environment); `generate.py` takes the generation cap only from the workflow state (`--max-generations` can only lower it), refuses `--overwrite` once a likeness or decision exists, and archives replaced receipts as `superseded-K.json` so credit totals are append-only; `generate.json` asset paths must resolve inside `gen-N/` (inspect, normalize); docs name `--domain animated-character` for the rig track and `state.py init` says when a domain adds no rig rows.
+- Close three textured-profile gaps: `generate.py record` now fails closed on the generation cap (a missing, unreadable or invalid state, or `textured.maxGenerations` outside 1..8 or non-int, refuses recording, and workflow validation enforces the same range); inspect and normalize share one `require_contained_model` check that refuses a `.gltf`/`.glb`/`.obj`/`.mtl` whose external buffers, textures or material libraries are absolute, `..`, `file:`/`http(s):` or resolve (symlinks followed) outside `gen-N/` (binary FBX is not parsed); and credit totals enumerate every `superseded-*.json` so a missing archive number cannot hide receipts.
+- Report missing allowlisted dependency executables as `dependency-missing:<probe>` in pinned
+  routing; permission errors, harness execution and all pin verification remain fail-closed.
+  Add E2E `--role` and repeatable JSON-or-string `--observation key=value`, binding both to
+  workspace reuse. The runner retains caller PATH/runtime selectors; interior now uses trusted
+  `IMG2_BLENDER_PYTHON` for `interior-bpy>=4.3`, never an unrelated Blender CLI. See `docs/E2E.md`.
+- Add fail-closed provisioned runtime selector fallback without changing real environment
+  precedence, selected-plugin installation preflight, and visible per-object route rejection
+  reasons. Ordinary installation selects the four domain plugins, with Jev explicitly optional.
+  Routing's explicit no-account authority is implemented as described above.
+- Add offline Jev release-lock regeneration/checking from the harness plugin pin and exact Git
+  object bytes. Regenerate the core lock for published Jev `4961464246734dbfbc0e4b8b60adbe9a9b8192e9`
+  and enforce pin parity in tests when the harness lock is available.
+- Document the E2E root `provision.json` schema and distinguish it from harness `setup`
+  runtime receipts; missing/invalid route-runner records now name the path and recovery docs.
+- Fix character dependency probe: `character-bpy>=` now accepts the single `" LTS"` suffix LTS bpy builds print (e.g. `4.5.15 LTS`), so the character plugin is no longer rejected as `dependency-missing:character-bpy>=4.3` and the router no longer falls back to the generic route. Every other version shape still fails closed.
+- Fix routed character owner profile: `forge/route.py` now writes the plugin-declared domain id `animated-character` (was `character`), so a routed character child can pass the native terminal authority profile check. The pinned `domain.json` id and definition are now verified for the character provider like every other plugin; the in-repo `character` domain is no longer trusted for routing. A state file written with profile `character` fails closed (no bypass).
+
+- Reject unsafe native state locks (symlinks, non-regular files, multiple links or the controller lock's device/inode) with `state-lock-unsafe`. Nonblocking acquisition retries for at most 10 seconds before `state-lock-timeout`; either refusal publishes nothing and releases the controller lock.
+- Add an opt-in `native-character-v1` routed child: `OwnerProfile.workflow` is only a claim, and `RouteParent` creates the native checklist and `native-plan.json` solely when the host `AggregateAuthority.approve_native_character` (new, additive; default rejects) approves the exact workflow/profile/provider/subject/revision/crop, re-checked on resume and before any write. `forge/next.py --state` resolves such a child's pass only through the host `NativePolicy` callbacks with live authorization (never sculpt synchronization, budgets preserved); completion still needs journal-verified lifecycle receipts and independent terminal verification. No production authority ships here, and sculpt children are unchanged.
+- Harden the native child path: native-ness is cross-checked against the parent descriptor, plan artifact and native rows so a deleted or altered `routeChild.workflow` fails closed; `--excluded-root` and the policy module are canonicalised before comparison; the policy pin and run are verified before any journal write; native completion re-reads the authorised plan and state under the lease before publishing and requires every setup row `done`.
+- Close the remaining native-character review findings: native-ness is read only from the explicit `workflow` claim in the child and the parent descriptor, never from the `native-plan.json` file name or checklist ids, so a standalone sculpt spec with that name behaves exactly as before; a skipped `repair-decision` completes a native child only when its evidence resolves to a journal-verified, passing `quality-review` receipt; native pass publication now runs inside an exclusive `fcntl.flock` critical section beside the state (read, verify, authorize, write, rename), re-reads state under the lock, and aborts without publishing if the plan or state drifted. Where `flock` is unavailable only the pre-rename drift check remains. A writer who erases every native claim in both child and parent state is still not detected (review P1-1, owner design decision; recorded as an expected-failure test).
+- Routing questions v3 separate typed object localization from route selection, expose the full current inventory, and keep valid absence as reconciliation data. File-backed second-proposal inputs are pinned into routing identity and proof verification; all existing routing and crop gates remain unchanged.
+- Child completion accepts a skipped repair only after journal-backed lifecycle verification proves passing quality; every other required native, final and rig gate remains mandatory.
+- Record the isolated 44-case routing-v3 repair regression: derived-owner accuracy 26/50 and human Box recall 46/60, below both promotion floors. The campaign charged 334,113 ledger tokens across 129 completed durable attempts; 44 consents were revoked. No threshold calibration, fresh held-out quality, native delivery or release qualification is inferred.
+
+- Composition gate checks now re-hash the current scene module and recorded input files before assessing supplied measurements. These checks do not authenticate the manifest or measurement producers.
+- Composition distinguishes group-scoped `capability-unavailable` from run-wide Jev outages when validating fallback placements.
+- Invalid composition artifacts return structured JSON refusals instead of uncaught exceptions.
+- Parent `forge/next.py --state` now prints a runnable command to inspect the first pending routed child from its own workspace.
+- Repeated routed instances share their leader's child; completion requires the leader artifact to name the exact group and owner route.
+- Routed parent status reports never load or synchronize an unrelated sculpt spec.
+- Composition resolves artifact file paths relative to each child manifest, matching child terminal validation.
+- Add an offline compose-request command joining parent child descriptors to supplied placement evidence; it does not authenticate producers or approve delivery.
+
+- Document the routed four-group decision lifecycle in `grimoire/intake/routing.md` and add one mandatory decision-lifecycle entry to `SKILL.md`. The page covers the four decision groups and their typed edges (routing, build strategy, quality review, repair); candidate enumeration and eligibility; per-object children, revisions and the parent checklist; login, four-purpose consent and the single shared token budget; the host-model fallback and its proven-outage rule; the explicit-2D rule; terminal artifact ownership (`ownerRoute`, `ownedObjectIds`, `excludeComponents`); and the reason codes a caller can observe.
+- Routing is advisory and base-owned. A provider answer (Jev or a host-approved model fallback) can only choose among candidates the base already admitted and never grants acceptance. Pixi2D is reached only by an explicit 2D request (`--expected-output 2d`); a 3D request is never downgraded to it.
+- Add routed-child `forge/decision.py` boundaries and `forge/terminal.py prepare|consult`, with separately pinned host policy, immutable candidate receipts and verified completion through `route.py --complete-child`. Reconcile routing guidance with conditional native/Pixi/CS2 authorities, actual placement/measurement producers and the explicitly selected OMP adapter; landed commands and narrow runtime observations do not establish integrated terminal, held-out-corpus or release qualification.
+- Add an optional host model fallback through paired `--fallback-command PATH` and `--fallback-sha256 HEX`. The host-named program is re-verified before/after use and is consulted only after journalled Jev unavailability/request failure or an authenticated explicit refusal—never a valid Jev answer. Image-capable fallback receives projected JSON plus only bound PNG/JPEG copies through a private pinned manifest and requires fresh exact program-digest approval; declining Jev alone enrolls no other program. File pins cover only the named program, not its interpreter/imports, and this is not a sandbox.
+- Close semantic repair around journal-authenticated before/after quality, exact host-admitted physical capture configuration and frozen improvement/regression criteria; journal deterministic hard-gate blocks without fabricating visual review. Only repair starts count against correction ceilings, and terminal quality must still pass. CS2 terminal approval now also pins the complete host-reviewed browser bundle, not just its executable.
+- Expose post-repair `quality` operation `trial` only for a journal-begun successor; repair finish
+  consumes its stored review without prematurely advancing canonical quality or the incumbent.
+  Native setup-scoped workflows preserve their pass sentinel while the actual native resolver
+  still validates the requested pass. Fallback deadlines cover preflight and supervised descendants.
+- Allow a complete host-approved harness pin bundle for decision-only routing; partial bundles
+  still refuse before journal creation, and no child is created without `--create-children`.
+- Describe the routed plugins (`interior`, `character`, `cs2`, `pixi2d`, `jev`) in the README and `docs/PLUGINS.md`: what each adds, its output kind and the advisory boundary.
+- Qualification remains limited: no real-image held-out quality, general Blender export parity, live Jev delivery or end-to-end scene/release acceptance is claimed. Narrow observed character parity, reviewed Pixi replay and nonprivate OMP transport results are distinguished from per-child semantic/terminal gates and independent scene acceptance in `grimoire/intake/routing.md`.
+- Trim `SKILL.md` below its word budget by condensing the `Left and right` and `Hair` sections, which restate `grimoire/scripts.md` and `docs/HAIR_PIPELINE.md`, and by replacing the long routing development note with one pointer to `grimoire/intake/routing.md`. The routed-child rules (login, consent, explicit 2D, `--create-children`, `--complete-child`, progress-not-delivery) now live in that page.
+- Routed interior children now use the native interior workflow and an explicit component-exclusion step instead of the generic sculpt checklist. Native evidence and terminal acceptance remain independently gated.
+- Routed interior scene children receive sorted `routeChild.excludedObjectIds` from the authenticated aggregate. Each excluded object ID must also be its intake component identity and Blender component tag; no label mapping is inferred. Completion independently rederives the list and rejects missing, malformed or stale admitted intake/spec exclusions before terminal verification. Multiple interior containers are refused; other child profiles and independent native/visual authority gates are unchanged.
+- Validate each interior artifact's owner route and owned object IDs against its verified child descriptor before terminal review.
+- Add a `--complete-child` entry point that revalidates the saved route and terminal gates without rerouting or a new model call.
+
+**The Character Split — targets v2.1.** The base `character` domain joins
+`plugin-character`, so the base names no domain and the v2.0 plugin split closes.
+
+- The in-repo `character` domain is removed; `plugin-character` (already serving
+  `animated-character`) carries the full character workflow — anatomy, hair, materials, Stage R
+  rig and animation.
+- The seam is hardened: pass-id enforcement at the validation site, the inbound base-to-plugin
+  import is broken, and the contract gains a clause forbidding the base from importing plugin
+  code.
+- Acceptance rule: the character build keeps emitting the same Three.js output for the same
+  input across the move. The partition of every character/rig-named line as base mechanism or
+  domain content is written down *before* any file moves.
+
+### Added — Jev decision foundation (internal)
+
+- Add a standard-library shared controller for routing, build strategy, quality review and repair:
+  evidence/revision-bound decisions, explicit login suspension and unavailable-provider fallback,
+  durable leases/journals, token reservations and single-successor trial recovery.
+- Add deterministic supplied-report quality/regression checks and an offline benchmark CLI that
+  keeps missing evidence unevaluated and never qualifies real-image fidelity from protocol fixtures.
+- Add independently versioned scene checks for bound supplied measurements, including object
+  coverage, contact, scale, interpenetration, silhouette and interior difference. These do not
+  produce measurements or independently authorise delivery.
+- These are internal foundation APIs. Automatic profile selection, plugin adapters, pass hooks,
+  scene composition and live Jev qualification are not implied by these modules or their tests.
+
+## [2.0.1] — 2026-11-05
+
+Ships the `SKILL.md` guidance that landed on `main` after v2.0.0, so that `npx img2threejs install`
+(which now follows the latest GitHub release, #186) gives existing users a skill that can route to
+plugins. `forge/` and `grimoire/` are unchanged since v2.0.0.
+
+- Profile preflight: pick a profile from what the image shows, list available profiles, and never
+  fall back to `generic` silently; give the user the plugin install commands and wait.
+- Document the `img2` harness: install, diagnose, and resolve plugins.
+- Release notes are generated from v2.0.0 (`previous-governed-tag`), not v1.4.3.
+
+## npm CLI 0.2.0 — 2026-11-05
+
+- `docs/INSTALL.md` §4 is now "Update an existing install": a one-line prompt the user pastes, and
+  a procedure for the agent that maps each `doctor` state (managed, dangling link, own clone,
+  copied folder) and each exit code to one action, and stops instead of moving anything itself.
+- Without `--ref`, `install` and `update` resolve the latest GitHub Release
+  (`/releases/latest` redirect) instead of a pinned `v2.0.0`. A tag counts only once the
+  governed release workflow has published its Release; prerelease, SHA and branch targets
+  from the redirect are refused (exit 1). `--ref` behaves as before.
+- `update` reports `already up to date` when the host already links the resolved commit.
+- A beta install ahead of the latest stable release is left alone (exit 0) instead of
+  failing with "refusing downgrade". Plain `install` without `--ref` no longer downgrades
+  a beta install either (0.1.1 silently replaced it with the pinned stable).
+- Known limit: Node's `fetch` ignores `HTTPS_PROXY`, so behind a proxy the latest-release
+  lookup fails (exit 1); pass `--ref <tag>`, which only uses Git.
+- A dangling host link is replaced and reported. An unmanaged link to an `img2threejs`
+  checkout now names `git -C <path> pull --ff-only` or moving the link as the way forward.
+- `version` reports `default skill ref: latest GitHub release`; `--dry-run` stays offline.
+- Help notes that Windows is not supported yet.
+
+## npm CLI 0.1.1 — 2026-10-07
+
+- Add tag-driven trusted publishing for independent `cli-vX.Y.Z` CLI releases.
+- Publish the tested installer tarball from GitHub Actions without a stored npm write
+  token; keep skill `vX.Y.Z` releases and the default skill `v2.0.0` independent.
+- Document npx/global npm installation and the npm trusted publisher configuration.
+
+## npm CLI 0.1.0 — 2026-10-07
+
+Published [`img2threejs@0.1.0`](https://www.npmjs.com/package/img2threejs) to the public
+npm registry with the `latest` tag. CLI versions are independent of skill releases;
+the default installed skill remains `v2.0.0`.
+
+- Install the base skill directly from a pinned GitHub tag or commit instead of invoking
+  the unpublished `img2` npm package and its plugin-only `add` command.
+- Honor `--host` for Hermes, Claude Code, Codex, and OpenCode; share one managed checkout
+  per commit and preserve manual installs, unrelated symlinks, and locally edited releases.
+- Make `--dry-run` offline and side-effect-free, and enforce skill-version downgrade
+  rejection in `update`, including SHA refs and prerelease precedence.
+- Replace source-text self-tests with isolated real-Git installation/update regressions;
+  exclude the test runner from the published tarball and validate the CLI in CI.
+
+## [2.0.0] — 2026-09-05
+
+**The Plugin Update.** The plugin ecosystem — domain registry, img2 harness, plugin-served
+domains — ships as its own major, pulled forward from the original Procedural World bundle.
+
+### Changed — BREAKING
+
+- **`cs2` is served by the installed `plugin-cs2`** (`img2 add img2threejs/plugin-cs2`, requires
+  harness >= 0.2.1). The in-repo domain module is removed; without the plugin the profile fails loud
+  naming what is available, and an in-flight workspace is refused while the provider is absent,
+  resuming unchanged on reinstall. Domain coherence is still enforced by the base's
+  `validate_cs2_contract`; the plugin ships its own blocking `cs2-review` gate.
+
+- **`animated-character` is served by the installed plugin-character** (`img2 add
+  img2threejs/plugin-character`, requires harness >= 0.2.3). The in-repo domain module is removed;
+  without the plugin the profile fails loud naming what is available, and an in-flight workspace is
+  refused while the provider is absent, resuming unchanged on reinstall. Persisted checklists do NOT
+  migrate: a workspace initialized before the switch keeps base `forge/stage5_rig/...` commands and
+  runs the base library copies -- re-init to adopt the plugin's steps. Gate participation is now
+  rig-aware: a domain declaring `rigSteps` is not due until its rig track begins, so the plugin-gates
+  sweep no longer fires a rig gate one phase early. `state.py` degrades to generic-only profile
+  choices when the registry itself is broken instead of dying for every profile.
+
+- **A domain is no longer inferred from the target's name.** `detect_cs2_intent` and its 17-keyword
+  table (including bare `"fade"` and `"karambit"`) are removed, so a target called
+  `"AK-47 | Redline"` or `"Karambit Doppler"` no longer identifies itself as CS2 — it resolves to the
+  generic `core_3d` evidence collection like any other object. Declare the domain instead; `--cs2`
+  and `--profile cs2` are unchanged. Name similarity is not a legitimate resolution input
+  (`PLUGIN_CONTRACT.md` §13), and the old heuristic silently applied CS2's quality floors and
+  evidence collection to anything whose name happened to contain one of those words.
+- The local-spec-search collection now defaults to `core_3d` rather than `cs2`. That step runs on
+  every profile, so every generic run was previously searching a domain corpus by default.
+- `objectClass.cs2: true` is replaced by `objectClass.domain: "<id>"`. Specs authored before this
+  change carry the old field.
+- `weapon-v1.4` no longer requires a CS2 marker to pass strict validation. It is the weapon *shape*
+  template, keyed by classified kind, and CS2 is a finish/material domain riding the generic
+  hard-surface path — so requiring the marker meant a plain sword could pass only by being labelled a
+  CS2 skin. Domain coherence is still enforced by `validate_cs2_contract`.
+
+### Added
+
+- `forge/_shared/domains/` — a domain registry. Each module declares one `DOMAIN` mapping
+  contributing checklist steps, a splice anchor, and an evidence collection; registration is by
+  presence, so the base pipeline holds no list of domain names. `--profile` choices derive from it,
+  and an unregistered profile fails loud naming what is available instead of quietly running as
+  generic. `workflow_state.py` and `forge/state.py` now contain no domain name at all.
+
+**Theme: rigging may only ADD.** The 1.5.2 modules existed and nothing ever ran them; animation
+broke meshes because no step in the workflow forbade it and no gate could tell a rigged mesh from a
+damaged one. This closes the loop between the gates and the pipeline that is supposed to enforce them.
+
+### Added (rigging and animation workflow, merged from main)
+
+- **`animated-character` workflow profile** (now `forge/_shared/domains/animated_character.py` --
+  ported from the hardcoded `RIG_STEPS` into the domain registry when this branch merged v1.5.2;
+  the registry gained a `rigSteps` key, appended after the FINAL steps). Nine Stage R steps join the checklist: read the contract, read the rig from the
+  GLB, repair the mesh, freeze it, validate the payload, bind, verify parity, measure the clips, run
+  the gates. Every `forge/stage5_rig/` module was callable before this and nothing in the workflow
+  ever told anyone to call one — `next.py` walks the checklist, so a gate absent from the checklist
+  never runs, and a gate that never runs reports a clean verdict forever.
+- The Stage R order is enforced by `forge/tests/test_rig_workflow_steps.py`, not by convention.
+  Repair precedes the freeze; the freeze precedes every rig step; parity is verified after the bind.
+  Moving the freeze later would let a bind rewrite vertices and then certify the rewritten buffer,
+  so the manifest would attest to the damage instead of catching it.
+- **`forge/stage5_rig/mesh_parity.py`** — freeze the geometry, then prove it survived. Hashes are
+  taken over packed bytes rather than JSON text, so a formatter changing its mind is not a reported
+  change while a changed number cannot be formatted into a collision. `position`, `normal`, `uv` and
+  `index` are frozen; `skinIndex` and `skinWeight` are deliberately not, because adding them is the
+  entire legal purpose of rigging — freezing them would fail every successful rig and the gate would
+  be switched off within a day. A single nudged float is caught and located to the mesh, the
+  attribute, the element and both values.
+- **`forge/stage5_rig/glb_rig_reference.py`** — read the skeleton, the skin's joint ordering, the
+  inverse bind matrices and the clips FROM the GLB, and sample its own animation channels into the
+  payload `clip_features` consumes. Joint correspondence to a procedural skeleton is matched by
+  measured position, never by name, and reports `usable: false` when any joint on either side is
+  unmatched. A GLB's channels target its node indices and its `skinIndex` values address its joint
+  array; fed to a procedurally authored skeleton they index a different rig entirely.
+- **`runtime/scripts/export_mesh_buffers.mjs`** — raw geometry buffers, no `matrixWorld`.
+  `export_mesh_geometry.mjs` emits world space, which is correct for self-intersection and wrong for
+  parity in both directions: posing changes `matrixWorld` without touching a byte of the buffer, and
+  a real buffer edit cancelled by a compensating transform would read as unchanged.
+- **`docs/GLB_ANIMATED_CHARACTER_PROMPT.md`** — one copy-paste prompt carrying a subject from a GLB
+  to a rigged, animated, gate-cleared character in a single pass.
+
+### Fixed
+
+- `forge/stage5_rig/emit_rig.py` constructed `THREE.Skeleton` before `updateMatrixWorld`, so
+  `calculateInverses()` captured identity matrices, the rest pose never cancelled, and every vertex
+  sat displaced by its bone's offset. That failure compiles, binds, reports `bound: true` and
+  renders a corpse. The main factory emitter already ordered this correctly; only the Milestone-0
+  emitter did not.
+- `forge/stage3_build/generate_threejs_factory.py` now refuses to bake a geometry twice.
+  `applyMatrix4` mutates in place and is not idempotent, so a second pass applies the world matrix
+  squared and scatters the parts. It throws rather than skipping, because a silent skip would leave
+  a mesh in the wrong space and resurface later as a subtler misplacement.
+
+### Changed
+
+- `docs/pipelines/character-rigging-animation-1.5.2.md` §R0.1 carried a claim that did not
+  reproduce. It cited the Lee Sin rig for "clips target technical nodes that are not joints";
+  re-measured on that asset, **all 1,353 channels across all 11 clips target deform joints and zero
+  target technical nodes.** The rule stands — it is what keeps the skin's index space intact — but
+  it is now stated as the risk it guards against rather than as an observation, and
+  `deformVsTechnical` reports the real count per asset.
+
+### Known limits at this release
+
+- The base skill still names the `character` domain (`forge/_shared/domains/character.py`).
+  Full extraction — anatomy, hair, materials — lands in v2.1 and closes the v2.0 split.
+
+## [1.5.2] — 2026-08-25
+
+**Theme: a clip that exists is not a clip that plays.** Rigging failures in 1.5.1 were not "the
+animation looks slightly wrong" — they were total and silent: eleven clips held actions, the mixer
+held state, buttons dispatched, nothing moved. Two separate bugs each produced a plausible scene
+with zero motion, and neither was visible in code review. This release turns the pipeline distilled
+from that build into executable modules and gates.
+
+### Added
+
+**The animation pipeline — `forge/stage5_rig/`**
+- `clip_features.py`: the §1 measurement vocabulary (duration, travel, rise, speed, handRange,
+  footRange, headRise, scaleDelta, poseReturn) sampled at N = 25, the §2 classifier, §3 naming with
+  the `inferred` honesty flag, and the §4 loop rule. `scaleDelta` is a tripwire, not a descriptor:
+  a non-zero value means the source rig scales joints, which changes what R2 may legally do to skin
+  weights, and it is surfaced before anything else proceeds.
+- **The loop rule is corrected, and the old one is pinned as a regression test.** 1.5.1 used "a clip
+  that neither travels nor rises can repeat seamlessly", which contradicted its own data —
+  `idle-gesture` travels 0.121H, six times the idle threshold, and is correctly loopable. Loop is
+  now `poseReturn ≤ 0.5°` **and** `‖hip(T) − hip(0)‖ ≤ 0.01H`. A host that cannot measure
+  `poseReturn` gets `loop = None`, never a defaulted `false` — "measured, does not loop" and
+  "nobody looked" are different answers.
+- `skin_conditioning.py`: proximity weight blending for characters built from overlapping parts.
+  Dense accumulation before mixing, buffered writes so the result is order-independent, a uniform
+  grid hash at one cell per radius (≤ 27 buckets per query), and interior vertices left
+  bit-identical. Coincidence-welding is kept as an executed negative result: it closes one crack and
+  leaves 28 frames cracked, because adjacent parts overlap rather than share a rim.
+- The R2 trade is stated wherever it runs rather than buried: blending closes holes (974 px in 30
+  blobs → 287 px in 15) and makes creases ~16% worse (31,316 px → 36,470 px). A hole shows the
+  background, a crease shows skin. A later stage must not "fix" the crease count by disabling it.
+- `action_design.py`: §R4 target bands, topology-driven chain resolution (arms, legs and spine
+  resolved without reading a single joint name), the medial/lateral gate that catches a mirrored
+  rig, gait as a phase machine with real stance/swing intervals, and `foot_slide` — the gate that
+  catches a gait reading as "floaty" or "skating" while being hard to name by eye.
+- `rig_gates.py`: the G1–G10 runner. **A gate whose input is absent reports `unevaluated`, never a
+  pass**, and any unevaluated gate makes the whole report not-ok.
+- `emit_animation_runtime.py`: emits the R1/R5 runtime as TypeScript — identity bind in attached
+  mode, display offset from mesh bounds alone, `refreshTickers()` for lazily-built characters, the
+  explode-offset order around the tick loop, and the controller contract. A clip whose loop was
+  never measured emits `LoopOnce` with a comment saying so, never a silent `LoopRepeat`.
+- `docs/pipelines/character-rigging-animation-1.5.2.md` (the derivation and the failure log),
+  `forge/stage5_rig/CONTRACT_1.5.2.md` (module map and payload shape) and
+  `grimoire/readiness/animation_contract.md` (the routing file read at Stage R).
+
+### Fixed
+
+- **§R4's limb bands were unsatisfiable as written, and the implementation proved it.** §1 defines
+  `handRange`/`footRange` as world-space ranges; under that definition a forward-travelling gait
+  gives `footRange ≈ travel` and `handRange ≈ travel + swing`, so no speed lands in the stated
+  `0.15H–0.25H` / `≈ travel/2` bands. The limb bands are hip-relative and now say so; the global
+  features stay world-space, the only frame the §2 classifier is meaningful in.
+- `footRange ≈ travel / 2` compared two different quantities: `travel / 2` is the step length
+  between alternating footfalls, `footRange` is a positional range. The `≈` is read as ±30%.
+
+## [1.5.1] — 2026-08-22
+
+### Added
+
+- Add code-only skin and cloth material profiles with validation for engine clamps, folded
+  uniforms, and sheen configuration.
+- Label multipart GLB nodes from measured bounds while keeping semantic assignments explicitly
+  provisional until render confirmation.
+- Add executed-geometry gates for flat-colour vertex regions and swept-arc bend, span, and taper,
+  plus required semantic-region declarations in render-profile v2.
+
+### Fixed
+
+- Deduplicate `SKILL.md` into one continuous reconstruction loop so every host loads one canonical
+  sequence of gates.
+- Bound all three axes in the SDF quad pass, preventing out-of-range and aliased cell reads at the
+  sampling-grid boundary.
+
+## [1.5.0] — 2026-08-12
+
+**Theme: The Character Update.** A character stops being a stylized approximation. A skeleton is
+derived from the component tree and bound to real `SkinnedMesh` geometry, hair gets its own
+subsystem spanning all five stages, and left/right becomes an importable constant instead of a
+comment. Every gate added here traces to a regression that was measured, not imagined.
+
+This release supersedes the unreleased `1.4.4-beta.1`/`1.4.4-beta.2` line and the `v1.5-beta` tags.
+`1.4.4` was never published as a stable version.
+
+### Added
+
+**Animation-ready rigs — new `forge/stage5_rig/`**
+- Derive a validated `RigSpec` from the component tree rather than authoring a skeleton beside it,
+  so the bones cannot drift from the geometry they drive. A generated humanoid is 61 components and
+  49 bones (pelvis, 3 spine, 2 clavicle, 8 arm, 6 leg, head, neck, 30 digit phalanges).
+- Emit the bone hierarchy parents-first, one shared `THREE.Skeleton`, exactly one vertex-weight
+  helper, and bind every skinned component as a `THREE.SkinnedMesh`. `root.userData.rig` reports
+  `bound` honestly rather than asserting it. Enforced: `|Σw − 1| < 1e-5`, every `skinIndex` in
+  range, no zero-weight-sum vertex, bone lookup through a `Map`.
+- `root.updateMatrixWorld(true)` before constructing the `Skeleton`, because `calculateInverses()`
+  reads each bone's current world matrix and those inverses are what cancel the rest pose. Built in
+  the wrong order it captures identity matrices and every vertex is displaced by its bone's offset
+  at rest — measured, not assumed.
+- Add `forge/stage5_rig/geodesic_skinning.py`: weights from distance measured *through the solid*
+  on a voxel grid with 26-connectivity and true step lengths, so falloff does not bias along grid
+  axes. A vertex no bone can reach is reported, never quietly pinned to the nearest bone in space.
+- Add `forge/stage5_rig/validate_rig_payload.py`, which proves structural payload integrity only.
+  Pose stress, dynamic bounds and visual likeness remain separate gates, and this is stated rather
+  than implied.
+- Add canonical humanoid proportions (`forge/stage2_spec/humanoid_proportions.py`) and reachable
+  character sub-routes.
+
+**Hair — a subsystem spanning all five stages**
+- Replace the single `ellipsoid` that was the entirety of hair generation. Full contract, every
+  measurement behind it, and every stated non-goal: `docs/HAIR_PIPELINE.md`.
+- Add `forge/_shared/scalp_field.py`: signed distance to a skull built as a stack of ellipse rings,
+  derived from the head component rather than authored twice. The sign is exact; the magnitude is a
+  first-order estimate that errs toward pushing further, which is the safe direction.
+- Add `forge/stage1_intake/extract_hair_evidence.py`, which finally writes the
+  `faceLandmarks.hairline` slot that has existed unfilled since v1.2, and measures banded coverage,
+  highlight-band position and root-to-tip luminance delta. Views never seen are reported as
+  `notObserved` instead of authored as if measured.
+- Add `forge/stage2_spec/hair_profile.py`: the hairstyle schema and its validation. Roots bind to
+  the scalp as `(u, v)`; an absolute root position is a hard error, which makes the recorded
+  "mass slides off the skull" failure structurally impossible rather than a matter of care.
+- Add `standProud` as a component property, enforced by an emitted per-vertex clearance march
+  (`applyStandProud`). This generalises `hug` out of the hand-written showcase demo and into the
+  skill. `maxPush` is required, not optional: an uncapped march walks inner vertices through the
+  target and out the far side.
+- Add `forge/stage4_review/scalp_exposure.py`, a HARD gate that finds bald patches geometrically
+  before anything is rendered. Silhouette IoU is blind to them (only ~11% of figure cells lie on the
+  outline) and interior difference cannot separate them from a colour shift. It counts only hair
+  *outside* the skull — a nearest-neighbour test passes the failing build, because those vertices
+  were still nearby, merely sunk below the surface.
+- Add `forge/stage4_review/hair_gate.py`, separating hard failures (a bald patch, always wrong) from
+  soft signals (a coverage shortfall, often the right compromise) so the two stop being answered the
+  same way. A shortfall never authorises widening the masses on its own.
+- Add a `hair.human.code-only` material profile requiring no maps, and a `rootTipGradient` vertex
+  colour ramp that runs along the mass's own axis rather than world Y.
+
+**Left and right**
+- Add `forge/_shared/chirality.py`. `CHARACTER_LEFT_SIGN` is derived, not chosen: with `forward: +Z`,
+  Y up and a right-handed frame, the character's own left is `+X`. It is a constant because a comment
+  cannot be imported and two checkouts had already diverged on it.
+- `validate_chirality` is a hard spec-time gate naming the actual relation between a pair
+  (`rotation` / `translation` / `unrelated`) instead of reporting "mismatch". A pair built by negating
+  x *and* z is a 180° rotation, and rotation preserves handedness, so both limbs come out the same
+  hand. Fixing that moved the humanoid's hand region 46% closer to the reference in front.
+- `chirality.medial_lateral_bias` catches what a pair test structurally cannot: a pair that is wrong
+  the *same* way on both sides is still a perfect mirror of itself. Threshold `0.025` is calibrated
+  against measured reference feet (`+0.0403`, `+0.0579`) — the first guess of `0.05` would have made
+  the gate blind to the defect it was written for.
+
+**Review gates**
+- Add `forge/stage4_review/interior_difference.py`: appearance difference *inside* the silhouette,
+  banded by height, and required per visual pass. Silhouette IoU reads ~11% of figure cells, so a
+  finished face and the same model with its face deleted both scored `0.8803`, and adding an entire
+  mouth moved it `-0.0002` — in the wrong direction. An outline metric must not be the signal a
+  correction loop optimises for interior work.
+- Add the Divine Eye fitting loop (`forge/stage4_review/fit_params.py`), connecting deterministic
+  parameter-to-render callbacks to bounded, gate-aware optimisation with explicit provenance.
+- Add per-feature correction, self-intersection, turntable, attachment-anchor, joint-loop,
+  pairwise-penetration and geometry-integrity gates.
+- Add the Python ↔ Three.js render bridge and render profile v2, with capture-readback validation.
+- Add `forge/stage4_review/compare_region_passes.py`, which blocks per-region claims that paired
+  browser diagnostic passes do not support.
+
+**Material pipeline**
+- Add region crop admission, PBR extraction and registry resolution
+  (`material_region_analysis.py`, `forge/materials/reference.py`), the spec hand-off
+  (`apply_material_analysis.py`), the deterministic camera/crop/microscope plan (`material_views.py`),
+  the per-region comparator, bounded material feedback, cross-pass compatibility, and a blocking
+  `material_gate.py`. The registry never decides from colour alone; an ambiguous or low-confidence
+  region stays `probe`/`request-input`.
+
+**Build**
+- Add the `tapered-sweep` primitive: `rx`/`rz` vary per station and framing uses parallel transport,
+  because `extrudePath`'s Frenet frames flip 180° at an inflection. Nothing that came to a point
+  could be built before, so hair locks, horns and tails were assembled from constant-radius pieces
+  that read as noodles. The validator warns when stations do not actually taper.
+- Add SDF primitives and subdivision surfaces capped to tessellation tiers, UV unwrap, visual-hull
+  carving, morph targets and quadric decimation.
+
+**Intake**
+- Add the camera-fitting solver, `probe_glb.py` (provenance, bounds, scene inventory and a
+  conservative semantic-readiness assessment), and semantic decomposition.
+- Add optional isolated SAM2 / MediaPipe / Depth Anything V2 evidence adapters
+  (`run_vision_adapter.py`). They never approve a pass and never supply geometry.
+- Add a pure-stdlib baseline JPEG decoder with an explicit fallback for unsupported
+  progressive/12-bit/CMYK modes, removing the macOS-only `sips` dependency for common inputs.
+
+**Workflow**
+- Add a repository-local mandatory workflow checklist, resume gate, and evidence-backed step
+  tracking under `.img2threejs/state.json`, with `generic`, `character` and `cs2` profiles inserting
+  their required intake gates in order.
+- Add per-pass and total correction ceilings derived from `reviewHistory`; `forge/next.py` hard-stops
+  when either limit is reached.
+- Add fail-closed pipeline routing (`forge/_shared/pipeline_routing.py`): below a confidence of
+  `0.82` the track resolves to `request-input` rather than guessing between weapon and character.
+- Add an executable CS2 review CLI and profile-specific CS2/character checklist gates.
+- Add explicit suitability, projection-route, and material-evidence decisions to every profile.
+
+### Changed
+- Resolve the hair strategy question open since v1.2. `plane-card` is rejected for hair: it needs an
+  alpha texture this skill cannot emit. The default representation tier is `shell`, not locks —
+  measured on the reference GLB, hair surface roughness is 0.00338 against a torso control of
+  0.00312, so its hair is a smooth shell with all strand detail in textures. `tube` and `box` are
+  rejected for hair as well.
+- Exclude `hair`, `detail`, `decal` and `panel` roles from geodesic skinning. The field measures
+  distance through the solid, so on the test fixture a crown vertex takes 8.1% neck weight through
+  the skull and shears against it under rotation. Rigid components are excluded from the returned
+  weights, not merely noted beside them.
+- Give the primitive list one owner. `generate_threejs_factory.py` kept its own copy of
+  `VALID_PRIMITIVES`; a primitive present in one list and absent from the other did not error, it
+  was silently rewritten to `box`.
+- Keep progressive-disclosure references while making CS2 intake, deterministic review gates,
+  self-correction, multi-angle review, part coverage, and action-ready validation explicit router
+  requirements.
+- Order each pass as build, render, Tier 1, multi-angle, deterministic pass check, profile review,
+  AI review, and sync.
+- Make regeneration action-aware so `refine-code` cannot overwrite the artifact it must repair,
+  and reject spec paths that disagree with local state.
+- Make the material aliases, CS2 vocabularies and spec-search examples English-only; the dataset
+  vocabulary stays bilingual by design.
+- Resolve the companion showcase through `IMG2THREEJS_SHOWCASE_ROOT` instead of an absolute path, and
+  remove machine-specific paths from the shipped skill. Research distillations stay local.
+
+### Fixed
+- Let a `tapered-sweep` station collapse to a real point. A ring of radius zero still carried
+  coincident vertices and zero-area triangles, so a sweep ended in a blunt cap the width of
+  floating-point noise — and the taper warning would have passed it.
+- Resolve the instanced-cluster base primitive through the shared subdivision helper, so emitted
+  helpers and geometry calls cannot drift at that seam.
+- Read the version front-matter key the release tooling actually writes.
+- Score an empty IoU/edge union as `0`, not `1`, and treat inverted or tiny foreground masks as
+  unusable evidence rather than a perfect match.
+
+### Known limits at this release
+Stated because a schema reads exactly like a working feature:
+- There is no `hairProfile` → `componentTree` compiler. The schema is validated; a spec still authors
+  its hair components directly.
+- `scalp_exposure` measures spec-derived points while the clearance march displaces vertices at
+  runtime, so the gate does not measure the geometry that ships. Moving the march into Python at
+  build time is the largest improvement still available in that subsystem.
+- Lock-tier hair parameters and every hair gate threshold are derived, not measured, and report
+  themselves as such. No multipart GLB with separated hair geometry exists to calibrate against.
+- `BoneSpec.ik` exists in the schema and nothing populates it. Pose-sweep gating is not implemented.
+- Hair dynamics and strand-level hair are permanently out of scope: a single image carries no motion,
+  and this pipeline emits no textures or alpha.
+
 ## [1.4.3] — 2026-07-30
 
 The accepted current release line is `1.4.x`. GitHub Releases are the canonical changelog from
@@ -205,10 +765,12 @@ and harness improvements to the underlying code generator.
 - Action-ready runtime hierarchy exposing pivots, sockets, and colliders.
 - Token-efficient, code-only output (diffable TypeScript + JSON spec, no binaries).
 
+[1.5.1]: https://github.com/img2threejs/img2threejs/compare/v1.5.0...v1.5.1
+[1.5.0]: https://github.com/img2threejs/img2threejs/compare/v1.4.3...v1.5.0
+[1.4.1]: https://github.com/hoainho/img2threejs/compare/v1.4.0...4e9fbecae0e63b370581737c89991d4dca84c287
+[1.4.0]: https://github.com/hoainho/img2threejs/releases/tag/v1.4.0
+[1.3.0]: https://github.com/hoainho/img2threejs/releases/tag/v1.3
+[1.2.0]: https://github.com/hoainho/img2threejs/releases/tag/v1.2.0
+[1.1.0]: https://github.com/hoainho/img2threejs/releases/tag/v1.1.0
+[1.0.0]: https://github.com/hoainho/img2threejs/releases/tag/v1.0.0
 [1.4.3]: https://github.com/img2threejs/img2threejs/releases/tag/v1.4.3
-[1.4.1]: https://github.com/img2threejs/img2threejs/compare/v1.4.0...4e9fbecae0e63b370581737c89991d4dca84c287
-[1.4.0]: https://github.com/img2threejs/img2threejs/releases/tag/v1.4.0
-[1.3.0]: https://github.com/img2threejs/img2threejs/releases/tag/v1.3
-[1.2.0]: https://github.com/img2threejs/img2threejs/releases/tag/v1.2.0
-[1.1.0]: https://github.com/img2threejs/img2threejs/releases/tag/v1.1.0
-[1.0.0]: https://github.com/img2threejs/img2threejs/releases/tag/v1.0.0

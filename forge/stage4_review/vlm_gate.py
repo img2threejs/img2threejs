@@ -172,6 +172,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--image", type=Path, help="render image the provider should look at")
     parser.add_argument("--region", default="global_en", help="provider region endpoint")
     parser.add_argument("--model", default=None, help="override the provider's default model")
+    parser.add_argument("--max-tokens", type=int, help="maximum output tokens per provider sample, including reasoning")
     parser.add_argument("--n-samples", type=int, default=3, help="provider self-consistency samples")
     parser.add_argument("--geometry-class", default=None)
     parser.add_argument("--criteria-min", type=float, default=DEFAULT_CRITERIA_MIN)
@@ -189,10 +190,18 @@ def main(argv: list[str]) -> int:
             cfg_kwargs: dict[str, Any] = {"region": args.region}
             if args.model:
                 cfg_kwargs["model"] = args.model
+            if args.max_tokens is not None:
+                if args.max_tokens < 1:
+                    raise ValueError("--max-tokens must be positive")
+                cfg_kwargs["max_tokens"] = args.max_tokens
             sampler = make_sampler(config_from_env(**cfg_kwargs), args.image,
                                    geometry_class=args.geometry_class)
         elif args.samples:
             preloaded = json.loads(args.samples.read_text(encoding="utf-8"))
+            if not isinstance(preloaded, list) or not preloaded:
+                raise ValueError("--samples must contain a non-empty JSON list")
+            if not all(isinstance(sample, dict) for sample in preloaded):
+                raise ValueError("--samples entries must be JSON objects")
             sampler = lambda i: preloaded[i % len(preloaded)]  # noqa: E731
             n_samples = len(preloaded)
         result = gate(eye, sampler, n_samples=n_samples,

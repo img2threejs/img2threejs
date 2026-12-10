@@ -9,11 +9,12 @@ permissions:
 
 jobs:
   release:
-    # ci-workflows v1.0.0-initial. Update this SHA through a reviewed PR.
-    uses: img2threejs/ci-workflows/.github/workflows/governed-tag-release.yml@66e4071913652d7ce9e0ad66709a5e4e66497e0d
+    # ci-workflows v1.1.0. Update this SHA through a reviewed PR.
+    uses: img2threejs/ci-workflows/.github/workflows/governed-tag-release.yml@dd3a7730cacb6ab00cc853be606ce72de389a54c
     with:
       tag: ${{ github.ref_name }}
       version-file: SKILL.md
-      bootstrap-release: ${{ github.ref_name == 'v1.4.3' }}
-      # For the first governed tag this remains empty. Update it in the next release-prep PR.
-      previous-governed-tag: ""
+      # v1.4.3 bootstrapped the governed line and is already published; nothing bootstraps again.
+      bootstrap-release: false
+      # Last published governed release; generated notes start from it.
+      previous-governed-tag: "v2.0.0"

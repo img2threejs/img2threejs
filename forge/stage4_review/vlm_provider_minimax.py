@@ -38,7 +38,7 @@ from typing import Any, Callable
 
 PROVIDER_NAME = "MiniMax"
 
-# The vision-language model: it is the only model here that accepts image input.
+# Keep the existing vision model as the default; callers can explicitly select MiniMax-M4.
 DEFAULT_MODEL = "MiniMax-M3"
 
 # Regional OpenAI-compatible base URLs. Chat completions live under ``/chat/completions``.
