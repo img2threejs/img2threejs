@@ -171,7 +171,11 @@ class MakeSamplerTest(unittest.TestCase):
     def run_live_cli(self, target, measured, observed, *votes, aliases=()):
         from vlm_gate import main
 
-        responses = [_response(json.dumps({**_good_scores(observed), "matchesTarget": vote})) for vote in votes]
+        labels = [observed] * len(votes) if isinstance(observed, str) else observed
+        responses = [
+            _response(json.dumps({**_good_scores(label), "matchesTarget": vote}))
+            for label, vote in zip(labels, votes, strict=True)
+        ]
         with tempfile.TemporaryDirectory() as tmp:
             eye = Path(tmp) / "eye.json"
             eye.write_text('{"verdict":"pass"}', encoding="utf-8")
@@ -235,6 +239,17 @@ class MakeSamplerTest(unittest.TestCase):
                 prompt = json.loads(send.call_args.args[2])["messages"][-1]["content"][0]["text"]
                 self.assertIn("matchesTarget", prompt)
                 self.assertIn("equivalent labels", prompt)
+
+    def test_aliases_share_the_observed_class_vote_in_any_order(self):
+        for labels in (("cup", "mug", "coffee mug"), ("mug", "coffee mug", "cup")):
+            with self.subTest(labels=labels):
+                status, result, _ = self.run_live_cli("coffee mug", "mug", labels,
+                                                      True, True, True, aliases=("mug",))
+                self.assertEqual((status, result["verdict"]), (0, "pass"))
+
+        status, result, _ = self.run_live_cli("coffee mug", "mug", ("cup", "mug", "cup"),
+                                              True, True, True, aliases=("mug",))
+        self.assertEqual((status, result["verdict"]), (1, "uncertain"))
 
     def test_inconsistent_target_votes_request_a_probe(self):
         status, result, _ = self.run_live_cli("coffee mug", None, "mug", True, False, True)

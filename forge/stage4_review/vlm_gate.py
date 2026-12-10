@@ -44,7 +44,7 @@ def _median(xs: list[float]) -> float:
     return s[m] if len(s) % 2 else 0.5 * (s[m - 1] + s[m])
 
 
-def aggregate_samples(samples: list[dict]) -> dict[str, Any]:
+def aggregate_samples(samples: list[dict], equivalent_labels: set[str] | None = None) -> dict[str, Any]:
     """Median per criterion + the worst (max) per-criterion spread across samples."""
     agg: dict[str, float] = {}
     max_spread = 0.0
@@ -58,7 +58,13 @@ def aggregate_samples(samples: list[dict]) -> dict[str, Any]:
     claimed = None
     if classes:
         counts: dict[str, int] = {}
+        first_equivalent = None
         for c in classes:
+            if equivalent_labels and c.strip().casefold() in equivalent_labels:
+                # Keep an observed label in the result while counting aliases together.
+                if first_equivalent is None:
+                    first_equivalent = c
+                c = first_equivalent
             counts[c] = counts.get(c, 0) + 1
         claimed = max(counts, key=lambda k: counts[k])
     return {"criteria": agg, "maxSpread": max_spread, "claimedClass": claimed}
@@ -122,7 +128,10 @@ def gate(
         }
 
     samples = [vlm_sampler(i) for i in range(max(1, n_samples))]
-    agg = aggregate_samples(samples)
+    target_labels = set()
+    if target_class:
+        target_labels = {label.strip().casefold() for label in (target_class, *target_aliases) if label.strip()}
+    agg = aggregate_samples(samples, target_labels if len(target_labels) > 1 else None)
     calibrated = {c: calibrate(agg["criteria"].get(c, 0.0), calibration) for c in CRITERIA}
 
     # RULE 2: high spread across samples ⇒ uncertain → probe.
@@ -134,9 +143,6 @@ def gate(
         }
     # RULE 4: evidence cross-check against geometry.
     claimed = agg.get("claimedClass")
-    target_labels = set()
-    if target_class:
-        target_labels = {label.strip().casefold() for label in (target_class, *target_aliases) if label.strip()}
     measured = (geometry_class or "").strip().casefold()
     equivalent_labels = measured in target_labels and (claimed or "").strip().casefold() in target_labels
     if not equivalent_labels and not evidence_consistent(claimed, geometry_class):
