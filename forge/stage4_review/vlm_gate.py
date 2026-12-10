@@ -44,7 +44,7 @@ def _median(xs: list[float]) -> float:
     return s[m] if len(s) % 2 else 0.5 * (s[m - 1] + s[m])
 
 
-def aggregate_samples(samples: list[dict]) -> dict[str, Any]:
+def aggregate_samples(samples: list[dict], equivalent_labels: set[str] | None = None) -> dict[str, Any]:
     """Median per criterion + the worst (max) per-criterion spread across samples."""
     agg: dict[str, float] = {}
     max_spread = 0.0
@@ -58,7 +58,13 @@ def aggregate_samples(samples: list[dict]) -> dict[str, Any]:
     claimed = None
     if classes:
         counts: dict[str, int] = {}
+        first_equivalent = None
         for c in classes:
+            if equivalent_labels and c.strip().casefold() in equivalent_labels:
+                # Keep an observed label in the result while counting aliases together.
+                if first_equivalent is None:
+                    first_equivalent = c
+                c = first_equivalent
             counts[c] = counts.get(c, 0) + 1
         claimed = max(counts, key=lambda k: counts[k])
     return {"criteria": agg, "maxSpread": max_spread, "claimedClass": claimed}
@@ -98,6 +104,8 @@ def gate(
     criteria_min: float = DEFAULT_CRITERIA_MIN,
     calibration: list[list[float]] | None = None,
     geometry_class: str | None = None,
+    target_class: str | None = None,
+    target_aliases: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """Decide the final verdict given the deterministic Eye result + an (injected) VLM sampler."""
     hard_failures = eye_result.get("hardGateFailures") or []
@@ -120,7 +128,10 @@ def gate(
         }
 
     samples = [vlm_sampler(i) for i in range(max(1, n_samples))]
-    agg = aggregate_samples(samples)
+    target_labels = set()
+    if target_class:
+        target_labels = {label.strip().casefold() for label in (target_class, *target_aliases) if label.strip()}
+    agg = aggregate_samples(samples, target_labels if len(target_labels) > 1 else None)
     calibrated = {c: calibrate(agg["criteria"].get(c, 0.0), calibration) for c in CRITERIA}
 
     # RULE 2: high spread across samples ⇒ uncertain → probe.
@@ -131,12 +142,36 @@ def gate(
             "reason": f"VLM sample spread {agg['maxSpread']:.2f} > {VARIANCE_SPREAD_MAX} (unstable opinion)",
         }
     # RULE 4: evidence cross-check against geometry.
-    if not evidence_consistent(agg.get("claimedClass"), geometry_class):
+    claimed = agg.get("claimedClass")
+    measured = (geometry_class or "").strip().casefold()
+    equivalent_labels = measured in target_labels and (claimed or "").strip().casefold() in target_labels
+    if not equivalent_labels and not evidence_consistent(claimed, geometry_class):
         return {
             "verdict": "uncertain", "action": "probe", "ranVlm": True,
             "criteria": calibrated, "claimedClass": agg.get("claimedClass"),
             "reason": f"VLM claimed {agg.get('claimedClass')!r} contradicts geometry {geometry_class!r}",
         }
+
+    if target_class:
+        matches = [sample.get("matchesTarget") for sample in samples]
+        if all(match is False for match in matches):
+            return {
+                "verdict": "withhold", "action": "refine-spec", "ranVlm": True,
+                "criteria": calibrated, "claimedClass": agg.get("claimedClass"),
+                "reason": f"VLM samples do not recognize the intended {target_class!r}",
+            }
+        if measured and measured not in target_labels:
+            return {
+                "verdict": "uncertain", "action": "probe", "ranVlm": True,
+                "criteria": calibrated, "claimedClass": claimed,
+                "reason": f"measured geometry {geometry_class!r} does not establish a match for {target_class!r}",
+            }
+        if not all(match is True for match in matches):
+            return {
+                "verdict": "uncertain", "action": "probe", "ranVlm": True,
+                "criteria": calibrated, "claimedClass": agg.get("claimedClass"),
+                "reason": f"VLM samples do not agree on a match for {target_class!r}",
+            }
 
     below = {c: v for c, v in calibrated.items() if v < criteria_min}
     if not below:
@@ -167,23 +202,50 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--eye", required=True, type=Path, help="divine_eye result JSON")
     parser.add_argument("--samples", type=Path, help="JSON list of VLM sample dicts (offline/testing)")
-    parser.add_argument("--geometry-class", default=None)
+    parser.add_argument("--provider", choices=["minimax"], default=None,
+                        help="live VLM provider to sample from (requires --image)")
+    parser.add_argument("--image", type=Path, help="render image the provider should look at")
+    parser.add_argument("--region", default="global_en", help="provider region endpoint")
+    parser.add_argument("--model", default=None, help="override the provider's default model")
+    parser.add_argument("--max-tokens", type=int, help="maximum output tokens per provider sample, including reasoning")
+    parser.add_argument("--n-samples", type=int, default=3, help="provider self-consistency samples")
+    parser.add_argument("--target-class", help="intended object class used to score the live render")
+    parser.add_argument("--geometry-class", help="independently measured object class for the evidence check")
+    parser.add_argument("--target-alias", action="append", default=[],
+                        help="known equivalent label for the intended class in the geometry descriptor (repeatable)")
     parser.add_argument("--criteria-min", type=float, default=DEFAULT_CRITERIA_MIN)
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     try:
         eye = json.loads(args.eye.read_text(encoding="utf-8"))
         sampler = None
-        preloaded = None
-        if args.samples:
+        n_samples = args.n_samples
+        if args.provider == "minimax" and not eye.get("hardGateFailures"):
+            if not args.image:
+                raise ValueError("--provider minimax requires --image")
+            # Lazy import: offline/test runs pay no import cost and need no provider config.
+            from vlm_provider_minimax import config_from_env, make_sampler  # noqa: E402
+            cfg_kwargs: dict[str, Any] = {"region": args.region}
+            if args.model:
+                cfg_kwargs["model"] = args.model
+            if args.max_tokens is not None:
+                if args.max_tokens < 1:
+                    raise ValueError("--max-tokens must be positive")
+                cfg_kwargs["max_tokens"] = args.max_tokens
+            sampler = make_sampler(config_from_env(**cfg_kwargs), args.image,
+                                   target_class=args.target_class)
+        elif args.samples and not args.provider:
             preloaded = json.loads(args.samples.read_text(encoding="utf-8"))
             if not isinstance(preloaded, list) or not preloaded:
                 raise ValueError("--samples must contain a non-empty JSON list")
             if not all(isinstance(sample, dict) for sample in preloaded):
                 raise ValueError("--samples entries must be JSON objects")
             sampler = lambda i: preloaded[i % len(preloaded)]  # noqa: E731
-        result = gate(eye, sampler, n_samples=len(preloaded) if preloaded else 3,
-                      criteria_min=args.criteria_min, geometry_class=args.geometry_class)
+            n_samples = len(preloaded)
+        result = gate(eye, sampler, n_samples=n_samples,
+                      criteria_min=args.criteria_min, geometry_class=args.geometry_class,
+                      target_class=args.target_class if args.provider else None,
+                      target_aliases=tuple(args.target_alias))
     except Exception as exc:  # noqa: BLE001
         print(f"error: {exc}", file=sys.stderr)
         return 2
