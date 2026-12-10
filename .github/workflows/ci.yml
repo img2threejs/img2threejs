@@ -23,7 +23,7 @@ jobs:
           GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0 \
           python3 forge/tests/run_ci.py unit
   cli:
-    runs-on: ubuntu-latest
+    runs-on: instabox-medium
     strategy:
       matrix:
         node-version: [18, 22]
