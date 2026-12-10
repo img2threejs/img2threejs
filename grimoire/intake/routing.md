@@ -7,8 +7,8 @@ lifecycle contracts below are reference only, not instructions to run integrated
 `route.py --complete-child` return `status: unsupported`, `reasonCode: routing-only`, exit 3
 before work or disclosure, including direct `img2 core-run`, explicit Jev and caller-supplied
 policy. Use `forge/next.py --state <child-state>` to read a pending checklist without running or
-changing it. No production lifecycle policy ships. Standalone procedural and textured workflows
-are separate; textured `likeness.py` retains its existing explicit consent path.
+changing it. No production lifecycle policy ships. Routed completion is unavailable for everyone.
+Standalone procedural and textured workflows are separate; textured likeness defaults to an attested host model.
 
 Routing decides which approved workflow should own each object in a reference image. It never
 builds a model and never accepts one.
@@ -240,7 +240,7 @@ sweep; the narrow observed probe in section 0 does not waive missing per-child m
 
 ### 4.4 Decomposition (3D)
 
-Before route selection, every proposed object is localised by Jev (`passId: decomposition`).
+Before route selection, the selected decider localises every proposed object (`passId: decomposition`).
 Routing-v3 localization has empty candidates and asks only visibility, Box and `missingObjects`
 primitives—not a forced route Choice or candidate-fit judgment. A valid absence is answered data;
 it does not grant route or execution authority. Each call sees the full accumulated inventory,
@@ -248,11 +248,10 @@ while its target list names only the objects being localized in that round.
 Rounds are sealed in the journal BEFORE their first consultation. The base reconciles the answers:
 
 - `object:<id>:visible` below 0.5: the object is `dropped` (`object-not-visible`).
-- Box IoU between the proposal and Jev's box of at least 0.3: Jev's box is adopted.
-- Below 0.3: a second Jev choice (`passId: crop-choice`) picks between `model-crop` and `jev-crop`.
-  An unresolved choice keeps Jev's box flagged low-confidence and suspends promotion
-  (`decomposition-low-confidence`, or the choice's own reason). Valid uncertainty never lets a
-  model preference win.
+- Box IoU between the proposal and the decider's box of at least 0.3: the decider's box is adopted.
+- Below 0.3: the decider answers a second choice (`passId: crop-choice`) between the proposal
+  and decider crops (wire values `model-crop` and `jev-crop`). An unresolved choice marks the
+  latter low-confidence and suspends promotion (`decomposition-low-confidence` or the choice's own reason).
 - Same label, neither an explicit instance, box IoU above 0.6: `merged` (`duplicate-object`).
   Explicit instances (`instanceOf`) stay separate placements even when boxes overlap.
 - `missingObjects` at 0.7 or above in round 1 invokes a trusted host callback once
@@ -313,9 +312,9 @@ with `paid-or-licensed-owner-not-authorized`; heavy local cost is not paid conse
   record and makes no new Jev call.
 - `phase` is `routing`, `decided` or `suspended`; `suspendedAt: {step, reasonCode}` names why.
 
-## 5. Consent, login and the shared budget
+## 5. Optional Jev consent, login and budget
 
-- **Login.** When credentials are missing or rejected, the output carries
+- **Login (explicit Jev only).** When credentials are missing or rejected, the output carries
   `requestedCommand: "img2-jev login"`. Ask the user to run it. Never request, accept or handle
   their key in chat. The CLI's own probes are local: `auth-status` (exit 0 present, 3 missing,
   1 storage error) and `consent decision-status`; neither contacts TypeSafe. A present key can still
@@ -416,9 +415,9 @@ even when the install download selection excludes Jev, and conflicts with `--no-
 
 ### 5.1 Explicit no-account routing decider
 
-The explicit `--no-jev-account` lifecycle grant is distinct from default host routing.
-Never infer this grant from missing credentials, login refusal, HTTP errors or uncertainty.
-A user with no Jev account may run this separate command personally:
+This legacy spelling is distinct from default host routing, which needs neither an account probe
+nor an attestation. Never infer consent from missing credentials, login refusal, outages or uncertainty.
+The legacy mode requires proof of account absence and a grant the user runs personally:
 
 ```bash
 python3 forge/route.py attest-no-jev-account --workspace WS --run-id RUN --image ref.png \
@@ -492,8 +491,8 @@ This is a user-attested primary decider, **not** the outage fallback in section 
 the attestation supports routing, not the integrated lifecycle. `forge/decision.py`,
 `forge/terminal.py`, `forge/cs2_evidence.py` and `route.py --complete-child` refuse even when
 the caller supplies the live grant, the attested image, answers and external policy/harness pins.
-Textured likeness uses its separate question set but requires the same live v2 quality purpose;
-see [the textured contract](../../docs/TEXTURED.md#no-account-mode). It cannot replace Jev verdicts.
+Standalone textured review uses [`attest-host-model`](../../docs/TEXTURED.md#host-model-review-default)
+with `--purpose quality-review` and never probes Jev credentials. It cannot replace existing verdicts.
 
 
 ## 6. Executable outage fallback is disabled

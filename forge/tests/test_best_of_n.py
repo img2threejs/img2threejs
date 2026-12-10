@@ -151,14 +151,15 @@ class BestOfNTests(unittest.TestCase):
                 "policyVersion": "route-quality-policy-v1", "questionSetVersion":
                 "route-questions-v3" if group == "routing" else "strategy-questions-v1", "requestedModel": "jev-1.14.0"}
 
-    def decide(self, *, group="routing", probabilities=None, confidence=0.8):
+    def decide(self, *, group="routing", probabilities=None, confidence=0.8, model="jev-1.14.0"):
         context = self.context(group)
+        context["requestedModel"] = model
         probabilities = probabilities or {"a": 0.5, "b": 0.3, "c": 0.2}
 
         def provider(projected):
             return {"kind": "img2.decision-advisory", "version": 1, "group": group,
                     "subject": projected["subject"], "contextDigest": canonical_digest(projected),
-                    "model": "jev-1.14.0", "answers": {
+                    "model": model, "answers": {
                         "selection": {"type": "choice", "choice": max(probabilities, key=probabilities.get),
                                       "probabilities": probabilities, "confidence": confidence},
                         "anyFits": {"type": "noul", "noul": 1}},
@@ -388,6 +389,34 @@ class BestOfNTests(unittest.TestCase):
                                     availability=lambda: {"status": "not-installed"},
                                     consent=self.consent, request_token_limit=128)
         self.assertEqual(self.started_handles, [])
+
+    def test_live_attested_host_decision_can_select_bounded_local_trials(self):
+        from contextlib import redirect_stdout
+        import io
+        import pty
+        from unittest.mock import patch
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "_shared"))
+        self.addCleanup(sys.path.pop, 0)
+        import route_no_account as authority
+
+        model = "fixture:host"
+        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, {"IMG2_HOME": str(Path(home).resolve())}):
+            master, slave = pty.openpty()
+            try:
+                os.write(master, f"attest run-1 {model}\n".encode())
+                with patch.object(authority, "TTY_PATH", os.ttyname(slave)), redirect_stdout(io.StringIO()):
+                    authority.attest(self.workspace, "run-1", model_id=model, images=["reference"],
+                                     token_budget=64000, purposes=["routing"], legacy_no_account=False)
+            finally:
+                os.close(master)
+                os.close(slave)
+            self.consent = authority.RoutingNoAccount(self.workspace, "run-1", "reference", legacy_no_account=False)
+            self.controller = DecisionController(self.workspace, "run-1", clock=self.clock, routing_authority=self.consent)
+            record, context = self.decide(model=model)
+            self.assertEqual((record["decider"], record["presentedAsJev"]), ("model:" + model, False))
+            result = self.executor().run(record, context, consent=self.consent)
+            self.assertEqual(self.started_handles, ["a", "b"])
+            self.assertIn(result["selected"], {"a", "b"})
 
     def test_shell_string_is_not_an_argv(self):
         record, context = self.decide()

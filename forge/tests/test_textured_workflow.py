@@ -173,6 +173,9 @@ class DefaultProfileTest(unittest.TestCase):
             done, state = self.run_init(home)
             self.assertEqual((done.returncode, state["profile"]), (0, "generic"))
             self.assertIn("textured profile unavailable", done.stderr)
+            done, state = self.run_init(home, "--domain", "character")
+            self.assertEqual((done.returncode, state["profile"], state["currentStep"]), (0, "character", "image-analysis"))
+            self.assertIn("procedural-character", done.stderr)
             Path(home, ".omp/agent").mkdir(parents=True)
             Path(home, ".omp/agent/mcp.json").write_text(json.dumps({"mcpServers": {"tripo": {}}}))
             done, state = self.run_init(home)
@@ -183,6 +186,7 @@ class DefaultProfileTest(unittest.TestCase):
             self.assertEqual(state["checklist"][0]["id"], "image-analysis")
             done, state = self.run_init(home, "--domain", "character")
             self.assertEqual((state["profile"], state["domain"]), ("textured", "character"))
+            self.assertIn("textured", done.stderr)
 
 
 class NextCliTest(unittest.TestCase):
@@ -564,28 +568,46 @@ class DecisionTest(unittest.TestCase):
         return state
 
     def test_same_accepts_different_regenerates_similar_depends_on_mean_and_defects(self):
-        cases = [("same", 1.0, (), "accept"), ("different", 3.9, (), "regenerate"), ("similar", 2.5, (), "accept"),
+        cases = [("same", 1.0, (), "accept"), ("same", 4.0, ("melted",), "regenerate"),
+                 ("different", 3.9, (), "regenerate"), ("similar", 2.5, (), "accept"),
                  ("similar", 2.0, (), "regenerate"), ("similar", 3.0, ("melted",), "regenerate")]
         for verdict, mean, flagged, expected in cases:
             fake_likeness(self.ws, 1, verdict, mean, flagged=flagged)
             outcome, chosen, reason, evidence = D.decide(self.ws, self.state_at(1))
             self.assertEqual((outcome, chosen), (expected, 1), (verdict, mean, flagged, reason))
 
-    def test_at_the_cap_the_best_generation_by_jev_wins_and_a_pick_breaks_ties(self):
-        for gen, mean in ((1, 2.1), (2, 2.35), (3, 2.3), (4, 1.2)):
-            fake_likeness(self.ws, gen, "different" if gen == 4 else "similar", mean, flagged=("x",))
-        outcome, chosen, reason, evidence = D.decide(self.ws, self.state_at(4))
-        self.assertEqual((outcome, chosen), ("accept", 2))                    # gen 2 and 3 tie within 0.15; higher mean wins
+    def test_at_the_cap_best_passing_wins_over_a_higher_scoring_defective_or_different_candidate(self):
+        fake_likeness(self.ws, 1, "similar", 4.0, flagged=("melted",))
+        fake_likeness(self.ws, 2, "similar", 3.2)
+        fake_likeness(self.ws, 3, "different", 3.9)
+        fake_likeness(self.ws, 4, "same", 2.8)
+        outcome, chosen, reason, _ = D.decide(self.ws, self.state_at(4))
+        self.assertEqual((outcome, chosen), ("accept", 2))
         self.assertIn("jev-mean", reason)
-        (self.ws / ".img2threejs/textured").mkdir(parents=True, exist_ok=True)
-        (self.ws / ".img2threejs/textured/pick.json").write_text(json.dumps({"winner": 3}))
-        self.assertEqual(D.decide(self.ws, self.state_at(4))[1], 3)
+
+    def test_at_the_cap_no_passing_candidate_hard_stops_and_cannot_deliver(self):
+        state = self.state_at(1, cap=1)
+        advance_to_decide(state)
+        state_path = self.ws / ".img2threejs/state.json"
+        save_state(state_path, state)
+        fake_likeness(self.ws, 1, "same", 4.0, flagged=("melted",))
+        done = run_tool("decide.py", "--workspace", str(self.ws))
+        self.assertEqual(done.returncode, 3, done.stdout + done.stderr)
+        stopped = load_state(state_path)
+        self.assertEqual((stopped["status"], stopped["currentStep"]), ("stopped", "stopped"))
+        self.assertEqual(stopped["textured"]["history"][-1]["outcome"], "stop")
+        self.assertNotIn("accepted", stopped["textured"])
+        self.assertNotIn("acceptedBinding", stopped["textured"])
+        reference = self.ws / "reference.png"
+        delivered = run_tool("deliver.py", "--workspace", str(self.ws), "--reference", str(reference))
+        self.assertNotEqual(delivered.returncode, 0)
+        self.assertFalse((self.ws / ".img2threejs/textured/final").exists())
 
     def test_jev_scored_generations_outrank_model_answered_ones(self):
-        fake_likeness(self.ws, 1, "similar", 1.9, jev=True, flagged=("x",))
-        fake_likeness(self.ws, 2, "similar", 3.9, jev=False, flagged=("x",))
+        fake_likeness(self.ws, 1, "similar", 2.5, jev=True)
+        fake_likeness(self.ws, 2, "similar", 3.9, jev=False)
         self.assertEqual(D.best_generation(self.ws, [1, 2]), (1, "jev-mean"))
-        fake_likeness(self.ws, 1, "similar", 1.9, jev=False, flagged=("x",))
+        fake_likeness(self.ws, 1, "similar", 2.5, jev=False)
         self.assertEqual(D.best_generation(self.ws, [1, 2]), (2, "model-mean"))
 
     def test_missing_likeness_blocks_the_decision(self):

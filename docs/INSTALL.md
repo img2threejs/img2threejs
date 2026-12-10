@@ -98,46 +98,16 @@ Ordinary `forge/route.py` uses `--decider model` without Jev auth or a terminal.
 `--model-answers`. The closed answer envelope uses `authorizationId`, not `attestationId`;
 see [default host routing](../grimoire/intake/routing.md#default-host-model-routing). This local
 request grants routing only, not build/review/repair/native delivery.
-Host-decided pending children may later complete under separate explicit lifecycle consent.
-Their original active host journal proof is revalidated read-only; native gates remain mandatory.
-Explicit `--decider jev` still requires pinned Jev, login and paid-call consent.
-Users who have **no Jev account** may separately authorize explicit v2 lifecycle purposes:
-
-```bash
-# Run personally in an interactive terminal; IMG2_HOME must be outside WS and the skill checkout.
-python3 forge/route.py attest-no-jev-account --workspace WS --run-id RUN --image ref.png \
-  --model-id provider:model --token-budget 256000 --purpose routing --purpose build-strategy \
-  --purpose quality-review --purpose repair --accept-image-disclosure
-python3 forge/route.py questions --workspace WS --run-id RUN --image ref.png \
-  --objects objects.json --no-jev-account
-```
-
-The first command prints the named model-provider disclosure, original image SHA256s, scope,
-budget and expiry; the user must then type the fixed phrase `attest RUN MODEL` (the run id and
-model id, so a blind `ATTEST` is refused) on the controlling terminal, which is opened as
-`/dev/tty`: a pipe or pty on stdin does not satisfy it, and no terminal means a clean refusal
-(exit 3). Revocation asks for `revoke RUN`. Private authority lives in `$IMG2_HOME/config`,
-not the workspace. Default lifetime is 1800 seconds; `--expires-in` permits at most 3600.
-The host reads the returned `questionsRef`, inspects the bound images, and supplies typed JSON with
-`--model-answers FILE`. Repeat questions/answers as localization reveals subsequent questions.
-See [routing deciders](../grimoire/intake/routing.md#51-explicit-no-account-routing-decider) for the
-closed answer envelope and revocation command. No model network client lives in core.
-
-A present Jev credential refuses this mode: use Jev. The pinned auth module is resolved independently
-of mutable `IMG2_HOME`; missing/untrusted auth bytes or inaccessible credential storage fail closed,
-not as evidence of no account. Restore the pinned auth tooling or unlock storage before attesting.
-V1 grants authorize no v2 scope: personally re-attest with explicit `--purpose` flags. Original grant
-bytes and journal entries remain retained. Revocation, expiry, reference changes or re-attestation
-invalidate cached authority. For the routed integration, use `--no-jev-account` for routing only.
+Integrated build, review, repair and completion are unavailable for everyone in this release.
 `forge/decision.py`, `forge/terminal.py`, `forge/cs2_evidence.py` and `route.py --complete-child`
-return `routing-only` (exit 3), even with the attested image, answers and external policy pins.
-The consent boundary is user-owned files plus an interactive action, not a sandbox against code
-running unrestricted as that same OS user. An agent must never attest on the user's behalf.
-This is exactly the limit of the existing `img2-jev consent authorize-decisions` command: a user
-consent step, not isolation from an agent that runs as the same OS user and can read the same files
-or open the same terminal. Two further facts are claims, not proofs: token usage in model answers is
-host-reported (core makes no model call and cannot measure it), and `--model-id` is what the user
-says the host will use; core cannot verify that the answering model is that model.
+return `routing-only` (exit 3) even with Jev, a live grant or caller-supplied policy.
+
+Standalone textured likeness uses the named host model by default, whether or not Jev is
+installed or configured. The user runs `forge/route.py attest-host-model ... --purpose quality-review`
+personally on `/dev/tty`, before sharing the named reference and its bound review evidence.
+See [host-model likeness review](TEXTURED.md#host-model-review-default) for the full command and
+revocation. The attestation lasts at most one hour. It does not authorize paid calls or the
+integrated lifecycle. Explicit Jev is optional and still requires its own login and paid-call consent.
 
 Real process environment selectors always win, including explicitly empty values. File
 fallbacks are accepted only from a user-owned regular mode-0600 selectors file, with schema 1,

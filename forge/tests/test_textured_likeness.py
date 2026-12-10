@@ -396,6 +396,58 @@ class NoAccountModeTest(unittest.TestCase):
                     "--run-id", run_id, "--reference", str(reference)])
             self.assertFalse((gen / "likeness.json").exists())
 
+    def test_host_pick_records_a_live_hash_bound_non_jev_choice(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as d:
+            ws = Path(d).resolve()
+            first, reference, _ = pipeline(ws)
+            second, _, _ = pipeline(ws, generation=2)
+            run_id = model_grant(self, ws, reference, "fixture")
+            import decide as D
+            from workflow_state import load_state
+            for generation, directory, score in ((1, first, 3.0), (2, second, 2.9)):
+                (directory / "likeness.json").unlink()
+                questions = L.build_questions("generic")
+                answers = {key: {"choice": "same", "score": score, "noul": 0}[row["type"]]
+                           for key, row in questions.items()}
+                C.write_json(ws / "likeness-answers.json", answers)
+                self.assertEqual(L.main(["record-model-answers", "--workspace", str(ws), "--gen", str(generation),
+                    "--run-id", run_id, "--model-id", "fixture", "--reference", str(reference),
+                    "--answers", "likeness-answers.json"]), 0)
+            state = load_state(ws / ".img2threejs/state.json")
+            state["textured"]["maxGenerations"] = 2
+            self.assertEqual(D.decide(ws, state)[:2], ("accept", 1))
+            sheet = write_png(C.textured_root(ws) / "pick-sheet.png", 320, 320, (21, 21, 21))
+            panels = [reference, first / "renders/front.png", second / "renders/front.png"]
+            C.write_json(sheet.with_suffix(".json"), C.receipt("sheet", generation=None,
+                output=C.workspace_relative(ws, sheet), sha256=C.sha256_file(sheet),
+                panels=[{"path": C.workspace_relative(ws, p), "sha256": C.sha256_file(p)} for p in panels]))
+            C.write_json(ws / "answers.json", {"closest_overall": "B"})
+            argv = ["pick", "--workspace", str(ws), "--gens", "1,2", "--reference", str(reference),
+                    "--run-id", run_id, "--answers", "answers.json", "--model-id", "fixture"]
+            with patch.object(J, "PluginBackend", side_effect=AssertionError("provider called")):
+                self.assertEqual(L.main(argv), 0)
+            pick_path = sheet.with_name("pick.json")
+            pick = C.read_json(pick_path)
+            self.assertEqual((pick["winner"], pick["decider"], pick["presentedAsJev"]), (2, "model:fixture", False))
+            self.assertEqual(L.tokens_spent(ws), 0)
+            with patch("route_no_account.credential_status", side_effect=AssertionError("credential probe")), \
+                    patch.dict(os.environ, {"TYPESAFE_API_KEY": "fake-no-network"}):
+                self.assertEqual(L.main(argv), 0)
+            self.assertEqual(D.decide(ws, state)[:2], ("accept", 2))
+            before = pick_path.read_bytes()
+            for malformed in (["B"], {"choice": "B", "probabilities": ["A", "B"]}):
+                C.write_json(ws / "answers.json", {"closest_overall": malformed})
+                with self.assertRaises(C.TexturedError):
+                    L.main(argv)
+                self.assertEqual(pick_path.read_bytes(), before)
+            C.write_json(ws / "answers.json", {"closest_overall": "B"})
+            sheet.write_bytes(sheet.read_bytes() + b"changed")
+            with self.assertRaisesRegex(C.TexturedError, "comparison"):
+                L.main(argv)
+            self.assertEqual(pick_path.read_bytes(), before)
+            self.assertEqual(D.decide(ws, state)[:2], ("accept", 1))
+
     def test_emitted_no_account_command_executes_the_supported_parser_and_records_bound_answers(self):
         import shlex
         import textured_profile

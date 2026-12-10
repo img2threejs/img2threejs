@@ -1,12 +1,31 @@
-# End-to-end routing acceptance scripts
+# End-to-end acceptance scripts
 
-Two scripts in `scripts/e2e/` set up a clean, isolated harness home and route
-one reference image through `forge/route.py`. Routing is decision-only. It
-chooses an owner route and builds nothing, so these scripts do not prove
-construction, terminal acceptance or delivery.
+## Offline, without Jev
 
-Neither script reads or writes the real `~/.img2` or the real `HOME`, and
-neither authorizes Jev consent.
+Default host routing and standalone textured review do not require Jev. Integrated routed
+completion is unavailable for everyone in this release. The offline smoke exercises standalone
+workflows directly in the core checkout:
+
+```bash
+python3 scripts/e2e/no_jev.py --out .img2threejs/e2e/no-jev \
+  --bpy-python /path/to/bpy-venv/bin/python --node /path/to/node \
+  --node-modules /path/to/node_modules --chromium /path/to/chrome-headless-shell \
+  --classic-spec /path/to/blockout-spec.json --classic-reference /path/to/ref.png
+```
+
+Use a new `--out` path, a bpy 4.3+ environment, local `esbuild`, `three` and `playwright-core`,
+and a strict-valid procedural blockout spec with its reference PNG. Pass `--classic-assets DIR`
+if the generated factory needs fixture-local PNG textures. The smoke creates a fresh isolated
+home, builds a real owned GLB with bpy, exercises terminal attestation through delivery and
+revocation, then captures and records an actual classic browser review. Textured answers are
+offline test inputs, not model observations. Classic review records `request-input`, not visual
+acceptance. No install, external generator, paid provider call or credentials are used.
+
+## Optional pinned Jev routing probe
+
+The following two scripts specifically exercise explicit Jev routing with a pinned harness.
+They choose an owner and build nothing; they do not prove terminal acceptance or delivery.
+Neither script writes the real `~/.img2` or grants Jev consent.
 
 ## 1. Provision an isolated home
 

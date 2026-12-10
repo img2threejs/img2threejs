@@ -9,7 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "_shared"))
 
-from domains import DomainRegistryError, registered_domains  # noqa: E402
+from domains import DomainRegistryError, domain_profile, registered_domains  # noqa: E402
 from routing_release import ROUTING_ONLY, refuse
 from textured_profile import (  # noqa: E402
     BASE_PROFILES,
@@ -48,14 +48,11 @@ def build_parser() -> argparse.ArgumentParser:
         domains = []
     profile_choices = (*BASE_PROFILES, *domains,
                        *(PROCEDURAL_PREFIX + name for name in ("generic", *domains)))
-    # No --profile: the textured path (generator -> Blender cleanup -> Jev likeness) when a generator
-    # tool is configured on this machine, else the procedural generic pipeline. Procedural profiles
-    # stay available by name or as the explicit `procedural-<name>` spelling.
+    # With no explicit profile, the same generator check applies to every domain.
     init.add_argument("--profile", choices=profile_choices, default=None,
-                      help="default: textured when a generator MCP tool is configured, else generic; "
-                           "procedural-<name> is the explicit opt-in to a procedural pipeline")
+                      help="default: textured when a generator MCP tool is configured, else procedural for the selected domain")
     init.add_argument("--domain", default="generic",
-                      help="textured profile only: a registered domain whose own checks (e.g. rig track) still apply")
+                      help="registered domain for automatic profile selection, or for an explicit textured profile")
     init.add_argument("--max-generations", type=int, default=DEFAULT_MAX_GENERATIONS,
                       help="textured profile only: generation cap (default 4)")
     init.add_argument("--spec", default="")
@@ -103,21 +100,23 @@ def main(argv: list[str]) -> int:
             if args.state.expanduser().exists():
                 raise WorkflowStateError(f"refusing to overwrite existing state: {args.state}")
             profile = args.profile
+            domain = args.domain
             if profile is None:
-                if args.domain != "generic":
-                    profile = TEXTURED_PROFILE
+                profile = default_profile()
+                if profile == TEXTURED_PROFILE:
+                    print(f"starting the textured profile (domain {args.domain})", file=sys.stderr)
                 else:
-                    profile = default_profile()
-                    if profile != TEXTURED_PROFILE:
-                        print(f"textured profile unavailable ({generator_available()['detail']}); "
-                              "starting the procedural generic profile", file=sys.stderr)
+                    domain_profile(domain)  # Accept a domain id, not an explicit profile alias.
+                    profile, domain = domain, "generic"
+                    print(f"textured profile unavailable ({generator_available()['detail']}); "
+                          f"starting the procedural-{profile} profile", file=sys.stderr)
             state = new_state(
                 args.reference,
                 profile=profile,
                 spec=args.spec,
                 max_per_pass=args.max_per_pass,
                 max_total=args.max_total,
-                domain_id=args.domain,
+                domain_id=domain,
                 max_generations=args.max_generations,
             )
             if profile == TEXTURED_PROFILE and args.domain != "generic" and not any(
@@ -137,7 +136,7 @@ def main(argv: list[str]) -> int:
             save_state(args.state, state)
             print_status(state)
         return 3 if state.get("status") == "stopped" else 0
-    except (OSError, WorkflowStateError) as error:
+    except (OSError, WorkflowStateError, DomainRegistryError) as error:
         print(f"state error: {error}", file=sys.stderr)
         return 2
 

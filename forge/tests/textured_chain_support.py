@@ -59,7 +59,7 @@ def pipeline(workspace, generation=1, *, accepted=False, write_state=True):
 
 
 def model_grant(testcase, workspace, reference, model_id="fixture", run_id="fixture-run"):
-    """Only credential status is synthetic; confirmation, store and journal are real."""
+    """Use a real terminal confirmation, private store and controller journal."""
     from contextlib import redirect_stdout
     import io
     import os
@@ -72,9 +72,6 @@ def model_grant(testcase, workspace, reference, model_id="fixture", run_id="fixt
     environment = patch.dict(os.environ, {"IMG2_HOME": str(Path(home.name).resolve())})
     environment.start()
     testcase.addCleanup(environment.stop)
-    credentials = patch.object(route_no_account, "credential_status", return_value="credential-missing")
-    credentials.start()
-    testcase.addCleanup(credentials.stop)
     master, slave = pty.openpty()
     testcase.addCleanup(os.close, master)
     testcase.addCleanup(os.close, slave)
@@ -84,7 +81,8 @@ def model_grant(testcase, workspace, reference, model_id="fixture", run_id="fixt
     testcase.addCleanup(terminal.stop)
     with redirect_stdout(io.StringIO()):
         route_no_account.attest(workspace, run_id, model_id=model_id,
-            images=[C.workspace_relative(workspace, reference)], token_budget=64000, purposes=["quality-review"])
+            images=[C.workspace_relative(workspace, reference)], token_budget=64000, purposes=["quality-review"],
+            legacy_no_account=False)
     return run_id
 
 

@@ -71,8 +71,7 @@ def jev_status(discovery, row):
     discovery.jev, discovery.jev_status = row, "present"
     status = LiveConsent(discovery, release, "install-preflight", sys.executable).auth_status()["status"]
     if status == "credential-missing":
-        return ("credential-missing; run img2-jev login; users with no Jev account may explicitly attest via "
-                "python3 forge/route.py attest-no-jev-account (routing only; see docs/INSTALL.md)")
+        return "not required for host-model routing or likeness; explicit Jev: credential-missing; run img2-jev login"
     return None if status == "present" else status
 
 
@@ -93,7 +92,7 @@ def check_plugins(discovery, *, home, harness, selectors, invalid_selectors=Fals
     with read_only_probes(discovery):
         for name, capability in CAPABILITIES.items():
             if name not in selected:
-                reason = "not required for host-model routing" if name == "jev" else "unselected"
+                reason = "not required for host-model routing or likeness" if name == "jev" else "unselected"
                 rows.append((name, capability, "not installed by choice", reason))
                 continue
             reason = None

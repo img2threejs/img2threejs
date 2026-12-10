@@ -228,8 +228,9 @@ def _confirm(phrase):
         raise DecisionError("user-attestation-required", "the typed confirmation did not match")
 
 
-def attest(workspace, run_id, *, model_id, images, token_budget, purposes=None, ttl=1800, revoke=False):
-    """Interactive user action; images are the original reference bytes.
+def attest(workspace, run_id, *, model_id, images, token_budget, purposes=None, ttl=1800, revoke=False,
+           legacy_no_account=True):
+    """Interactive user action, binding the exact source image bytes.
 
     The confirmation is a fixed phrase naming this run and model, typed on /dev/tty. That is a
     user-consent step, not isolation from a process running as the same OS user.
@@ -238,23 +239,26 @@ def attest(workspace, run_id, *, model_id, images, token_budget, purposes=None, 
     workspace = Path(workspace).resolve(strict=True)
     path = _path(workspace, run_id)
     if not revoke:
-        require_no_credential()
+        if legacy_no_account:
+            require_no_credential()
         _identifier(model_id)
         if (type(token_budget) is not int or not DEFAULT_REQUEST_TOKEN_LIMIT <= token_budget <= 2**53 - 1
                 or type(ttl) is not int or not 0 < ttl <= MAX_TTL or not images or not _purposes(purposes)):
             raise DecisionError("invalid-attestation")
-        hashes = sorted({hashlib.sha256(_file(workspace, image, maximum=64 * 1024 * 1024, capture=True)).hexdigest()
-                         for image in images})
-        disclosure = (f"I have no Jev account. Purposes {', '.join(purposes)} will be decided by model provider/model {model_id}, NOT Jev. "
-                      f"The reference images with SHA256 {', '.join(hashes)}, their upright versions, derived crops and bound lifecycle evidence "
+        named_hashes = [(image, hashlib.sha256(_file(workspace, image, maximum=64 * 1024 * 1024,
+                                                   capture=True)).hexdigest()) for image in images]
+        hashes = sorted({sha for _, sha in named_hashes})
+        files = ", ".join(f"{image!r} (SHA256 {sha})" for image, sha in named_hashes)
+        disclosure = (f"You choose host model {model_id}, NOT Jev, for {', '.join(purposes)}. "
+                      f"The reference images {files}, their upright versions, derived crops and bound lifecycle evidence "
                       f"go to that named model provider through the host agent. Workspace {workspace}; run {run_id}; "
                       f"token budget {token_budget}; expires in {ttl} seconds. No core network call. "
-                      "Revoke with route.py revoke-no-jev-account --workspace WS --run-id RUN.")
+                      "Revoke with route.py revoke-host-model --workspace WS --run-id RUN.")
         phrase = f"attest {run_id} {model_id}"
     else:
-        disclosure = f"Revoke no-Jev-account routing authority for workspace {workspace}; run {run_id}."
+        disclosure = f"Revoke host-model authority for workspace {workspace}; run {run_id}."
         phrase = f"revoke {run_id}"
-    print(disclosure)
+    print(disclosure, flush=True)
     _confirm(phrase)
     if revoke:
         # Store first: a revoked store stays revoked even if journal publication then fails.
@@ -299,17 +303,19 @@ def attest(workspace, run_id, *, model_id, images, token_budget, purposes=None, 
 
 
 class RoutingNoAccount:
-    """Live read-only grant, including credential, image, expiry and revocation checks."""
+    """Live read-only grant; credential probes are limited to explicit legacy routing."""
     last_failure = None
 
-    def __init__(self, workspace, run_id, image):
+    def __init__(self, workspace, run_id, image, *, legacy_no_account=True):
         self.workspace = Path(workspace).resolve(strict=True)
         self.run_id, self.image = run_id, image
+        self.legacy_no_account = legacy_no_account
         self.initial = self._read()
         self.model_id = self.initial["modelId"]
 
     def _read(self):
-        require_no_credential()
+        if self.legacy_no_account:
+            require_no_credential()
         path = _path(self.workspace, self.run_id)
         with _locked(path):
             value = _load(path)

@@ -427,6 +427,24 @@ class NoAccountRoutingTests(unittest.TestCase):
             self.grant()
 
 
+    def test_host_attestation_never_probes_jev_credentials(self):
+        argv = ["attest-host-model", "--workspace", str(self.workspace), "--run-id", "run-1",
+                "--image", "ref.png", "--model-id", MODEL, "--token-budget", "128000",
+                "--purpose", "quality-review", "--accept-image-disclosure"]
+        for key in ("", "fake-no-network"):
+            with self.subTest(key_present=bool(key)), patch.dict(os.environ, {"TYPESAFE_API_KEY": key}), \
+                    patch.object(authority, "credential_status", side_effect=AssertionError("credential probe")):
+                self.typed(self.phrase() + "\n")
+                output = io.StringIO()
+                with redirect_stdout(output):
+                    self.assertEqual(cli.main(argv), 0)
+                *disclosure, result = output.getvalue().splitlines()
+                self.assertIn("ref.png", "\n".join(disclosure))
+                record = json.loads(result)
+                self.assertEqual(record["decider"], "model:" + MODEL)
+                self.assertFalse(record["presentedAsJev"])
+
+
 class CredentialProbeTests(unittest.TestCase):
     """The veto reuses the pinned Jev plugin's own ``jev_auth.auth_status``; fakes only, no Keychain."""
     PLUGIN = (

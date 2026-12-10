@@ -210,10 +210,10 @@ protocol tests are not production classifier/material/source/visual qualificatio
 
 `python3 forge/route.py` is a second way to reach a plugin: instead of naming a profile, the base
 discovers which installed plugins can serve each object, filters them by their own `route.json`
-card, and records a decision. Routing is advisory. The base owns eligibility, consent, gates and
-acceptance; a provider answer (Jev or a host-approved model fallback) can only choose among
-candidates the base already admitted and never grants acceptance. Contract, consent steps, the
-fallback rule and every reason code: [`grimoire/intake/routing.md`](../grimoire/intake/routing.md).
+card, and records a decision. Host-model routing is the default; Jev is optional. Either can
+choose only among eligible candidates, not grant acceptance. Integrated review, repair and
+completion are unavailable for everyone in this release. See the
+[routing and consent contract](../grimoire/intake/routing.md).
 
 A route card is `route.json` at the plugin root: `outputKind`, `costClass`, `requires`, `notFor`,
 `deps` and a `display` summary. The base reads it as data from a pinned checkout; it never runs a
@@ -229,14 +229,10 @@ card's commands, and display text never decides eligibility.
 
 - `pixi2d` is eligible only for an explicit 2D request (`--expected-output 2d`). A 3D request is never
   downgraded to it, and a 2D request never reaches a 3D plugin.
-- `jev` is a cross-cutting capability, not a subject domain and not an emission target. It needs
-  `img2-jev login` and a separate per-run grant for image disclosure and paid calls across all four
-  purposes. The base asks the user to run those commands and never handles a key.
-- A routed child is created pending. It is not a finished reconstruction, and the base still runs
-  the owning plugin's blocking gates before anything is accepted.
-- Owner terminal paths require current host/source/runtime policy and authenticated semantic
-  evidence; a generic replay PASS or evidence-only receipt is not a completion capability.
-  Real-image held-out quality and end-to-end live delivery remain separately unqualified.
+- `jev` is an optional advisory capability, not a subject domain or emission target. Only
+  explicit Jev use requires login and separate consent for image disclosure and paid calls.
+- Routed children remain pending in this release. The owning plugin's blocking gates and
+  authenticated semantic review are separate requirements, not unlocked by choosing a decider.
 - Discovery reads the harness registry and the pinned checkout only. It installs nothing, so a plugin
   that is not installed in the active `$IMG2_HOME` is rejected with `provider-unavailable`; see
   [what a run sees](#what-a-run-sees-depends-on-img2_home).
@@ -287,8 +283,8 @@ harness, not in a local patch.
 | `capabilities` → `data-fault`, exit 1 | a manifest failed to validate, or `argv[0]` does not resolve | read `problems[]`; `doctor` and `capabilities` must agree |
 | A domain step's command crashes the checklist | a placeholder from the wrong file's vocabulary | fix the plugin; `doctor` catches it first |
 | A prose row executed as a command | missing `actor: agent\|human` | declare `actor` on that row |
-| `forge/route.py` prints `capability-unavailable` or `availability-unproven` | the Jev edge answered with no provider, or its provider could not be pinned or proven in the active `$IMG2_HOME` | `img2 list`, `img2 capabilities --from-kind img2.route-context --to-kind img2.route-advisory --json`, then fix `$IMG2_HOME` or install Jev |
-| `forge/route.py` prints `requestedCommand: "img2-jev login"` | Jev credentials are missing or rejected | the user runs `img2-jev login`; never ask for the key in chat |
+| Explicit `--decider jev` prints `capability-unavailable` or `availability-unproven` | the optional Jev provider was missing or could not be pinned | check `img2 list` and the active `$IMG2_HOME`, or start a fresh host-model routing request |
+| Explicit `--decider jev` prints `requestedCommand: "img2-jev login"` | Jev credentials are missing or rejected | if still opting into Jev, the user runs the command personally; never ask for the key in chat |
 
 ## Where to read next
 

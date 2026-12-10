@@ -6,7 +6,7 @@
 
 **Turn a reference image into a textured, realistic 3D model (GLB).**
 
-An image-to-3D generator makes the mesh and PBR textures, Blender cleans and renders it, and a Jev likeness loop measures it against your reference and decides accept or regenerate. The result is a generated model with real textures — not code-built. Procedural, code-only Three.js reconstruction is still here as an explicit opt-in (`--profile procedural-*`).
+An image-to-3D generator makes the mesh and PBR textures, Blender cleans and renders it, and the host model reviews likeness to your reference. Jev is optional. Without a configured generator, the default is procedural, code-only Three.js; select it explicitly with `--profile procedural-*`.
 
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Version](https://img.shields.io/badge/version-2.0.1-green.svg)](CHANGELOG.md)
@@ -40,10 +40,9 @@ An image-to-3D generator makes the mesh and PBR textures, Blender cleans and ren
 
 </div>
 
-> **Default path: textured.** Requirements — a Tripo MCP account (paid per generation), a bpy runtime
-> from `img2 provision` (`IMG2_CHARACTER_BPY_PYTHON` / `IMG2_BLENDER_PYTHON`), and Jev login plus per-run
-> consent (without a Jev account the host model answers the same questions and is journalled as
-> `model:<id>`, never as Jev). See [docs/TEXTURED.md](docs/TEXTURED.md). The gallery below shows the
+> **Textured path.** Requires a Tripo MCP account (paid per generation), a bpy runtime from
+> `img2 provision` (`IMG2_CHARACTER_BPY_PYTHON` / `IMG2_BLENDER_PYTHON`), and user attestation for
+> review by the named host model (`model:<id>`, not Jev). See [docs/TEXTURED.md](docs/TEXTURED.md). The gallery below shows
 > **procedural** opt-in: reference images reconstructed in code as animation-ready Three.js models, running live in the browser.
 
 ### [→ Open the Live Demo Gallery](https://img2threejs.io/)
@@ -171,8 +170,8 @@ harness's `plugins.lock.json`. Provisioning records an explicit subset (default 
 interior and pixi2d) in `$IMG2_HOME/runtime/selectors.json`. Run `python3 forge/preflight.py`
 from this checkout before routing: default host-model preflight requires selected domain plugins
 at their pins and resolved route dependencies, without probing Jev even in older all-five selections.
-Explicit `python3 forge/preflight.py --decider jev` additionally requires pinned Jev and usable auth.
-Unselected capabilities and Jev not required for host routing say `not installed by choice`.
+Jev is not required for host routing or likeness review. Only `python3 forge/preflight.py --decider jev`
+requires pinned Jev and usable auth. Unselected capabilities say `not installed by choice`.
 Older published installers may still install only the skill; bundled install/repair integration
 is not supplied by this core check. See [§3](docs/INSTALL.md#3-required-plugins-and-runtime-preflight).
 The isolated [E2E runner](docs/E2E.md) accepts object roles and typed observations for room
@@ -209,10 +208,9 @@ answer with the current host model, then resume using accumulated `--model-answe
 `authorizationId` binds this routing request only, not build/review/repair or delivery authority.
 `--model-id` defaults to the logical selector `host-agent`; it is not a verified provider identity.
 Explicit `--decider jev` still requires pinned Jev and the user's image-disclosure and paid-call
-consent for routing. The legacy `--no-jev-account` attestation can still be used for routing but
-does not grant integrated lifecycle access. Build strategy, review, repair, and completion are
-unsupported in this release (routing only), including for Jev and with caller-supplied policy.
-No production lifecycle policy is shipped; do not ask users to log in to unlock these commands.
+consent for routing. Integrated build strategy, review, repair and completion are unavailable
+for everyone in this release, including with explicit Jev or caller-supplied policy. No production
+lifecycle policy ships; do not request login to unlock these commands.
 
 Host usage: `0/0` means unavailable or unverified, not measured zero. Positive counts are
 self-reported. CLI receipt displays and exports are not measured charges; `--token-budget` limits
@@ -229,8 +227,8 @@ See [deciders](grimoire/intake/routing.md#51-explicit-no-account-routing-decider
 | `jev` | Optional image-aware routing advice | none; advice only | explicit login and per-run four-purpose disclosure/paid-call consent |
 
 `interior`, `pixi2d` and `jev` are absent from the generated catalog table above: confirm local
-availability with `img2 plugins` and `img2 doctor`; routing installs nothing. When requested, the
-**user**, not the agent, runs:
+availability with `img2 plugins` and `img2 doctor`; routing installs nothing. Only if the user
+chooses Jev, the **user**, not the agent, runs:
 
 ```bash
 img2-jev login

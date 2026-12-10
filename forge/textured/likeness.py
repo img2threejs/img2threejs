@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Likeness of a render against its reference, as typed questions: one overall choice
 (same / similar / different), a 0..4 score per feature derived from the object kind, and
-P(defect) checks. Answered by Jev (consented, budgeted) or, with no Jev account, by the host model
-under an explicit ``decider: model:<id>`` that is never presented as Jev.
+P(defect) checks. The named host model answers after user attestation, as ``decider: model:<id>``.
+Jev is an explicit alternative with independent consent and budget.
 
     likeness.py questions --workspace . --gen 1 --kind character          # writes the typed set
     likeness.py run       --workspace . --gen 1 --kind character --run-id R   # Jev, needs live consent
     likeness.py record-model-answers --workspace . --gen 1 --kind character --answers a.json --model-id ID
-    likeness.py pick      --workspace . --gens 1,2,3 --reference ref.png --run-id R
+    likeness.py pick      --workspace . --gens 1,2,3 --reference ref.png  # prepare the host comparison
 
 Pure stdlib: it composes JSON and reads PNG headers; the sheet itself is made by sheet.py.
 """
@@ -197,12 +197,12 @@ def normalize_answers(questions: dict[str, dict[str, Any]], answers: Any) -> dic
         out: dict[str, Any] = {"type": kind}
         if kind == "choice":
             choice = raw.get("choice") if isinstance(raw, dict) else raw
-            if choice not in question["criteria"]:
+            if not isinstance(choice, str) or choice not in question["criteria"]:
                 raise C.TexturedError(f"answer {key} must be one of {sorted(question['criteria'])}")
             out["choice"] = choice
             probabilities = raw.get("probabilities") if isinstance(raw, dict) else None
             if probabilities is not None:
-                if set(probabilities) != set(question["criteria"]):
+                if not isinstance(probabilities, dict) or set(probabilities) != set(question["criteria"]):
                     raise C.TexturedError(f"answer {key} probabilities must cover {sorted(question['criteria'])}")
                 out["probabilities"] = {k: _number(v, 0, 1, f"{key} probability") for k, v in probabilities.items()}
                 top = max(out["probabilities"], key=out["probabilities"].get)
@@ -363,7 +363,7 @@ def cmd_questions(args, workspace):
         answerFormat={"choice": "one criteria key or {choice, probabilities}", "score": "number 0..4",
                       "noul": "number 0..1 = P(defect present)"},
         decider="model:<your model id> -- record with `likeness.py record-model-answers`; this is NOT Jev"))
-    print(f"likeness: {len(questions)} typed questions -> {out}; open {sheet} and answer them")
+    print(f"likeness: {len(questions)} typed questions -> {out}; get host-model consent before opening {sheet} for review")
     return 0
 
 
@@ -395,6 +395,16 @@ def cmd_run(args, workspace, backend=None):
     return 0
 
 
+def read_model_answers(workspace, questions, args):
+    from jev_cli_bridge import _file, _json
+    path = Path(args.answers)
+    try:
+        relative = str(path.relative_to(workspace)) if path.is_absolute() else str(path)
+        return normalize_answers(questions, _json(_file(workspace, relative, maximum=2 * 1024 * 1024, capture=True)))
+    except (ValueError, OSError) as error:
+        raise C.TexturedError("invalid or uncontained model answers") from error
+
+
 def cmd_record_model(args, workspace):
     if not args.model_id.strip() or any(ch.isspace() or ord(ch) < 33 for ch in args.model_id):
         raise C.TexturedError("--model-id must be a non-empty identifier without whitespace")
@@ -405,13 +415,7 @@ def cmd_record_model(args, workspace):
         raise C.TexturedError("generation already judged; model answers cannot replace its verdict")
     bindings = chain.snapshot(workspace, args.gen, sheet)
     authority = chain.model_authority(workspace, args.run_id, args.reference, args.model_id, args.gen, bindings)
-    from jev_cli_bridge import _file, _json
-    answer_path = Path(args.answers)
-    try:
-        relative = str(answer_path.relative_to(workspace)) if answer_path.is_absolute() else str(answer_path)
-        answers = normalize_answers(questions, _json(_file(workspace, relative, maximum=2 * 1024 * 1024, capture=True)))
-    except (ValueError, OSError) as error:
-        raise C.TexturedError("invalid or uncontained model answers") from error
+    answers = read_model_answers(workspace, questions, args)
     record = write_likeness(workspace, args.gen, args.kind, f"model:{args.model_id}", "host-model", sheet, questions, answers,
                             bindings=bindings, authority=authority,
                             note="answered by the host model, not by Jev; scores are not comparable with Jev scores")
@@ -422,42 +426,66 @@ def cmd_record_model(args, workspace):
 
 
 def cmd_pick(args, workspace, backend=None):
-    gens = [int(g) for g in args.gens.split(",") if g.strip()]
+    try:
+        gens = [int(g) for g in args.gens.split(",")]
+    except ValueError:
+        raise C.TexturedError("--gens needs 2..4 distinct generation numbers") from None
     if not 2 <= len(gens) <= 4 or len(set(gens)) != len(gens):
         raise C.TexturedError("--gens needs 2..4 distinct generation numbers")
     sheet = C.textured_root(workspace) / "pick-sheet.png"
-    renders = [C.gen_dir(workspace, g) / "renders" / f"{args.view}.png" for g in gens]
-    import subprocess
-    command = [sys.executable, str(Path(__file__).with_name("sheet.py")), "--workspace", str(workspace),
-               "--reference", args.reference, "--out", str(sheet)]
-    for path in renders:
-        command += ["--panel", str(path)]
-    done = subprocess.run(command, capture_output=True, text=True)
-    if done.returncode != 0:
-        raise C.TexturedError(f"sheet.py failed: {done.stderr.strip() or done.stdout.strip()}")
+    sources = chain.pick_sources(workspace, gens, args.view, args.reference)
+    if not args.answers:
+        import subprocess
+        command = [sys.executable, str(Path(__file__).with_name("sheet.py")), "--workspace", str(workspace),
+                   "--reference", str(sources[0]), "--out", str(sheet)]
+        for path in sources[1:]:
+            command += ["--panel", str(path)]
+        # A key in the invoking shell is not needed for local image composition.
+        env = {key: val for key, val in os.environ.items() if key != "TYPESAFE_API_KEY"}
+        done = subprocess.run(command, capture_output=True, text=True, env=env)
+        if done.returncode != 0:
+            raise C.TexturedError(f"sheet.py failed: {done.stderr.strip() or done.stdout.strip()}")
+    bindings = chain.pick_bindings(workspace, sources)
     check_sheet(sheet)
     letters = "ABCD"[:len(gens)]
     criteria = {letter: f"Candidate {letter} (panel {i + 2}) is the closest reproduction of the reference."
                 for i, letter in enumerate(letters)}
     questions = {"closest_overall": {"type": "choice", "criteria": criteria, "instructions":
                  "Which candidate is the closest reproduction of the reference overall (design, proportions, colours, details, pose)?"}}
-    backend = backend or J.PluginBackend(Path(args.jev_dir) if args.jev_dir else None)
-    payload = build_payload(sheet, questions, tag=f"{workspace.name}-pick-{C.sha256_file(sheet)[:16]}", context=PICK_CONTEXT)
-    response, usage, _ = J.consult(backend, workspace, args.run_id, payload, timeout=args.timeout)
-    record_tokens(workspace, {"generation": 0, "runId": args.run_id, "purpose": "pick",
-                              "input_tokens": usage.get("input_tokens", 0), "output_tokens": usage.get("output_tokens", 0)})
-    try:
-        answers = parse_response(questions, response)
-    except C.TexturedError:
-        journal(workspace, {"event": "rejected-jev-pick", "gens": gens, "runId": args.run_id,
-                            "requestSha256": J.request_digest(payload)})
-        raise
+    extra = {}
+    if args.answers:
+        decider, provider = f"model:{args.model_id}", "host-model"
+        extra["authority"] = chain.model_authority(workspace, args.run_id, sources[0], args.model_id, 0, bindings)
+        answers = read_model_answers(workspace, questions, args)
+    elif args.decider == "jev":
+        decider, provider = J.MODEL, "jev"
+        backend = backend or J.PluginBackend(Path(args.jev_dir) if args.jev_dir else None)
+        payload = build_payload(sheet, questions, tag=f"{workspace.name}-pick-{C.sha256_file(sheet)[:16]}", context=PICK_CONTEXT)
+        response, usage, _ = J.consult(backend, workspace, args.run_id, payload, timeout=args.timeout)
+        extra["usage"] = usage
+        record_tokens(workspace, {"generation": 0, "runId": args.run_id, "purpose": "pick",
+                                  "input_tokens": usage.get("input_tokens", 0), "output_tokens": usage.get("output_tokens", 0)})
+        try:
+            answers = parse_response(questions, response)
+        except C.TexturedError:
+            journal(workspace, {"event": "rejected-jev-pick", "gens": gens, "runId": args.run_id,
+                                "requestSha256": J.request_digest(payload)})
+            raise
+    else:
+        out = sheet.with_name("pick-questions.json")
+        C.write_json(out, C.receipt("pick-questions", sheet=C.workspace_relative(workspace, sheet), context=PICK_CONTEXT,
+                                    panelMap=dict(zip(letters, gens)), questions=questions))
+        print(f"pick: typed host question -> {out}; get host-model consent before opening {sheet} for review")
+        return 0
+    if chain.pick_bindings(workspace, sources) != bindings:
+        raise C.TexturedError("candidate comparison changed during review; no pick recorded")
     winner = gens[letters.index(answers["closest_overall"]["choice"])]
     out = C.textured_root(workspace) / "pick.json"
-    C.write_json(out, C.receipt("pick", gens=gens, panelMap=dict(zip(letters, gens)), decider=J.MODEL, provider="jev",
-                                answer=answers["closest_overall"], winner=winner, usage=usage))
-    journal(workspace, {"event": "pick", "gens": gens, "winner": winner, "decider": J.MODEL})
-    print(f"pick (Jev): generation {winner} -> {out}")
+    C.write_json(out, C.receipt("pick", gens=gens, panelMap=dict(zip(letters, gens)), view=args.view,
+                                decider=decider, provider=provider, presentedAsJev=provider == "jev", bindings=bindings,
+                                answer=answers["closest_overall"], winner=winner, **extra))
+    journal(workspace, {"event": "pick", "gens": gens, "winner": winner, "decider": decider})
+    print(f"pick ({decider}): generation {winner} -> {out}")
     return 0
 
 
@@ -472,7 +500,7 @@ def build_parser() -> argparse.ArgumentParser:
             sub.add_argument("--kind", choices=kinds(), default="generic")
             sub.add_argument("--view", default="front")
             sub.add_argument("--feature", action="append", default=[], help="extra scored feature: id=what to rate")
-    questions = commands.add_parser("questions", help="write the typed question set for the host model (no-account mode)")
+    questions = commands.add_parser("questions", help="write the typed question set for the host model")
     common(questions)
     questions.add_argument("--out")
     run = commands.add_parser("run", help="ask Jev (needs a live per-run decision consent)")
@@ -486,19 +514,31 @@ def build_parser() -> argparse.ArgumentParser:
     record.add_argument("--model-id", required=True)
     record.add_argument("--run-id", required=True, help="Live user-attested v2 run")
     record.add_argument("--reference", required=True, help="Workspace-relative attested original reference (or contained absolute path)")
-    pick = commands.add_parser("pick", help="head-to-head pick between generations through Jev")
+    pick = commands.add_parser("pick", help="prepare a host-model comparison, record answers, or explicitly ask Jev")
     common(pick, gen=False)
     pick.add_argument("--gens", required=True, help="comma separated generation numbers (2..4)")
     pick.add_argument("--reference", required=True)
     pick.add_argument("--view", default="front")
-    pick.add_argument("--run-id", required=True)
+    pick.add_argument("--run-id")
+    modes = pick.add_mutually_exclusive_group()
+    modes.add_argument("--answers", help="Record host-model answers from this workspace JSON file")
+    modes.add_argument("--decider", choices=("jev",), help="Explicitly opt into Jev with separate consent")
+    pick.add_argument("--model-id", help="Attested host model identity (with --answers)")
     pick.add_argument("--jev-dir")
     pick.add_argument("--timeout", type=float, default=240.0)
     return parser
 
 
 def main(argv, backend=None):
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.command == "pick":
+        if args.answers and not (args.model_id and args.run_id):
+            parser.error("pick --answers requires --model-id and --run-id")
+        if args.decider == "jev" and not args.run_id:
+            parser.error("pick --decider jev requires --run-id")
+        if (args.model_id and not args.answers) or (args.jev_dir and args.decider != "jev"):
+            parser.error("pick --model-id is for --answers; --jev-dir is for --decider jev")
     workspace = C.resolve_workspace(args.workspace)
     if args.command == "questions":
         return cmd_questions(args, workspace)

@@ -630,7 +630,8 @@ def _recorded_second_proposals(workspace, relative, approved_sha, *, image, obje
 
 def build_parser():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", nargs="?", choices=("questions", "attest-no-jev-account", "revoke-no-jev-account"))
+    parser.add_argument("command", nargs="?", choices=("questions", "attest-host-model", "revoke-host-model",
+                                                      "attest-no-jev-account", "revoke-no-jev-account"))
     parser.add_argument("--workspace", type=Path, default=Path.cwd())
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--image", help="Workspace-relative PNG or baseline JPEG")
@@ -645,7 +646,7 @@ def build_parser():
     parser.add_argument("--decider", choices=("model", "jev"), default="model",
                         help="Local host-model questions (default), or explicitly consented pinned Jev")
     parser.add_argument("--no-jev-account", action="store_true",
-                        help="Explicit user-attested primary host-model routing; never inferred from missing login")
+                        help="Legacy account-absence mode; not needed for default host-model routing or textured review")
     parser.add_argument("--model-answers", help="Workspace-relative img2.route-model-answers JSON")
     parser.add_argument("--model-id", help="Host model identity; default host-agent is a logical selector, not a provider claim")
     parser.add_argument("--token-budget", type=int,
@@ -653,7 +654,7 @@ def build_parser():
     parser.add_argument("--require-enforceable-spend-cap", action="store_true",
                         help="Refuse host routing if a hard host-spend cap is required (core cannot enforce one)")
     parser.add_argument("--purpose", action="append", choices=tuple(GROUPS),
-                        help="Explicitly consent each no-account decision purpose (repeatable; attestation only)")
+                        help="Explicitly consent each host-model decision purpose (repeatable; attestation only)")
     parser.add_argument("--expires-in", type=int, default=1800, help="Attestation lifetime in seconds, at most 3600")
     parser.add_argument("--accept-image-disclosure", action="store_true", help="Accept the printed host-model disclosure")
     parser.add_argument("--create-children", action="store_true",
@@ -744,22 +745,30 @@ def main(argv=None):
     if args.decider == "jev" and args.no_jev_account:
         parser.error("--decider jev conflicts with --no-jev-account")
     host_model = args.decider == "model" and not args.no_jev_account
-    if args.command in {"attest-no-jev-account", "revoke-no-jev-account"}:
-        revoke = args.command == "revoke-no-jev-account"
+    if args.command in {"attest-host-model", "revoke-host-model", "attest-no-jev-account", "revoke-no-jev-account"}:
+        revoke = args.command.startswith("revoke-")
+        legacy = args.command.endswith("-no-jev-account")
+        if args.decider == "jev":
+            parser.error("host attestation conflicts with --decider jev")
         if not revoke and (not args.image or not args.model_id or args.token_budget is None
                            or not args.accept_image_disclosure or not args.purpose):
             parser.error("attestation requires --image, --model-id, --token-budget, --purpose and --accept-image-disclosure")
         try:
             record = attest(args.workspace, args.run_id, model_id=args.model_id,
                             images=[args.image] if args.image else [], token_budget=args.token_budget,
-                            purposes=args.purpose, ttl=args.expires_in, revoke=revoke)
+                            purposes=args.purpose, ttl=args.expires_in, revoke=revoke, legacy_no_account=legacy)
             print(json.dumps({"kind": "img2.route-attestation", "version": 1,
                               "status": "revoked" if revoke else "attested",
                               "attestationId": record["attestationId"], "expiresAt": record["expiresAt"],
                               "decider": "model:" + record["modelId"], "presentedAsJev": False}, sort_keys=True))
             return 0
         except (DecisionError, OSError) as error:
-            output = _output(reason=getattr(error, "reason_code", "attestation-storage-error"))
+            reason = getattr(error, "reason_code", "attestation-storage-error")
+            output = _output(reason=reason)
+            if not legacy:
+                output["reasonCode"] = reason.removeprefix("no-jev-account-")
+                if "requestedCommand" in output:
+                    output["requestedCommand"] = "python3 forge/route.py attest-host-model"
             if getattr(error, "reason_code", None) == "user-attestation-required":
                 output["message"] = str(error) + ". Run this command personally in a terminal; the confirmation phrase is read from /dev/tty."
             print(json.dumps(output, sort_keys=True))

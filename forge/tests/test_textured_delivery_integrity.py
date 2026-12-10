@@ -58,7 +58,6 @@ class DeliveryIntegrityTests(unittest.TestCase):
         import likeness
         from types import SimpleNamespace
         from decision_control import DecisionError
-        import route_no_account
         directory, reference, _ = pipeline(self.workspace)
         (directory / "likeness.json").unlink()
         questions = likeness.build_questions("generic")
@@ -68,8 +67,7 @@ class DeliveryIntegrityTests(unittest.TestCase):
         C.write_json(answer_path, answers)
         args = SimpleNamespace(model_id="fixture", gen=1, kind="generic", view="front", feature=[],
             answers=str(answer_path), run_id="unattested", reference=str(reference))
-        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, {"IMG2_HOME": str(Path(home).resolve())}), \
-                patch.object(route_no_account, "credential_status", return_value="credential-missing"):
+        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, {"IMG2_HOME": str(Path(home).resolve())}):
             with self.assertRaises((DecisionError, C.TexturedError)):
                 likeness.cmd_record_model(args, self.workspace)
         self.assertFalse((directory / "likeness.json").exists())

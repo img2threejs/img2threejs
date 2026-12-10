@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Side-by-side [reference | render] sheets that obey the Jev image limits (each side 280..1568 px).
+"""Side-by-side [reference | render] sheets sized for both supported deciders (280..1568 px).
 
 Panels are letterboxed (aspect preserved, never stretched) onto a flat grey canvas. Two panels is the
 likeness sheet; ``--panel`` may repeat for the N-way candidate pick sheet (reference first). Uses the
@@ -41,7 +41,7 @@ def layout(panel_count, aspect, max_side=JEV_MAX_SIDE, min_side=JEV_MIN_SIDE):
     if width * panel_count < min_side or height < min_side:
         raise C.TexturedError(f"cannot lay out {panel_count} panels of aspect {aspect:.3f} within {min_side}..{max_side} px")
     if width * panel_count > max_side or height > max_side:
-        raise C.TexturedError("layout exceeds the Jev image limits")
+        raise C.TexturedError("layout exceeds the comparison image limits")
     return width, height
 
 
@@ -89,7 +89,7 @@ def compose(panels, out, aspect=None):
 
 
 def build_parser():
-    parser = argparse.ArgumentParser(description="Compose a [reference | render] sheet within the Jev image limits")
+    parser = argparse.ArgumentParser(description="Compose a [reference | render] sheet within the comparison image limits")
     parser.add_argument("--workspace", default=".")
     parser.add_argument("--gen", type=int, help="gen-N: reference | gen-N/renders/<view>.png -> gen-N/sheet-<view>.png")
     parser.add_argument("--reference", help="reference image (png/jpg)")
