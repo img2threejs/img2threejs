@@ -87,6 +87,11 @@ or stop. Delivery: GLB, renders, sheet and report under `.img2threejs/textured/f
 `--profile textured --domain animated-character` adds the installed plugin's rig rows; `character`
 adds none. See [the textured checklist](docs/TEXTURED.md).
 
+For a video or image-sequence reference, or any request to mirror motion, reflections, or morphing
+frame by frame, MUST read `skills/reconstruct-reference-motion/SKILL.md` before image analysis and
+validate its motion manifest before implementation. That companion adds temporal evidence; it does
+not bypass this skill's state, build-pass, or visual-review gates.
+
 ## Core Promise
 
 Procedural opt-in: sculpt from a photo, in order — never one-shot a mesh:
