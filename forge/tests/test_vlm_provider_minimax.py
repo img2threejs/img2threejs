@@ -36,7 +36,7 @@ def _response(content: str) -> dict:
 
 def _good_scores(claimed: str = "cup") -> dict:
     return {"objectness": 0.9, "semantic": 0.88, "structural": 0.86,
-            "specular": 0.85, "claimedClass": claimed}
+            "specular": 0.85, "claimedClass": claimed, "matchesTarget": True}
 
 
 class MiniMaxConfigTest(unittest.TestCase):
@@ -104,9 +104,10 @@ class ParseSampleTest(unittest.TestCase):
         self.assertEqual(sample["claimedClass"], "cup")
 
     def test_nested_criteria_and_snake_case_class(self):
-        payload = {"criteria": {c: 0.7 for c in CRITERIA}, "claimed_class": "spoon"}
+        payload = {"criteria": {c: 0.7 for c in CRITERIA}, "claimed_class": "spoon", "matchesTarget": False}
         sample = parse_sample(_response(json.dumps(payload)))
         self.assertEqual(sample["claimedClass"], "spoon")
+        self.assertIs(sample["matchesTarget"], False)
         self.assertAlmostEqual(sample["objectness"], 0.7)
 
     def test_scores_are_clamped(self):
@@ -125,6 +126,11 @@ class ParseSampleTest(unittest.TestCase):
         for raw in (None, "", "   ", 1, ["cup"]):
             with self.subTest(raw=raw), self.assertRaisesRegex(MiniMaxSamplerError, "claimedClass"):
                 parse_sample(_response(json.dumps({**_good_scores(), "claimedClass": raw})))
+
+    def test_requires_boolean_target_judgment(self):
+        for invalid in (None, "false", 0, 1, []):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(MiniMaxSamplerError, "matchesTarget"):
+                parse_sample(_response(json.dumps({**_good_scores(), "matchesTarget": invalid})))
 
     def test_tolerates_json_fence(self):
         fenced = "```json\n" + json.dumps(_good_scores()) + "\n```"
@@ -162,10 +168,10 @@ class EncodeImageTest(unittest.TestCase):
 
 
 class MakeSamplerTest(unittest.TestCase):
-    def run_live_cli(self, target, measured, observed):
+    def run_live_cli(self, target, measured, observed, *votes):
         from vlm_gate import main
 
-        scores = {**{key: 0.9 for key in CRITERIA}, "claimedClass": observed}
+        responses = [_response(json.dumps({**_good_scores(observed), "matchesTarget": vote})) for vote in votes]
         with tempfile.TemporaryDirectory() as tmp:
             eye = Path(tmp) / "eye.json"
             eye.write_text('{"verdict":"pass"}', encoding="utf-8")
@@ -173,10 +179,10 @@ class MakeSamplerTest(unittest.TestCase):
             render.write_bytes(b"sample image")
             output = StringIO()
             with patch.dict("os.environ", {"MINIMAX_API_KEY": "example"}), patch(
-                "vlm_provider_minimax._http_transport", return_value=_response(json.dumps(scores))
+                "vlm_provider_minimax._http_transport", side_effect=responses
             ) as send, redirect_stdout(output):
                 argv = ["--eye", str(eye), "--image", str(render), "--provider", "minimax",
-                               "--model", "MiniMax-M4", "--max-tokens", "4096", "--n-samples", "1",
+                               "--model", "MiniMax-M4", "--max-tokens", "4096", "--n-samples", str(len(votes)),
                                "--target-class", target, "--json"]
                 if measured is not None:
                     argv.extend(["--geometry-class", measured])
@@ -184,7 +190,7 @@ class MakeSamplerTest(unittest.TestCase):
         return status, json.loads(output.getvalue()), send
 
     def test_cli_sends_m4_image_and_output_budget(self):
-        status, result, send = self.run_live_cli("cup", "cup", "cup")
+        status, result, send = self.run_live_cli("cup", "cup", "cup", True)
         self.assertEqual(status, 0)
         self.assertEqual(result["verdict"], "pass")
         send.assert_called_once()
@@ -197,19 +203,33 @@ class MakeSamplerTest(unittest.TestCase):
 
     def test_cli_checks_target_observation_and_geometry_independently(self):
         cases = [
-            ("bowl", "cup", "uncertain", "probe"),
-            ("bowl", "bowl", "withhold", "refine-spec"),
-            (None, "bowl", "withhold", "refine-spec"),
-            (None, "cup", "pass", "continue"),
+            ("bowl", "cup", True, "uncertain", "probe"),
+            ("bowl", "bowl", False, "withhold", "refine-spec"),
+            (None, "bowl", False, "withhold", "refine-spec"),
+            (None, "cup", True, "pass", "continue"),
         ]
-        for measured, observed, verdict, action in cases:
+        for measured, observed, vote, verdict, action in cases:
             with self.subTest(measured=measured, observed=observed):
-                status, result, send = self.run_live_cli("cup", measured, observed)
+                status, result, send = self.run_live_cli("cup", measured, observed, vote)
                 self.assertEqual(status, 0 if verdict == "pass" else 1)
                 self.assertEqual((result["verdict"], result["action"]), (verdict, action))
                 prompt = json.loads(send.call_args.args[2])["messages"][-1]["content"][0]["text"]
                 self.assertIn("intended class 'cup'", prompt)
                 self.assertNotIn("bowl", prompt)
+
+    def test_equivalent_names_can_pass_without_overriding_measured_geometry(self):
+        for measured, verdict in ((None, "pass"), ("mug", "pass"), ("bowl", "uncertain")):
+            with self.subTest(measured=measured):
+                _, result, send = self.run_live_cli("coffee mug", measured, "mug", True)
+                self.assertEqual(result["verdict"], verdict)
+                prompt = json.loads(send.call_args.args[2])["messages"][-1]["content"][0]["text"]
+                self.assertIn("matchesTarget", prompt)
+                self.assertIn("equivalent labels", prompt)
+
+    def test_inconsistent_target_votes_request_a_probe(self):
+        status, result, _ = self.run_live_cli("coffee mug", None, "mug", True, False, True)
+        self.assertEqual(status, 1)
+        self.assertEqual((result["verdict"], result["action"]), ("uncertain", "probe"))
 
     def test_offline_geometry_remains_independent_of_the_live_target(self):
         from vlm_gate import main

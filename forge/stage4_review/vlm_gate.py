@@ -139,12 +139,20 @@ def gate(
             "reason": f"VLM claimed {agg.get('claimedClass')!r} contradicts geometry {geometry_class!r}",
         }
 
-    if target_class and not evidence_consistent(agg.get("claimedClass"), target_class):
-        return {
-            "verdict": "withhold", "action": "refine-spec", "ranVlm": True,
-            "criteria": calibrated, "claimedClass": agg.get("claimedClass"),
-            "reason": f"VLM observed {agg.get('claimedClass')!r} instead of the intended {target_class!r}",
-        }
+    if target_class:
+        matches = [sample.get("matchesTarget") for sample in samples]
+        if all(match is False for match in matches):
+            return {
+                "verdict": "withhold", "action": "refine-spec", "ranVlm": True,
+                "criteria": calibrated, "claimedClass": agg.get("claimedClass"),
+                "reason": f"VLM samples do not recognize the intended {target_class!r}",
+            }
+        if not all(match is True for match in matches):
+            return {
+                "verdict": "uncertain", "action": "probe", "ranVlm": True,
+                "criteria": calibrated, "claimedClass": agg.get("claimedClass"),
+                "reason": f"VLM samples do not agree on a match for {target_class!r}",
+            }
 
     below = {c: v for c, v in calibrated.items() if v < criteria_min}
     if not below:

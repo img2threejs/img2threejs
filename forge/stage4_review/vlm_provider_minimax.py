@@ -5,7 +5,7 @@
 that, given a sample index, returns one per-criterion opinion dict:
 
     {"objectness": float, "semantic": float, "structural": float, "specular": float,
-     "claimedClass": str}
+     "claimedClass": str, "matchesTarget": bool}
 
 Until now the only sampler shipped was offline sample replay (`vlm_gate --samples`). This
 module supplies the real thing: it looks at the render with a MiniMax vision-language model,
@@ -156,8 +156,10 @@ def build_user_prompt(target_class: str | None = None) -> str:
         f"Evaluate the rendered object against the intended class {target!r}.\n"
         f"{CRITERIA_RUBRIC}\n"
         'Respond with ONLY a JSON object with keys "objectness", "semantic", "structural", '
-        '"specular", and "claimedClass". Report the class you actually see, even if it differs '
-        'from the target. No prose, no markdown fences.'
+        '"specular", "claimedClass", and "matchesTarget". Report the class you actually see. '
+        'Set "matchesTarget" to the JSON boolean true when the observed object is an instance '
+        'of the intended class, including when equivalent labels describe it, and false otherwise. '
+        'No prose, no markdown fences.'
     )
 
 
@@ -245,6 +247,10 @@ def parse_sample(response: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(claimed, str) or not claimed.strip():
         raise MiniMaxSamplerError("model reply requires a nonempty claimedClass")
     sample["claimedClass"] = claimed.strip()
+    match = parsed.get("matchesTarget")
+    if not isinstance(match, bool):
+        raise MiniMaxSamplerError("model reply requires a boolean matchesTarget")
+    sample["matchesTarget"] = match
     return sample
 
 
