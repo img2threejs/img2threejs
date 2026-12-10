@@ -44,12 +44,14 @@ def accepted_generation(workspace, state_path, explicit):
 def collect(workspace, generation):
     directory = C.gen_dir(workspace, generation)
     needed = {"generate": directory / "generate.json", "normalize": directory / "normalize.json",
-              "render": directory / "render.json", "likeness": directory / "likeness.json",
+              "render": directory / "render.json", "likeness": chain.likeness_path(workspace, generation),
               "inspect": directory / "inspect.json", "glb": directory / "normalized.glb"}
     missing = [name for name, path in needed.items() if not path.is_file()]
     if missing:
         raise C.TexturedError(f"generation {generation} is incomplete: missing {', '.join(missing)}")
-    return directory, {name: (C.read_json(path) if path.suffix == ".json" else path) for name, path in needed.items()}
+    parts = {name: (C.read_json(path) if path.suffix == ".json" else path) for name, path in needed.items()}
+    parts["likenessPath"] = needed["likeness"]
+    return directory, parts
 
 
 def credits_total(workspace):
@@ -179,9 +181,8 @@ def main(argv):
         copy(reference, f"reference{reference.suffix.lower()}")
         for name in ("generate", "inspect", "normalize", "render"):
             copy(directory / f"{name}.json", f"{name}.json")
-        likeness = directory / "likeness.json"
-        shutil.copy2(likeness, stage / likeness.name)
-        if C.sha256_file(stage / likeness.name) != accepted["likenessSha256"]:
+        shutil.copy2(parts["likenessPath"], stage / "likeness.json")
+        if C.sha256_file(stage / "likeness.json") != accepted["likenessSha256"]:
             raise C.TexturedError("accepted likeness changed while copying")
         names += ["likeness.json", "REPORT.md"]
         write_report(stage, workspace, generation, parts, args.reference, {"glb": "model.glb", "list": names})

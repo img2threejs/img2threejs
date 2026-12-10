@@ -28,7 +28,7 @@ TIE_MARGIN = 0.15  # Jev run-to-run noise measured on the vesper run
 
 
 def load_likeness(workspace, generation):
-    path = C.gen_dir(workspace, generation) / "likeness.json"
+    path = chain.likeness_path(workspace, generation)
     return C.read_json(path) if path.is_file() else None
 
 
@@ -75,7 +75,7 @@ def decide(workspace, state, accept_mean=DEFAULT_ACCEPT_MEAN):
         raise C.TexturedError("generation cap is not bound in an existing receipt; reconcile legacy receipts before deciding")
     cap = min([block["maxGenerations"], *limits])
     remaining = max(generation, len(attempts)) < cap
-    evidence = [C.workspace_relative(workspace, C.gen_dir(workspace, generation) / "likeness.json")]
+    evidence = [C.workspace_relative(workspace, chain.likeness_path(workspace, generation))]
     decider = record["decider"]
     if remaining and passes(summary, accept_mean):
         return "accept", generation, f"verdict {verdict}, mean {mean}, no flagged defect ({decider})", evidence
@@ -85,11 +85,11 @@ def decide(workspace, state, accept_mean=DEFAULT_ACCEPT_MEAN):
     best, basis = best_generation(workspace, range(1, generation + 1), chain.current_pick(workspace),
                                   accept_mean=accept_mean)
     if best is None:
-        evidence = [C.workspace_relative(workspace, C.gen_dir(workspace, g) / "likeness.json")
+        evidence = [C.workspace_relative(workspace, chain.likeness_path(workspace, g))
                     for g in range(1, generation + 1) if load_likeness(workspace, g) is not None]
         return "stop", generation, "generation cap reached; no candidate passed likeness review", evidence
     if best != generation:
-        evidence.append(C.workspace_relative(workspace, C.gen_dir(workspace, best) / "likeness.json"))
+        evidence.append(C.workspace_relative(workspace, chain.likeness_path(workspace, best)))
     return "accept", best, f"generation cap reached; best passing generation {best} by {basis}", evidence
 
 
@@ -114,6 +114,9 @@ def main(argv):
             if load_likeness(workspace, generation) is not None:
                 validated[generation] = chain.judged(workspace, generation)
         outcome, chosen, reason, evidence = decide(workspace, state, args.accept_mean)
+        if any(C.sha256_file(chain.likeness_path(workspace, generation)) != binding["likenessSha256"]
+               for generation, binding in validated.items()):
+            raise C.TexturedError("likeness changed during the decision; rerun decide.py")
         description = f"decide: {outcome} (generation {chosen}): {reason}"
         if args.dry_run:
             print(description)

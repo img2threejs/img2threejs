@@ -93,9 +93,10 @@ the same OS user. Core makes no model call, cannot measure host spending, and ca
 the named model. Receipts say `model:<id>` and `presentedAsJev: false`. Host scores are opinions,
 not independent measurements or comparable Jev scores. After expiry or revocation, a fresh user
 attestation for the same run enables an explicit `record-model-answers --re-review` of the unchanged
-pipeline. Submit fresh answers; the prior host record remains archived, and Jev verdicts cannot be
-replaced. If a decision was already recorded, reopen it with `state.py mark decide --status pending`
-before rerunning `decide.py`. Delivery never uses the old acceptance for a refreshed review.
+pipeline and questions. Submit fresh answers; prior verdict files and decision history stay intact,
+and Jev verdicts cannot be replaced. If a decision was already recorded, reopen it with
+`state.py mark decide --status pending` before rerunning `decide.py`. A new decision reopens delivery
+and its dependent rig checks. The old package stays on disk until a new delivery succeeds.
 
 For a head-to-head comparison, run `likeness.py pick --workspace WS --gens 1,2 --reference ref.png`
 to prepare an ordered comparison sheet and a typed question. Answer the same question under the live

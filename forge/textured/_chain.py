@@ -2,6 +2,7 @@
 import hashlib
 import json
 from pathlib import Path
+import re
 import unicodedata
 import _common as C
 
@@ -116,10 +117,25 @@ def model_authority(workspace, run_id, reference, model_id, generation, bindings
         raise C.TexturedError(f"host-model authority refused: {reason}; see route.py attest-host-model") from None
 
 
+def likeness_path(workspace, generation):
+    """Resolve the active version without modifying historical decision evidence paths."""
+    directory = C.gen_dir(workspace, generation)
+    pointer = directory / "likeness-current.json"
+    if not pointer.exists() and not pointer.is_symlink():
+        return directory / "likeness.json"
+    value = C.read_json(_file(directory, pointer))
+    digest = value.get("sha256") if isinstance(value, dict) else None
+    _require(isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest), "invalid likeness version pointer")
+    return _file(directory, directory / f"likeness-{digest}.json")
+
+
 def judged(workspace, generation):
-    path = _file(C.gen_dir(workspace, generation), C.gen_dir(workspace, generation) / "likeness.json")
+    directory = C.gen_dir(workspace, generation)
+    path = _file(directory, likeness_path(workspace, generation))
     try:
         raw = path.read_bytes()
+        digest = hashlib.sha256(raw).hexdigest()
+        _require(path.name in {"likeness.json", f"likeness-{digest}.json"}, "likeness version bytes changed")
         record = json.loads(raw)
         _require(record["generation"] == generation, "likeness generation changed")
         relative = Path(record["sheet"]["path"])
@@ -139,7 +155,7 @@ def judged(workspace, generation):
             from jev_backend import MODEL
             _require(record["provider"] == "jev" and record["decider"] == MODEL and record["presentedAsJev"] is True,
                      "unrecognized likeness provider")
-        return {"generation": generation, "likenessSha256": hashlib.sha256(raw).hexdigest(), "bindings": current}
+        return {"generation": generation, "likenessSha256": digest, "bindings": current}
     except (KeyError, TypeError, ValueError, OSError) as error:
         raise C.TexturedError("likeness lacks a complete source binding; rerun likeness") from error
 

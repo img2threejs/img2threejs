@@ -338,7 +338,7 @@ def write_likeness(workspace, generation, kind, decider, provider, sheet, questi
                        "instructions": v["instructions"]} for k, v in questions.items()},
         answers=answers, summary=summary, bindings=bindings, **extra)
     if re_review:
-        replace_host_likeness(workspace, path, record)
+        activate_host_likeness(workspace, path.parent, record)
     else:
         fd, temporary = tempfile.mkstemp(prefix=".likeness-", dir=path.parent)
         os.close(fd)
@@ -354,12 +354,13 @@ def write_likeness(workspace, generation, kind, decider, provider, sheet, questi
     return record
 
 
-def replace_host_likeness(workspace, path, record):
-    """Archive exact prior bytes before activating a fresh review under a new user grant."""
-    lock = path.with_name(".likeness-re-review.lock")
+def activate_host_likeness(workspace, directory, record):
+    """Append a likeness and atomically select it, leaving all prior verdict paths intact."""
+    lock = directory / ".likeness-re-review.lock"
     fd = os.open(lock, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
+        path = chain.likeness_path(workspace, record["generation"])
         if path.is_symlink() or not path.is_file():
             raise C.TexturedError("--re-review requires an existing host-model likeness")
         previous = C.read_json(path)
@@ -371,19 +372,27 @@ def replace_host_likeness(workspace, path, record):
         if (not isinstance(prior_auth, dict) or not prior_auth.get("attestationId")
                 or prior_auth.get("runId") != live["runId"] or prior_auth["attestationId"] == live["attestationId"]):
             raise C.TexturedError("--re-review requires a different live attestation for the same run")
-        digest = C.sha256_file(path)
-        history = path.with_name(f"likeness-{digest}.history.json")
-        try:
-            os.link(path, history, follow_symlinks=False)
-        except FileExistsError:
-            if history.is_symlink() or C.sha256_file(history) != digest:
-                raise C.TexturedError("existing likeness archive does not match the current record") from None
+        previous_sha = C.sha256_file(path)
         bindings = record["bindings"]
         current_authority = chain.model_authority(workspace, live["runId"], bindings["reference"]["path"],
                                                  record["decider"][6:], record["generation"], bindings)
         if live != current_authority:
             raise C.TexturedError("model likeness authority changed during re-review")
-        C.write_json(path, {**record, "supersedesSha256": digest})
+        fd_version, temporary_name = tempfile.mkstemp(prefix=".likeness-", dir=directory)
+        os.close(fd_version)
+        temporary = Path(temporary_name)
+        try:
+            C.write_json(temporary, {**record, "supersedesSha256": previous_sha})
+            digest = C.sha256_file(temporary)
+            target = directory / f"likeness-{digest}.json"
+            try:
+                os.link(temporary, target)
+            except FileExistsError:
+                if target.is_symlink() or C.sha256_file(target) != digest:
+                    raise C.TexturedError("existing likeness version does not match the reviewed bytes") from None
+            C.write_json(directory / "likeness-current.json", {"sha256": digest})
+        finally:
+            temporary.unlink(missing_ok=True)
     finally:
         os.close(fd)
 

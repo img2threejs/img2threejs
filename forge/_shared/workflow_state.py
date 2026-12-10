@@ -270,6 +270,10 @@ def textured_apply_decision(
                              "evidence": list(evidence), "rows": deepcopy(rows)})
     block.pop("accepted", None)
     block.pop("acceptedBinding", None)
+    # A new decision invalidates the previously scheduled delivery and its dependent rig evidence.
+    for entry in state["checklist"]:
+        if entry["scope"] in {"final", "rig"}:
+            entry.update(status="pending", evidence=[], reason="")
     if outcome == "accept":
         block["accepted"] = generation if accepted_generation is None else accepted_generation
     elif outcome == "stop":

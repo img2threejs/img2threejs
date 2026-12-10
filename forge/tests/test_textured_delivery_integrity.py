@@ -49,6 +49,16 @@ class DeliveryIntegrityTests(unittest.TestCase):
         directory, reference, _ = pipeline(self.workspace)
         run_id = record_model(self, self.workspace)
         D.main(["--workspace", str(self.workspace)])
+        final = C.textured_root(self.workspace) / "final"
+        self.assertEqual(self.deliver(reference), 0)
+        state_path = self.workspace / ".img2threejs/state.json"
+        state = load_state(state_path)
+        state["checklist"].append({"id": "owned-rig-check", "scope": "rig", "status": "pending",
+                                  "command": "owned fixture", "evidence": [], "reason": ""})
+        mark_steps(state, ["deliver", "owned-rig-check"], status="done", evidence=["delivery.json"])
+        save_state(state_path, state)
+        self.assertEqual(state["currentStep"], "complete")
+        first_receipt = (final / "delivery.json").read_bytes()
         path = directory / "likeness.json"
         before = path.read_bytes()
         model_sha = C.sha256_file(directory / "normalized.glb")
@@ -61,20 +71,37 @@ class DeliveryIntegrityTests(unittest.TestCase):
         model_grant(self, self.workspace, reference)
         with self.assertRaisesRegex(C.TexturedError, "authority changed"):
             self.deliver(reference)
+        answers = C.read_json(self.workspace / "answers.json")
+        answers["overall"] = "same"
+        C.write_json(self.workspace / "answers.json", answers)
         self.assertEqual(likeness.main([*argv, "--re-review"]), 0)
         with self.assertRaises(C.TexturedError):
             self.deliver(reference)  # Previous acceptance cannot attest to the new likeness.
-        state_path = self.workspace / ".img2threejs/state.json"
+        self.assertEqual((final / "delivery.json").read_bytes(), first_receipt)
         state = load_state(state_path)
         mark_steps(state, ["decide"], status="pending")
         save_state(state_path, state)
         D.main(["--workspace", str(self.workspace)])
+        refreshed = load_state(state_path)
+        with self.subTest("delivery reopens"):
+            self.assertEqual(refreshed["currentStep"], "deliver")
+            rig = next(row for row in refreshed["checklist"] if row["id"] == "owned-rig-check")
+            self.assertEqual((rig["status"], rig["evidence"]), ("pending", []))
+        history = refreshed["textured"]["history"]
+        earlier, later = [self.workspace / row["evidence"][0] for row in history]
+        with self.subTest("historical verdict paths remain immutable"):
+            self.assertNotEqual(earlier, later)
+            self.assertEqual(earlier.read_bytes(), before)
+            self.assertEqual(C.read_json(later)["summary"]["overall"]["verdict"], "same")
         self.assertEqual(self.deliver(reference), 0)
-        self.assertEqual(C.sha256_file(C.textured_root(self.workspace) / "final/model.glb"), model_sha)
-        (archived,) = directory.glob("likeness-*.history.json")
-        self.assertEqual(archived.read_bytes(), before)
+        self.assertEqual(C.sha256_file(final / "model.glb"), model_sha)
+        self.assertEqual((final / "likeness.json").read_bytes(), later.read_bytes())
+        self.assertNotEqual((final / "delivery.json").read_bytes(), first_receipt)
         with self.assertRaisesRegex(C.TexturedError, "different live attestation"):
             likeness.main([*argv, "--re-review"])
+        later.write_bytes(later.read_bytes() + b"\n")
+        with self.assertRaisesRegex(C.TexturedError, "likeness version bytes changed"):
+            self.deliver(reference)
 
     def test_stricter_cap_decision_revokes_the_previous_delivery_authority(self):
         from workflow_state import load_state, mark_steps, save_state
