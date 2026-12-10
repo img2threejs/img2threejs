@@ -34,6 +34,22 @@ jobs:
           node-version: ${{ matrix.node-version }}
       - run: npm test
       - run: npm run package:check
+  mesh-export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - run: npm install --ignore-scripts --no-package-lock
+      - run: npx --no-install playwright-core install --with-deps --only-shell chromium
+      - run: npm run test:mesh-export
   cs2-contract:
     runs-on: ubuntu-latest
     timeout-minutes: 10
