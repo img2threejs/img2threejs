@@ -135,6 +135,14 @@ because a single quad across a joint leaves no vertex at the pivot and the joint
 (`emit_rig.py:399` derives the same floor), the second because a tapering cone only welds
 cleanly at 1. `validate_tier()` raises rather than letting a tier violate either.
 
+Boxes are read from the shape instead of from the table. A box's faces are flat, so extra
+segments only subdivide coplanar quads that shade identically: `edgeTreatment.type: 'none'`
+emits 1x1x1, a `bevel`/`chamfer`/`rounded` edge emits that object's own `segments`, still
+capped by the tier's `BOX_SEGMENTS` (1 / 4 / 12), and a box that says nothing about edges
+keeps the tier count so `performanceBudget` still reaches it. Under `hero`, a flat box used
+to cost 1,728 triangles for a silhouette that needs 12, and on a hard-surface subject the
+boxes were the dominant term in the budget.
+
 When a tier is not precise enough — an SDF's grid is quantised, so it can only get near a
 number — decimate that component:
 
