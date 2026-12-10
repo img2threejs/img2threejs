@@ -12,11 +12,19 @@
   },
   "scripts": {
     "test": "node --test bin/img2threejs.mjs-test.mjs",
+    "test:mesh-export": "node --test tests/mesh-export.test.mjs",
     "package:check": "npm pack --dry-run"
   },
   "files": [
-    "bin/img2threejs.mjs"
+    "bin/img2threejs.mjs",
+    "runtime/scripts/export_mesh_geometry.mjs",
+    "runtime/scripts/export_mesh_buffers.mjs",
+    "runtime/scripts/mesh_export.mjs"
   ],
+  "devDependencies": {
+    "playwright-core": "1.57.0",
+    "three": "0.186.1"
+  },
   "keywords": [
     "img2threejs",
     "threejs",
