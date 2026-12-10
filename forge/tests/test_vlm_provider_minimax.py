@@ -34,7 +34,7 @@ def _response(content: str) -> dict:
     return {"choices": [{"message": {"content": content}}]}
 
 
-def _good_scores(claimed: str = "knife") -> dict:
+def _good_scores(claimed: str = "cup") -> dict:
     return {"objectness": 0.9, "semantic": 0.88, "structural": 0.86,
             "specular": 0.85, "claimedClass": claimed}
 
@@ -81,7 +81,7 @@ class ConfigFromEnvTest(unittest.TestCase):
 class BuildRequestTest(unittest.TestCase):
     def test_request_shape(self):
         cfg = MiniMaxConfig(api_key="secret-key", region="global_en", model="MiniMax-M3")
-        url, headers, body = build_request(cfg, "data:image/png;base64,AAAA", geometry_class="knife")
+        url, headers, body = build_request(cfg, "data:image/png;base64,AAAA", geometry_class="cup")
         self.assertEqual(url, "https://api.minimax.io/v1/chat/completions")
         self.assertEqual(headers["Authorization"], "Bearer secret-key")
         self.assertEqual(headers["Content-Type"], "application/json")
@@ -101,7 +101,7 @@ class ParseSampleTest(unittest.TestCase):
         sample = parse_sample(_response(json.dumps(_good_scores())))
         for crit in CRITERIA:
             self.assertIn(crit, sample)
-        self.assertEqual(sample["claimedClass"], "knife")
+        self.assertEqual(sample["claimedClass"], "cup")
 
     def test_nested_criteria_and_snake_case_class(self):
         payload = {"criteria": {c: 0.7 for c in CRITERIA}, "claimed_class": "spoon"}
@@ -110,16 +110,26 @@ class ParseSampleTest(unittest.TestCase):
         self.assertAlmostEqual(sample["objectness"], 0.7)
 
     def test_scores_are_clamped(self):
-        payload = {c: 5.0 for c in CRITERIA}
+        payload = {**_good_scores(), **{c: 5.0 for c in CRITERIA}}
         payload["structural"] = -3.0
         sample = parse_sample(_response(json.dumps(payload)))
         self.assertEqual(sample["objectness"], 1.0)
         self.assertEqual(sample["structural"], 0.0)
 
+    def test_rejects_nonfinite_scores(self):
+        for raw in ("NaN", "Infinity", "-Infinity", "1e400"):
+            with self.subTest(raw=raw), self.assertRaisesRegex(MiniMaxSamplerError, "not finite"):
+                parse_sample(_response(json.dumps({**_good_scores(), "semantic": raw})))
+
+    def test_requires_observed_class(self):
+        for raw in (None, "", "   ", 1, ["cup"]):
+            with self.subTest(raw=raw), self.assertRaisesRegex(MiniMaxSamplerError, "claimedClass"):
+                parse_sample(_response(json.dumps({**_good_scores(), "claimedClass": raw})))
+
     def test_tolerates_json_fence(self):
         fenced = "```json\n" + json.dumps(_good_scores()) + "\n```"
         sample = parse_sample(_response(fenced))
-        self.assertEqual(sample["claimedClass"], "knife")
+        self.assertEqual(sample["claimedClass"], "cup")
 
     def test_missing_criterion_raises(self):
         payload = _good_scores()
@@ -178,6 +188,27 @@ class MakeSamplerTest(unittest.TestCase):
         self.assertEqual(payload["max_tokens"], 4096)
         self.assertEqual(payload["messages"][-1]["content"][1]["type"], "image_url")
 
+    def test_live_semantic_score_requires_a_target(self):
+        config = MiniMaxConfig(api_key="example", model="MiniMax-M4")
+        for target in (None, "   "):
+            with self.subTest(target=target), self.assertRaisesRegex(MiniMaxSamplerError, "geometry-class"):
+                build_request(config, "data:image/png;base64,AAAA", target)
+        _, _, body = build_request(config, "data:image/png;base64,AAAA", "cup")
+        self.assertIn("intended class 'cup'", json.loads(body)["messages"][-1]["content"][0]["text"])
+
+    def test_hard_rejection_does_not_initialize_provider(self):
+        from vlm_gate import main
+
+        with tempfile.TemporaryDirectory() as tmp:
+            eye = Path(tmp) / "eye.json"
+            eye.write_text('{"hardGateFailures":["empty render"]}', encoding="utf-8")
+            output = StringIO()
+            with patch("vlm_provider_minimax.config_from_env") as config, redirect_stdout(output):
+                status = main(["--eye", str(eye), "--provider", "minimax", "--model", "MiniMax-M4", "--json"])
+        self.assertEqual(status, 1)
+        self.assertEqual(json.loads(output.getvalue())["ranVlm"], False)
+        self.assertEqual(json.loads(output.getvalue())["verdict"], "reject")
+        config.assert_not_called()
 
     def test_sampler_uses_injected_transport(self):
         calls = {"n": 0, "url": None, "headers": None}
@@ -192,14 +223,14 @@ class MakeSamplerTest(unittest.TestCase):
             img = Path(tmp) / "render.png"
             img.write_bytes(b"fake-image-bytes")
             cfg = MiniMaxConfig(api_key="secret-key", region="global_en")
-            sampler = make_sampler(cfg, img, geometry_class="knife", transport=fake_transport)
+            sampler = make_sampler(cfg, img, geometry_class="cup", transport=fake_transport)
             first = sampler(0)
             second = sampler(1)
 
         self.assertEqual(calls["n"], 2, "each draw performs one call for self-consistency")
         self.assertEqual(calls["url"], "https://api.minimax.io/v1/chat/completions")
         self.assertEqual(calls["headers"]["Authorization"], "Bearer secret-key")
-        self.assertEqual(first["claimedClass"], "knife")
+        self.assertEqual(first["claimedClass"], "cup")
         self.assertEqual(second["objectness"], 0.9)
 
 

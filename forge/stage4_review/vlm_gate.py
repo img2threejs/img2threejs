@@ -174,7 +174,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--model", default=None, help="override the provider's default model")
     parser.add_argument("--max-tokens", type=int, help="maximum output tokens per provider sample, including reasoning")
     parser.add_argument("--n-samples", type=int, default=3, help="provider self-consistency samples")
-    parser.add_argument("--geometry-class", default=None)
+    parser.add_argument("--geometry-class", default=None, help="intended object class for live sampling")
     parser.add_argument("--criteria-min", type=float, default=DEFAULT_CRITERIA_MIN)
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
@@ -182,7 +182,7 @@ def main(argv: list[str]) -> int:
         eye = json.loads(args.eye.read_text(encoding="utf-8"))
         sampler = None
         n_samples = args.n_samples
-        if args.provider == "minimax":
+        if args.provider == "minimax" and not eye.get("hardGateFailures"):
             if not args.image:
                 raise ValueError("--provider minimax requires --image")
             # Lazy import: offline/test runs pay no import cost and need no provider config.
@@ -196,7 +196,7 @@ def main(argv: list[str]) -> int:
                 cfg_kwargs["max_tokens"] = args.max_tokens
             sampler = make_sampler(config_from_env(**cfg_kwargs), args.image,
                                    geometry_class=args.geometry_class)
-        elif args.samples:
+        elif args.samples and not args.provider:
             preloaded = json.loads(args.samples.read_text(encoding="utf-8"))
             if not isinstance(preloaded, list) or not preloaded:
                 raise ValueError("--samples must contain a non-empty JSON list")

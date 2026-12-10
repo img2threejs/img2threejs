@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import mimetypes
 import os
 import time
@@ -148,18 +149,16 @@ def encode_image_data_url(image_path: str | Path) -> str:
 
 
 def build_user_prompt(geometry_class: str | None = None) -> str:
-    prompt = (
-        "Evaluate the rendered object in the image.\n"
+    target = (geometry_class or "").strip()
+    if not target:
+        raise MiniMaxSamplerError("--geometry-class is required for a live semantic score")
+    return (
+        f"Evaluate the rendered object against the intended class {target!r}.\n"
         f"{CRITERIA_RUBRIC}\n"
         'Respond with ONLY a JSON object with keys "objectness", "semantic", "structural", '
-        '"specular", and "claimedClass". No prose, no markdown fences.'
+        '"specular", and "claimedClass". Report the class you actually see, even if it differs '
+        'from the target. No prose, no markdown fences.'
     )
-    if geometry_class:
-        prompt += (
-            f"\nThe deterministic geometry descriptor believes this is a {geometry_class!r}; "
-            'report what you actually see in "claimedClass" regardless.'
-        )
-    return prompt
 
 
 def build_request(
@@ -196,6 +195,8 @@ def _clamp_unit(value: Any) -> float:
         score = float(value)
     except (TypeError, ValueError) as exc:
         raise MiniMaxSamplerError(f"criterion score is not numeric: {value!r}") from exc
+    if not math.isfinite(score):
+        raise MiniMaxSamplerError(f"criterion score is not finite: {value!r}")
     return max(0.0, min(1.0, score))
 
 
@@ -241,8 +242,9 @@ def parse_sample(response: dict[str, Any]) -> dict[str, Any]:
             raise MiniMaxSamplerError(f"model reply is missing criterion {crit!r}")
         sample[crit] = _clamp_unit(scores[crit])
     claimed = parsed.get("claimedClass") or parsed.get("claimed_class") or parsed.get("class")
-    if claimed is not None:
-        sample["claimedClass"] = str(claimed).strip()
+    if not isinstance(claimed, str) or not claimed.strip():
+        raise MiniMaxSamplerError("model reply requires a nonempty claimedClass")
+    sample["claimedClass"] = claimed.strip()
     return sample
 
 

@@ -180,8 +180,8 @@ tests.
 | `_shared/pipeline_routing.py` | Fail-closed weapon/character routing; below `0.82` confidence it resolves to `request-input`. |
 | `_shared/workflow_state.py`, `state.py`, `next.py` | The resumable ordered checklist and the next-action reporter. |
 
-For a live M4 opinion on an existing render, set `MINIMAX_API_KEY` and run
-`python3 forge/stage4_review/vlm_gate.py --eye eye.json --provider minimax --image render.png --model MiniMax-M4 --max-tokens 4096 --json`.
+For a live M4 opinion on an existing cup render, set `MINIMAX_API_KEY` and run
+`python3 forge/stage4_review/vlm_gate.py --eye eye.json --provider minimax --image render.png --geometry-class cup --model MiniMax-M4 --max-tokens 4096 --json`.
 The per-sample output budget includes reasoning and the final score JSON.
 
 This table is a curated selection, not an inventory — `forge/` holds around ninety modules. The
