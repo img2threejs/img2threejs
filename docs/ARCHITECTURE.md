@@ -181,7 +181,8 @@ tests.
 | `_shared/workflow_state.py`, `state.py`, `next.py` | The resumable ordered checklist and the next-action reporter. |
 
 For a live M4 opinion on an existing cup render, set `MINIMAX_API_KEY` and run
-`python3 forge/stage4_review/vlm_gate.py --eye eye.json --provider minimax --image render.png --geometry-class cup --model MiniMax-M4 --max-tokens 4096 --json`.
+`python3 forge/stage4_review/vlm_gate.py --eye eye.json --provider minimax --image render.png --target-class cup --model MiniMax-M4 --max-tokens 4096 --json`.
+Provide the independently measured class via `--geometry-class` when available. Only the intended class is sent to the model. A conflict with measured geometry yields an uncertain verdict, and a model reporting the wrong class cannot confirm a pass.
 The per-sample output budget includes reasoning and the final score JSON.
 
 This table is a curated selection, not an inventory — `forge/` holds around ninety modules. The

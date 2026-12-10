@@ -81,7 +81,7 @@ class ConfigFromEnvTest(unittest.TestCase):
 class BuildRequestTest(unittest.TestCase):
     def test_request_shape(self):
         cfg = MiniMaxConfig(api_key="secret-key", region="global_en", model="MiniMax-M3")
-        url, headers, body = build_request(cfg, "data:image/png;base64,AAAA", geometry_class="cup")
+        url, headers, body = build_request(cfg, "data:image/png;base64,AAAA", target_class="cup")
         self.assertEqual(url, "https://api.minimax.io/v1/chat/completions")
         self.assertEqual(headers["Authorization"], "Bearer secret-key")
         self.assertEqual(headers["Content-Type"], "application/json")
@@ -162,10 +162,10 @@ class EncodeImageTest(unittest.TestCase):
 
 
 class MakeSamplerTest(unittest.TestCase):
-    def test_cli_sends_m4_image_and_output_budget(self):
+    def run_live_cli(self, target, measured, observed):
         from vlm_gate import main
 
-        scores = {**{key: 0.9 for key in CRITERIA}, "claimedClass": "cup"}
+        scores = {**{key: 0.9 for key in CRITERIA}, "claimedClass": observed}
         with tempfile.TemporaryDirectory() as tmp:
             eye = Path(tmp) / "eye.json"
             eye.write_text('{"verdict":"pass"}', encoding="utf-8")
@@ -175,11 +175,18 @@ class MakeSamplerTest(unittest.TestCase):
             with patch.dict("os.environ", {"MINIMAX_API_KEY": "example"}), patch(
                 "vlm_provider_minimax._http_transport", return_value=_response(json.dumps(scores))
             ) as send, redirect_stdout(output):
-                status = main(["--eye", str(eye), "--image", str(render), "--provider", "minimax",
+                argv = ["--eye", str(eye), "--image", str(render), "--provider", "minimax",
                                "--model", "MiniMax-M4", "--max-tokens", "4096", "--n-samples", "1",
-                               "--geometry-class", "cup", "--json"])
+                               "--target-class", target, "--json"]
+                if measured is not None:
+                    argv.extend(["--geometry-class", measured])
+                status = main(argv)
+        return status, json.loads(output.getvalue()), send
+
+    def test_cli_sends_m4_image_and_output_budget(self):
+        status, result, send = self.run_live_cli("cup", "cup", "cup")
         self.assertEqual(status, 0)
-        self.assertEqual(json.loads(output.getvalue())["verdict"], "pass")
+        self.assertEqual(result["verdict"], "pass")
         send.assert_called_once()
         url, _, body, _ = send.call_args.args
         self.assertEqual(url, "https://api.minimax.io/v1/chat/completions")
@@ -188,10 +195,41 @@ class MakeSamplerTest(unittest.TestCase):
         self.assertEqual(payload["max_tokens"], 4096)
         self.assertEqual(payload["messages"][-1]["content"][1]["type"], "image_url")
 
+    def test_cli_checks_target_observation_and_geometry_independently(self):
+        cases = [
+            ("bowl", "cup", "uncertain", "probe"),
+            ("bowl", "bowl", "withhold", "refine-spec"),
+            (None, "bowl", "withhold", "refine-spec"),
+            (None, "cup", "pass", "continue"),
+        ]
+        for measured, observed, verdict, action in cases:
+            with self.subTest(measured=measured, observed=observed):
+                status, result, send = self.run_live_cli("cup", measured, observed)
+                self.assertEqual(status, 0 if verdict == "pass" else 1)
+                self.assertEqual((result["verdict"], result["action"]), (verdict, action))
+                prompt = json.loads(send.call_args.args[2])["messages"][-1]["content"][0]["text"]
+                self.assertIn("intended class 'cup'", prompt)
+                self.assertNotIn("bowl", prompt)
+
+    def test_offline_geometry_remains_independent_of_the_live_target(self):
+        from vlm_gate import main
+
+        with tempfile.TemporaryDirectory() as tmp:
+            eye = Path(tmp) / "eye.json"
+            eye.write_text('{"verdict":"pass"}', encoding="utf-8")
+            samples = Path(tmp) / "samples.json"
+            samples.write_text(json.dumps([_good_scores("cup")]), encoding="utf-8")
+            output = StringIO()
+            with redirect_stdout(output):
+                status = main(["--eye", str(eye), "--samples", str(samples),
+                               "--geometry-class", "bowl", "--json"])
+        self.assertEqual(status, 1)
+        self.assertEqual(json.loads(output.getvalue())["verdict"], "uncertain")
+
     def test_live_semantic_score_requires_a_target(self):
         config = MiniMaxConfig(api_key="example", model="MiniMax-M4")
         for target in (None, "   "):
-            with self.subTest(target=target), self.assertRaisesRegex(MiniMaxSamplerError, "geometry-class"):
+            with self.subTest(target=target), self.assertRaisesRegex(MiniMaxSamplerError, "target-class"):
                 build_request(config, "data:image/png;base64,AAAA", target)
         _, _, body = build_request(config, "data:image/png;base64,AAAA", "cup")
         self.assertIn("intended class 'cup'", json.loads(body)["messages"][-1]["content"][0]["text"])
@@ -223,7 +261,7 @@ class MakeSamplerTest(unittest.TestCase):
             img = Path(tmp) / "render.png"
             img.write_bytes(b"fake-image-bytes")
             cfg = MiniMaxConfig(api_key="secret-key", region="global_en")
-            sampler = make_sampler(cfg, img, geometry_class="cup", transport=fake_transport)
+            sampler = make_sampler(cfg, img, target_class="cup", transport=fake_transport)
             first = sampler(0)
             second = sampler(1)
 

@@ -98,6 +98,7 @@ def gate(
     criteria_min: float = DEFAULT_CRITERIA_MIN,
     calibration: list[list[float]] | None = None,
     geometry_class: str | None = None,
+    target_class: str | None = None,
 ) -> dict[str, Any]:
     """Decide the final verdict given the deterministic Eye result + an (injected) VLM sampler."""
     hard_failures = eye_result.get("hardGateFailures") or []
@@ -138,6 +139,13 @@ def gate(
             "reason": f"VLM claimed {agg.get('claimedClass')!r} contradicts geometry {geometry_class!r}",
         }
 
+    if target_class and not evidence_consistent(agg.get("claimedClass"), target_class):
+        return {
+            "verdict": "withhold", "action": "refine-spec", "ranVlm": True,
+            "criteria": calibrated, "claimedClass": agg.get("claimedClass"),
+            "reason": f"VLM observed {agg.get('claimedClass')!r} instead of the intended {target_class!r}",
+        }
+
     below = {c: v for c, v in calibrated.items() if v < criteria_min}
     if not below:
         # All criteria satisfied. Confirm a pass, or RESCUE a soft near-threshold reject.
@@ -174,7 +182,8 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--model", default=None, help="override the provider's default model")
     parser.add_argument("--max-tokens", type=int, help="maximum output tokens per provider sample, including reasoning")
     parser.add_argument("--n-samples", type=int, default=3, help="provider self-consistency samples")
-    parser.add_argument("--geometry-class", default=None, help="intended object class for live sampling")
+    parser.add_argument("--target-class", help="intended object class used to score the live render")
+    parser.add_argument("--geometry-class", help="independently measured object class for the evidence check")
     parser.add_argument("--criteria-min", type=float, default=DEFAULT_CRITERIA_MIN)
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
@@ -195,7 +204,7 @@ def main(argv: list[str]) -> int:
                     raise ValueError("--max-tokens must be positive")
                 cfg_kwargs["max_tokens"] = args.max_tokens
             sampler = make_sampler(config_from_env(**cfg_kwargs), args.image,
-                                   geometry_class=args.geometry_class)
+                                   target_class=args.target_class)
         elif args.samples and not args.provider:
             preloaded = json.loads(args.samples.read_text(encoding="utf-8"))
             if not isinstance(preloaded, list) or not preloaded:
@@ -205,7 +214,8 @@ def main(argv: list[str]) -> int:
             sampler = lambda i: preloaded[i % len(preloaded)]  # noqa: E731
             n_samples = len(preloaded)
         result = gate(eye, sampler, n_samples=n_samples,
-                      criteria_min=args.criteria_min, geometry_class=args.geometry_class)
+                      criteria_min=args.criteria_min, geometry_class=args.geometry_class,
+                      target_class=args.target_class if args.provider else None)
     except Exception as exc:  # noqa: BLE001
         print(f"error: {exc}", file=sys.stderr)
         return 2

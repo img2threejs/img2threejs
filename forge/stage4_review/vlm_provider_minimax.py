@@ -148,10 +148,10 @@ def encode_image_data_url(image_path: str | Path) -> str:
     return f"data:{mime};base64,{encoded}"
 
 
-def build_user_prompt(geometry_class: str | None = None) -> str:
-    target = (geometry_class or "").strip()
+def build_user_prompt(target_class: str | None = None) -> str:
+    target = (target_class or "").strip()
     if not target:
-        raise MiniMaxSamplerError("--geometry-class is required for a live semantic score")
+        raise MiniMaxSamplerError("--target-class is required for a live semantic score")
     return (
         f"Evaluate the rendered object against the intended class {target!r}.\n"
         f"{CRITERIA_RUBRIC}\n"
@@ -164,7 +164,7 @@ def build_user_prompt(geometry_class: str | None = None) -> str:
 def build_request(
     config: MiniMaxConfig,
     image_data_url: str,
-    geometry_class: str | None = None,
+    target_class: str | None = None,
 ) -> tuple[str, dict[str, str], bytes]:
     """Construct the (url, headers, body) triple for one chat-completions call."""
     body = {
@@ -176,7 +176,7 @@ def build_request(
             {
                 "role": "user",
                 "content": [
-                    {"type": "text", "text": build_user_prompt(geometry_class)},
+                    {"type": "text", "text": build_user_prompt(target_class)},
                     {"type": "image_url", "image_url": {"url": image_data_url}},
                 ],
             },
@@ -275,7 +275,7 @@ def make_sampler(
     config: MiniMaxConfig,
     image_path: str | Path,
     *,
-    geometry_class: str | None = None,
+    target_class: str | None = None,
     transport: Transport | None = None,
 ) -> Callable[[int], dict]:
     """Build a `vlm_sampler(i)` callable suitable for `vlm_gate.gate`.
@@ -286,7 +286,7 @@ def make_sampler(
     """
     send: Transport = transport or _http_transport
     data_url = encode_image_data_url(image_path)
-    url, headers, body = build_request(config, data_url, geometry_class)
+    url, headers, body = build_request(config, data_url, target_class)
 
     def sampler(_index: int) -> dict:
         response = send(url, headers, body, config.timeout)
