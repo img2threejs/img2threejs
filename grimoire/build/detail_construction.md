@@ -6,12 +6,21 @@ part's method yourself; the user need not ask for a lathe, bevel or loft. Use on
 image and original local authoring, not another object's measurements, meshes or artwork. Explicit
 procedural work stays generator-free even when a provider is configured; Jev is not required.
 
+Two setup stops come before step 1. If the skill tree is read-only, the mandatory local spec search
+cannot write `.cache/spec-search/` and exits non-zero. With the user's permission, make a writable
+copy of the same commit in another allowed directory and run later commands from it, with the same
+reference, project, profile, search and evidence; never edit the original tree, change selectors,
+unlock files or ignore the failure. If reference admission refuses the photo, for example on
+foreground coverage, review the original image, give the tool the time it needs, and supply an
+admissible input through the existing gates. A manual trace never overrules a refusal.
+
 ## Design the sections and seats
 
 1. **Anchor the assembly in the locked view.** Start at the clearest stable contact: a flat foot,
    mount face or centerline. Mark the dominant outline, one opening or gap, and where one surface
    hides another. Use the existing intake observations. Name a scale (e.g. foot width = 1 spec unit);
-   record `MM_PER_UNIT` as unknown unless calibrated in `coordinateFrame.scaleReference`. For each
+   record `MM_PER_UNIT` as unknown unless calibrated in `coordinateFrame.scaleReference`. Author in
+   the declared spec units; a guessed mm scale is a label, not a measured quantity. For each
    important part, write one line: *visible cue → method instead of alternative → mating datum →
    what would disprove it*. Keep hidden depth, rear marks and travel as inference or unknown. Mirror
    only where the image supports symmetry.
@@ -33,11 +42,16 @@ procedural work stays generator-free even when a provider is configured; Jev is 
    Match textile and plastic with different roughness and fine normal response, not displaced noise.
    Check clay, an oblique view and a key-only relight before blaming the camera or adding detail.
 
-Revise one cause at a fixed camera, then deliver editable source and label the unknowns.
+Before the final finish, place named edge anchors (outline corners, opening rims, part boundaries)
+and fix the worst visible discrepancy first, including apertures and boundaries, not only outline
+area. Make one correction, recheck at the same fixed camera, and keep or revert it. Then deliver
+editable source and label the unknowns.
 
 The [construction studies](studies/README.md) illustrate the controls. The public EOS M6 example
+([optional provenance](https://github.com/img2threejs/img2threejs-showcase/blob/8f79d4fe6bfe1af02e44bff94e25b62f629b6111/src/eos-m6-lens-studio/README.md))
 combines measured surfaces and procedural machining; learn its datums, layered optics and light-safe
-markings, not its assets. It is not evidence that the same camera can be recovered from one photo.
+markings, not its assets. This guide is complete without it: you never need its code, meshes, data
+or a network connection. It is not evidence that one image alone recovers that camera.
 
 ## Native choices and when to change method
 
@@ -99,13 +113,17 @@ grip = radial_grip(id="timer-dial-grip", parent="timer-dial", material="grip-rub
   helper writes `placement.radius` as twice the physical pitch radius; phase zero starts at +X,
   advancing toward −Z about +Y. Register the index and detents to that datum. One named cluster has
   no per-tooth joint nodes; all-realized `elementComponentIds` make a repeat descriptive, not new mesh.
+- `stepped_sleeve` takes `bore` as the inner **radius**, like each band's outer radius: halve an
+  inner diameter, so a diameter of 20 gives `bore=10` as here.
 - Bound the bevel on both rims and at each step. Keep the bore above the emitter clamp; keep valid
   spans, clearances, material webs and grip gaps. The helpers use a minimum feature size of
-  `max(1e-4, 0.001 * greatest local physical extent)` in spec units, independent of translation;
-  confirm thin features survive float32 emission. This is not physical accuracy or a visibility
-  guarantee. The plate helper takes convex corners and up to 96 separated elliptical holes, with
-  `hole_steps` of 8–32 and at most 1,536 hole vertices total. For a concave outline or non-ellipse
-  cutouts, author the simple `profile2D` loops directly (clockwise outside, counterclockwise holes
+  `max(1e-4, 0.001 * greatest local physical extent)` in spec units, independent of translation.
+  Author each part near its own pivot and keep large offsets in the placement transform: at 100,000
+  units from the origin float32 steps are 0.0078 units, enough to distort the 0.4 chamfer before
+  coordinates collapse. Read the emitted vertex values to confirm thin features survive. This is
+  not physical accuracy or a visibility guarantee. The plate helper takes convex corners and up to
+  96 separated elliptical holes, with `hole_steps` of 8–32 and at most 1,536 hole vertices total.
+  For a concave outline or non-ellipse cutouts, author the simple `profile2D` loops directly (clockwise outside, counterclockwise holes
   viewed from +Z, no duplicate closure vertex).
 - Seat the grip slightly in the crown, with its valleys open. Choose lathe segments and instance
   count at the nearest review camera: inspect projected chord error, pitch and gaps, then count
@@ -251,7 +269,14 @@ if __name__ == "__main__":
 - Save and reopen the fixed-reference and four orbit captures, plus a neutral clay and grazing macro,
   under the existing screenshot and comparison gates. At the fixed view compare visible identity;
   in orbit check continuity, seats and parallax, not likeness of the hidden side. One good angle
-  or a section measurement is not a likeness score.
+  or a section measurement is not a likeness score. If the subject mask fell back to whole-frame
+  or a diagnosis reports low confidence, that run is diagnosis only and never a pass; keep the
+  original image and the failed official results. Before tuning geometry or materials, check the
+  actual outline and one known opening or part edge at fixed pixel coordinates in both images.
+  Marked anchors, an annotated contour and saved crops serve diagnosis only. For example, if a
+  hole's left rim sits at x=412 on row 300 in the reference but x=431 in the render, move the hole
+  or recheck the camera before touching the finish. A silhouette fitted to this view is disproved
+  when another view shows a side wall, gap or opening it cannot produce.
 - A shoulder that reads too flat in clay and in side view points to section depth, not roughness.
   Change one local station depth in the authoring source; rebuild, measure that section and
   recapture without changing camera, scale or exposure. Adjacent seat bounds, material and joint
@@ -292,6 +317,8 @@ Release 2.0.1 prints the `spec-authoring` command of a generic checklist with
 `--augmentation spec-augmentation.json --domain generic`. No plugin publishes that file for a
 generic object, so the command exits with `augmentation artifact ... does not exist` and writes no
 spec. Do not create a stand-in file, and do not mark the step while there is no spec. Only when the
-printed domain is `generic`, run the same command without those two flags, tell the user you did,
-and mark the step with the spec it wrote as evidence. Strict validation still applies. For any other
-domain the stop is correct: run that plugin's emit step.
+printed domain is `generic` and the run stopped with exactly that error, run the same command without
+those two flags, tell the user you did, and mark the step with the spec it wrote as evidence. If the
+printed command already omits them, run it as printed. Strict validation still applies. For any
+other domain or any other failure the stop is correct: for a plugin domain, run that plugin's emit
+step; otherwise fix the cited cause.

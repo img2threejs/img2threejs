@@ -49,7 +49,7 @@ Installed Blender may aid local shaping and inspection, never the factory or a g
 
 For object images: textured GLB on the default textured route; on `procedural-*`, Three.js
 models, reconstruction/animation/destruction plans, sculpt specs, code or material studies.
-Examples include action-ready props, game objects, botanical/mechanical parts and stylized models.
+Examples: action-ready props, game objects, botanical/mechanical parts and stylized models.
 
 ## Route decisions (mandatory for every routed workflow)
 
@@ -71,8 +71,9 @@ python3 forge/preflight.py
 
 Run it separately (no `&&` or `set -e` into `init`) and report it. Exit 1 whose only `blocked`
 rows are unrelated plugins does not stop a new, explicit standalone `procedural-generic` request:
-continue to `init` without repair. Never ignore any other error. A requested domain stays blocked:
-never silently substitute generic, install, authorize, bypass state or advance a pending child.
+continue to `init` without repair. Never ignore any other error. A requested domain stays blocked.
+Never silently substitute generic for a missing domain, install, authorize, bypass state or advance
+a pending child.
 
 It checks domains selected in `$IMG2_HOME/runtime/selectors.json` (by default or without it:
 character, cs2, interior, pixi2d), never Jev by default, even older all-five selections; Jev is
@@ -106,7 +107,7 @@ adds none. See [the textured checklist](docs/TEXTURED.md).
 Procedural opt-in: sculpt from a photo, in order — never one-shot a mesh:
 1. **Run `python3 forge/next.py --state .img2threejs/state.json [<spec>]` first**, at every start,
    resume, and before every correction iteration. It reports the ordered checklist, exact next
-   command, evidence status, and bounded correction-loop status; it never replaces the spec/pass
+   command, evidence and correction-loop status; it never replaces the spec/pass
    gates. Obey a hard stop; never continue from memory.
 2. **Validate** the image is a suitable 3D target (`grimoire/intake/validation_rubric.md`).
 3. **Assess** object class + complexity, then write a `qualityContract` before any code.
@@ -142,11 +143,10 @@ python3 forge/state.py mark <step-id> --state .img2threejs/state.json --evidence
   `character` requires character contracts and landmark evidence;
   `animated-character` (requires the installed plugin-character) adds all of `character` plus the
   nine Stage R steps (`grimoire/readiness/animation_contract.md`). Pick it whenever the rig must
-  MOVE — on `character` the Stage R gates are absent and the build completes without ever running
-  them, which is how animation used to ship broken. Its order is load-bearing: repair the mesh,
+  MOVE: `character` has no Stage R gates and completes without them, which once shipped broken
+  animation. Its order is load-bearing: repair the mesh,
   freeze it, bind additively, then verify parity. Every profile records suitability, projection
-  applicability, and
-  material-evidence applicability. The state file is a resumability index, not visual evidence:
+  and material-evidence applicability. The state file is a resumability index, not visual evidence:
   renders, specs, review history, and deterministic gates remain the authoritative artifacts.
 
 ## Required Inputs
@@ -233,12 +233,13 @@ Full flags: `grimoire/scripts.md`. Never let a script *score* visuals — that i
    interpolating it.
 3. Author the spec from the assessment:
    `forge/stage2_spec/new_sculpt_spec.py "Name" --image <img> --assessment assessment.json --augmentation spec-augmentation.json --domain <profile> --out object-sculpt-spec.json` (the checklist step carries the resolved flags).
+   Generic only, when the printed `--augmentation` file is missing: [see this note](grimoire/build/detail_construction.md#if-the-generic-spec-authoring-command-stops).
    Replace generic starter `featureReviewTargets` with the object's real identity-defining
    systems (≤5 critical, ≤3 important per pass); for characters add `anatomy-proportion`,
    `face-landmark-placement`, `pose-silhouette`, `outfit-and-palette`. Use 3D-graphics terms only
    (`grimoire/glossary/3d_vocabulary.md`), never "nice/smooth/shiny". Classify every component's
    `topologyClass`/`topologyRationale` per `grimoire/intake/surface_topology.md` before picking a
-   `primitive` — this is what prevents a continuous organic form from being picked as a box.
+   `primitive` — so a continuous organic form is not picked as a box.
 4. When material fidelity matters and a source image exists, analyze each material's **finish** then
    extract reference PBR evidence, both per crop (verify the crop is on the intended part):
    - `forge/stage1_intake/analyze_texture.py <crop> --spec spec.json --material-id <id> --in-place`

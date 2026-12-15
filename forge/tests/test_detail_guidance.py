@@ -10,6 +10,7 @@ import os
 import re
 import shlex
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -163,10 +164,13 @@ class DetailGuidanceTest(unittest.TestCase):
             with self.subTest(label=label):
                 self.assertIn(label, shipped)
                 self.assertIn(label, studies)
-        # The model sources land separately; only require that the how-to names their entry points.
         for name in ("--grip-count", "--flutes", "lens.mjs", "radio.mjs", "parallax"):
             with self.subTest(name=name):
                 self.assertIn(name, studies)
+        generated = {"lens-parts.mjs", "radio-parts.mjs", "lens-parts.next.mjs", "radio-parts.next.mjs"}
+        for name in set(re.findall(r"`([A-Za-z][\w.-]*\.(?:mjs|py|html))`", studies)) - generated:
+            with self.subTest(source=name):
+                self.assertTrue((STUDIES.parent / name).is_file(), f"README names a missing source: {name}")
 
     def sh_blocks(self, containing: str) -> list[str]:
         found = [block for block in SH_FENCE.findall(STUDIES.read_text(encoding="utf-8")) if containing in block]
@@ -284,6 +288,126 @@ class DetailGuidanceTest(unittest.TestCase):
             measured = (max(clear) - min(clear)) if clear else 0.0
             with self.subTest(degrees=degrees):
                 self.assertAlmostEqual(float(stated), measured, delta=0.01)
+
+    def guide_section(self, heading: str) -> str:
+        text = GUIDE.read_text(encoding="utf-8")
+        section = next((part for part in re.split(r"^## ", text, flags=re.MULTILINE)
+                        if part.startswith(heading)), "")
+        self.assertTrue(section, f"Keep the guide section {heading!r}")
+        return " ".join(section.split())
+
+    def test_setup_stops_are_taught_before_the_first_step(self) -> None:
+        intro = " ".join(GUIDE.read_text(encoding="utf-8").split("\n## ", 1)[0].split())
+        for term in ("read-only", ".cache/spec-search/", "writable copy", "same commit", "permission",
+                     "same reference, project, profile", "never edit the original", "selectors",
+                     "admission", "foreground coverage", "original image", "admissible",
+                     "manual trace never overrules"):
+            with self.subTest(term=term):
+                self.assertIn(term, intro)
+
+    def test_timer_dimensions_are_radii_in_declared_units_near_their_pivot(self) -> None:
+        step = self.guide_section("Design the sections")
+        for term in ("declared spec units", "guessed", "not a measured"):
+            with self.subTest(term=term):
+                self.assertIn(term, step)
+        timer = self.guide_section("Author a kitchen timer")
+        stated = re.search(r"inner \*\*radius\*\*[^.]*?diameter of ([\d.]+) gives `bore=([\d.]+)`", timer)
+        self.assertIsNotNone(stated, "Say that bore is the inner radius, with a diameter worked through")
+        diameter, bore = map(float, stated.groups())
+        self.assertEqual(diameter, 2 * bore)
+        self.assertEqual(bore, self.example_arguments()["stepped_sleeve"]["bore"])
+        for term in ("its own pivot", "placement transform", "emitted"):
+            with self.subTest(term=term):
+                self.assertIn(term, timer)
+        far = re.search(r"at ([\d,]+) units from the origin float32 steps are ([\d.]+)", timer)
+        self.assertIsNotNone(far, "Show how coarse float32 is far from the origin")
+        offset, step_size = float(far[1].replace(",", "")), float(far[2])
+        single = struct.unpack("<I", struct.pack("<f", offset))[0]
+        spacing = struct.unpack("<f", struct.pack("<I", single + 1))[0] - struct.unpack("<f", struct.pack("<I", single))[0]
+        self.assertAlmostEqual(step_size, spacing, delta=0.00005)
+        chamfer = self.example_arguments()["stepped_sleeve"]["chamfer"]
+        self.assertGreater(spacing, chamfer / 100, "The example offset must visibly distort the chamfer")
+
+    def test_eos_m6_mention_links_optional_pinned_provenance(self) -> None:
+        paragraph = next((p for p in GUIDE.read_text(encoding="utf-8").split("\n\n") if "EOS M6" in p), "")
+        link = re.search(r"\]\((https://github\.com/img2threejs/img2threejs-showcase/blob/([0-9a-f]+)"
+                         r"/src/eos-m6-lens-studio/README\.md)\)", paragraph)
+        self.assertIsNotNone(link, "Link the EOS M6 mention to its public source at a fixed commit")
+        self.assertEqual(len(link[2]), 40, "Pin the provenance link to a full commit")
+        flat = " ".join(paragraph.split())
+        for term in ("optional", "never need", "network", "one image alone"):
+            with self.subTest(term=term):
+                self.assertIn(term, flat)
+
+    def test_comparison_handles_an_unreliable_mask_and_ranks_anchors(self) -> None:
+        finish = self.guide_section("Build the finish")
+        compare = next((item for item in finish.split(" - ") if item.startswith("Save and reopen")), "")
+        self.assertTrue(compare, "Keep the existing comparison step")
+        for term in ("whole-frame", "low confidence", "never a pass", "original image", "failed official",
+                     "fixed pixel coordinates", "opening or part edge", "before tuning geometry or materials",
+                     "diagnosis only", "disproved", "another view"):
+            with self.subTest(term=term):
+                self.assertIn(term, compare.lower())
+        example = re.search(r"x=(\d+)[^.]*?x=(\d+)", compare)
+        self.assertIsNotNone(example, "Work one fixed-coordinate example")
+        self.assertNotEqual(example[1], example[2])
+        revise = " ".join(GUIDE.read_text(encoding="utf-8").split("\n## Native choices", 1)[0]
+                          .split("4. **Finish by light", 1)[1].split())
+        for term in ("named edge anchors", "worst visible discrepancy", "apertures", "boundaries",
+                     "one correction", "same fixed camera"):
+            with self.subTest(term=term):
+                self.assertIn(term, revise)
+
+    def test_generic_augmentation_workaround_is_exact_and_produces_a_spec(self) -> None:
+        section = self.guide_section("If the generic spec-authoring command stops")
+        flags = re.search(r"`(--augmentation \S+ --domain generic)`", section)
+        self.assertIsNotNone(flags, "Quote the two flags the workaround removes")
+        self.assertIn("run the same command without those two flags", section)
+        for term in ("exactly that error", "already omits them, run it as printed", "any other domain",
+                     "any other failure", "Strict validation still applies"):
+            with self.subTest(term=term):
+                self.assertIn(term, section)
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            env = {**{key: os.environ[key] for key in ("PATH", "LANG") if key in os.environ}, "HOME": scratch}
+            printer = ("import sys; sys.path.insert(0, sys.argv[1]); from workflow_state import new_state; "
+                       "print(next(s['command'] for s in new_state('ref.png', profile='procedural-generic')"
+                       "['checklist'] if s['id'] == 'spec-authoring'))")
+            printed = subprocess.run([sys.executable, "-B", "-c", printer, str(ROOT / "forge" / "_shared")],
+                                     cwd=root, env=env, text=True, capture_output=True, timeout=60, check=True)
+            command = printed.stdout.strip().replace("<name>", "Timer")
+            (root / "assessment.json").write_text(
+                json.dumps({"preSpecAssessment": {"objectClass": {"primaryDomain": "object"}}}), encoding="utf-8")
+
+            def run(line: str) -> subprocess.CompletedProcess[str]:
+                argv = shlex.split(line)
+                self.assertEqual(argv[:2], ["python3", "forge/stage2_spec/new_sculpt_spec.py"])
+                return subprocess.run([sys.executable, "-B", str(ROOT / argv[1]), *argv[2:]], cwd=root,
+                                      env=env, text=True, capture_output=True, timeout=60, check=False)
+
+            spec = root / "object-sculpt-spec.json"
+            if flags[1] in command:
+                stopped = run(command)
+                self.assertNotEqual(stopped.returncode, 0)
+                self.assertIn("does not exist", stopped.stderr)
+                self.assertFalse(spec.exists(), "The stop writes no spec")
+                command = command.replace(" " + flags[1], "")
+            self.assertNotIn("--augmentation", command)
+            result = run(command)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIsInstance(json.loads(spec.read_text(encoding="utf-8")), dict)
+
+    def test_optics_row_separates_dragging_from_choosing_a_view(self) -> None:
+        studies = STUDIES.read_text(encoding="utf-8")
+        row = next((line for line in studies.splitlines() if line.startswith("| Optics")), "")
+        for term in ("Drag", "stays lifted", "note", "named view", "returns", "unless you moved it yourself"):
+            with self.subTest(term=term):
+                self.assertIn(term, row)
+        viewer = (STUDIES.parent / "viewer.mjs").read_text(encoding="utf-8")
+        drag = re.search(r"controls\.addEventListener\('change', \(\) => \{(.*?)\n\}\);", viewer, re.DOTALL)
+        self.assertIsNotNone(drag)
+        self.assertNotIn("presetDetail", drag[1], "Dragging must leave the preset's detail in place")
+        self.assertIn("presetDetail()", re.search(r"function setView\(name\) \{(.*?)\n\}", viewer, re.DOTALL)[1])
 
 
 if __name__ == "__main__":

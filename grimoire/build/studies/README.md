@@ -47,7 +47,7 @@ below.
 | --- | --- |
 | Fixed | A pose estimated from the public photo. The other four angles (Front, Right, Rear, Left) frame the whole object. |
 | Close-up | Side-on, near the rims, ribs and flutes. |
-| Optics (lens) | Lifts the cap so the glass and iris are in view. The detail slider moves to 1 and a note says so. Leave for another view and the slider returns to where it was, unless you moved it yourself meanwhile. |
+| Optics (lens) | Lifts the cap so the glass and iris are in view. The detail slider moves to 1 and a note says so. Drag to orbit and the cap stays lifted with its note. Pick another named view and the slider returns to where it was, unless you moved it yourself meanwhile. |
 | Grille (radio) | Looks straight at the speaker panel. It does not move the detail slider. |
 | Clay | One neutral surface for every part: colour and printed marks are hidden, glass turns faint and the ambient light drops, so the key light can model the relief. Geometry and camera stay put. |
 | **Lift the cap** or **Turn the tuner** | Poses the model's own moving part. Zero is rest. |

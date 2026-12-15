@@ -153,21 +153,24 @@ class PreflightDecisionTest(unittest.TestCase):
         """The paragraph right after the command: where the reader decides whether to go on."""
         _, command, after = self.section().partition("python3 forge/preflight.py\n```\n")
         self.assertTrue(command, "Keep the preflight command as a block of its own")
-        return prose(after.strip().split("\n\n", 1)[0]).lower()
+        return prose(after.strip().split("\n\n", 1)[0])
 
     def test_exit_one_for_unrelated_plugins_does_not_stop_an_explicit_generic_run(self) -> None:
-        decision = self.decision()
+        decision = self.decision().lower()
         for term in ("report", "exit 1", "blocked", "unrelated", "new", "explicit", "standalone",
                      "procedural-generic", "without repair"):
             with self.subTest(term=term):
                 self.assertIn(term, decision)
 
     def test_the_exception_stays_narrow(self) -> None:
-        decision = self.decision()
+        decision = self.decision().lower()
         for term in ("requested domain", "any other", "ignore", "never", "substitute", "install",
                      "authorize", "pending"):
             with self.subTest(term=term):
                 self.assertIn(term, decision)
+
+    def test_a_missing_requested_domain_is_never_replaced_by_generic(self) -> None:
+        self.assertIn("Never silently substitute generic for a missing domain", self.decision())
 
     def test_preflight_is_never_chained_into_the_start(self) -> None:
         decision = self.decision()
@@ -176,6 +179,36 @@ class PreflightDecisionTest(unittest.TestCase):
                 self.assertIn(term, decision)
         for text in (SKILL.read_text(encoding="utf-8"), readme_section(START_HEADING)):
             self.assertIsNone(re.search(r"preflight\.py\"?[^\n]*&&", text))
+
+
+class SpecAuthoringStepTest(unittest.TestCase):
+    """The step that hands out the spec-authoring command links its known generic stop right there."""
+
+    NOTE = f"{GUIDE.relative_to(ROOT).as_posix()}#if-the-generic-spec-authoring-command-stops"
+    COMMAND = ('`forge/stage2_spec/new_sculpt_spec.py "Name" --image <img> --assessment assessment.json'
+               ' --augmentation spec-augmentation.json --domain <profile> --out object-sculpt-spec.json`')
+
+    def step(self) -> str:
+        text = SKILL.read_text(encoding="utf-8")
+        match = re.search(r"^3\. Author the spec from the assessment:\n(.*?)(?=^4\. )", text, re.MULTILINE | re.DOTALL)
+        self.assertIsNotNone(match, "SKILL.md needs its spec-authoring step 3")
+        return match[1]
+
+    def test_the_stop_note_is_linked_where_the_command_is_given(self) -> None:
+        step = self.step()
+        self.assertIn(self.COMMAND, prose(step))
+        self.assertIn(self.NOTE, MARKDOWN_LINK.findall(step))
+        self.assertIn("\n## If the generic spec-authoring command stops\n", GUIDE.read_text(encoding="utf-8"))
+
+    def test_the_link_applies_only_to_a_generic_missing_augmentation(self) -> None:
+        sentence = next((s for s in re.split(r"(?<=[.;])\s+", prose(self.step())) if self.NOTE in s), "")
+        self.assertTrue(sentence, "Link the stop note from a sentence of step 3")
+        for term in ("only", "generic", "--augmentation", "missing"):
+            with self.subTest(term=term):
+                self.assertIn(term, sentence)
+        for term in ("skip", "bypass", "permission"):
+            with self.subTest(absent=term):
+                self.assertNotIn(term, sentence.lower())
 
 
 class OnePhotoStartTest(unittest.TestCase):
