@@ -8,9 +8,9 @@ No flag prints the rendered table. --check exits 1 on drift; --write updates the
 
 Link-only mode: a README with no table may opt in with one standalone <!-- showcase:link-only -->
 line directly below its [Showcase](https://img2threejs.io/) heading link. --check and --write then only
-validate that shape (exit 0, no network, no writes) and exit 2 on any other state: a missing or
-wrong link, a duplicate or inline marker, or table markers alongside it. With no flag the table
-is printed as before, after the same validation of a link-only document.
+validate that shape (exit 0, no network, no writes) and exit 2 on any other state: a missing, wrong
+or hidden link (inside a fence or comment), a duplicate or inline marker, or table markers alongside
+it. With no flag the table is printed as before, after the same validation of a link-only document.
 """
 import argparse
 import json
@@ -18,6 +18,7 @@ import re
 import sys
 import urllib.request
 
+from mdcommon import visible_text
 from plugin_table import cell, replace_block
 
 CATALOG_URL = "https://img2threejs.io/demos.json"
@@ -54,8 +55,10 @@ def check_link_only(text):
         raise ValueError(f"link-only mode needs exactly one standalone {LINK_ONLY} line")
     if START in text or END in text:
         raise ValueError("link-only mode cannot be mixed with the demo table markers")
-    if at[0] == 0 or not SHOWCASE_LINK.match(lines[at[0] - 1]):
-        raise ValueError(f"{LINK_ONLY} must directly follow a heading that starts with [Showcase](https://img2threejs.io/)")
+    # The marker is a comment itself, so only the heading above it is checked for being visible: a heading
+    # inside a fence or an earlier comment is an example, not the link.
+    if at[0] == 0 or not SHOWCASE_LINK.match(visible_text(text).split("\n")[at[0] - 1]):
+        raise ValueError(f"{LINK_ONLY} must directly follow a visible heading that starts with [Showcase](https://img2threejs.io/)")
 
 
 def render(demos, limit=LIMIT):

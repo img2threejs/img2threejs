@@ -17,11 +17,14 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "forge" / "stage2_spec"))
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 from detail_shapes import radial_grip, shoulder_plate, stepped_sleeve  # noqa: E402
+from mdcommon import visible_text  # noqa: E402
 
 SKILL = ROOT / "SKILL.md"
 BUILD = ROOT / "grimoire" / "build"
@@ -35,8 +38,11 @@ CONSTRUCTORS = ("stepped_sleeve", "shoulder_plate", "radial_grip")
 
 
 def start_section() -> str:
-    """The README's `Try it with one photo` section; it must be the first H2, ahead of `What it does`."""
-    text = (ROOT / "README.md").read_text(encoding="utf-8")
+    """The README's `Try it with one photo` section as a reader sees it (no fenced, commented or inline-code text).
+
+    It must be the first visible H2, ahead of `What it does`.
+    """
+    text = visible_text((ROOT / "README.md").read_text(encoding="utf-8"))
     headings = re.findall(r"^## (.+)$", text, re.MULTILINE)
     if headings[:2] != ["Try it with one photo", "What it does"]:
         raise AssertionError(f"README must open with the Try it section, then What it does; found {headings[:2]}")
@@ -465,6 +471,42 @@ class DetailGuidanceTest(unittest.TestCase):
         self.assertIsNotNone(drag)
         self.assertNotIn("presetDetail", drag[1], "Dragging must leave the preset's detail in place")
         self.assertIn("presetDetail()", re.search(r"function setView\(name\) \{(.*?)\n\}", viewer, re.DOTALL)[1])
+
+
+class StartSectionTest(unittest.TestCase):
+    """The start section is what a reader sees: fenced examples, comments and inline code do not count."""
+
+    LINKS = "[guide](grimoire/build/detail_construction.md) [studies](grimoire/build/studies/README.md)"
+
+    def section(self, readme: str) -> str:
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "README.md").write_text(readme, encoding="utf-8")
+            with mock.patch.object(sys.modules[__name__], "ROOT", Path(tmp)):
+                return start_section()
+
+    def test_headings_only_in_fenced_examples_or_comments_are_rejected(self) -> None:
+        headings = "## Try it with one photo\n\n## What it does\n"
+        for name, readme in {
+            "closed backtick fence": f"```md\n{headings}```\n",
+            "unclosed backtick fence": f"```md\n{headings}",
+            "closed tilde fence": f"~~~md\n{headings}~~~\n",
+            "unclosed tilde fence": f"~~~md\n{headings}",
+            "comment": f"<!--\n{headings}-->\n",
+            "unclosed comment": f"<!--\n{headings}",
+        }.items():
+            with self.subTest(case=name), self.assertRaises(AssertionError):
+                self.section(readme)
+
+    def test_links_only_in_fences_comments_or_inline_code_do_not_count(self) -> None:
+        hidden = f"```md\n{self.LINKS}\n```\n<!-- {self.LINKS}\n-->\n`{self.LINKS}`\n"
+        section = self.section(f"## Try it with one photo\n{hidden}\n## What it does\n")
+        self.assertNotIn("](", section)
+
+    def test_visible_headings_and_links_still_count(self) -> None:
+        readme = (f"<!-- ## Try it with one photo -->\n```md\n## What it does\n```\n"
+                  f"## Try it with one photo\n\nTwo `code` spans: {self.LINKS}\n\n## What it does\n\ntext\n")
+        self.assertEqual(re.findall(r"\]\(([^)]+)\)", self.section(readme)),
+                         ["grimoire/build/detail_construction.md", "grimoire/build/studies/README.md"])
 
 
 if __name__ == "__main__":

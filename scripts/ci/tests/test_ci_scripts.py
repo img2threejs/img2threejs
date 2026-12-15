@@ -10,6 +10,7 @@ from unittest import mock
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import md_links  # noqa: E402
 import md_tables  # noqa: E402
+import mdcommon  # noqa: E402
 import plugin_table  # noqa: E402
 import pr_scope  # noqa: E402
 import showcase_table  # noqa: E402
@@ -278,6 +279,33 @@ class ShowcaseLinkOnlyTest(unittest.TestCase):
                     self.assertEqual(code, 2)
                     self.assertIn("showcase_table:", err)
 
+    def test_heading_and_marker_hidden_in_a_fence_or_comment_fail_closed(self):
+        hidden = {
+            "closed backtick fence": f"```\n{LINK}\n{MARK}\n```\n",
+            "unclosed backtick fence": f"```\n{LINK}\n{MARK}\n",
+            "closed tilde fence": f"~~~\n{LINK}\n{MARK}\n~~~\n",
+            "unclosed tilde fence": f"~~~\n{LINK}\n{MARK}\n",
+            "multiline comment": f"<!--\n{LINK}\n{MARK}\n",
+            "comment opened above a blank line": f"<!-- note\n\n{LINK}\n{MARK}\n",
+        }
+        for name, doc in hidden.items():
+            for flags in (("--check",), ("--write",), ()):
+                with self.subTest(case=name, flags=flags):
+                    code, err = self._run(doc, *flags)
+                    self.assertEqual(code, 2)
+                    self.assertIn("showcase_table:", err)
+
+    def test_visible_heading_beside_hidden_examples_still_passes(self):
+        visible = {
+            "closed comment and fences above": f"<!-- note\nmore -->\n```\n{LINK}\n```\n~~~\nx\n~~~\n{LINK}\n{MARK}\n",
+            "comment on the heading line": f"{LINK} <!-- sign-in -->\n{MARK}\n",
+            "inline code on the heading line": f"{LINK} `(sign-in required)`\n{MARK}\n",
+        }
+        for name, doc in visible.items():
+            for flag in ("--check", "--write"):
+                with self.subTest(case=name, flag=flag):
+                    self.assertEqual(self._run(doc, flag), (0, ""))
+
     def test_plain_output_still_prints_the_table_for_a_link_only_document(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -310,6 +338,28 @@ class ShowcaseLinkOnlyTest(unittest.TestCase):
             with contextlib.redirect_stderr(io.StringIO()) as err:
                 self.assertEqual(showcase_table.main(["--catalog", cat, "--readme", readme, flag]), 2)
             self.assertIn("markers", err.getvalue())
+
+
+class VisibleTextTest(unittest.TestCase):
+    """mdcommon.visible_text blanks what a reader never sees and leaves every line where it was."""
+
+    def test_blanks_fences_comments_and_inline_code_but_keeps_line_numbers(self):
+        cases = {
+            "closed fence": ("a\n```\nx <!--\n```\nb\n", ["a", "", "", "", "b"]),
+            "unclosed tilde fence": ("a\n~~~\nb\nc", ["a", "", "", ""]),
+            "multiline comment": ("a <!-- x\ny --> b\nc", ["a", "b", "c"]),
+            "unclosed comment hides the rest": ("a <!-- x\ny\nz", ["a", "", ""]),
+            "double backtick span": ("``a`b`` x", ["x"]),
+        }
+        for name, (text, expected) in cases.items():
+            with self.subTest(case=name):
+                out = mdcommon.visible_text(text).split("\n")
+                self.assertEqual(len(out), len(text.splitlines()))
+                self.assertEqual([line.strip() for line in out], expected)
+
+    def test_code_wins_over_a_comment_opener_and_a_lone_backtick_is_text(self):
+        self.assertEqual(mdcommon.visible_text("`<!-- no` shown `[l](u)` more\nnext").split(), ["shown", "more", "next"])
+        self.assertEqual(mdcommon.visible_text("a ` b\n\nc `").split(), ["a", "`", "b", "c", "`"])
 
 
 if __name__ == "__main__":

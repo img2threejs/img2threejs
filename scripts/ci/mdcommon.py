@@ -23,6 +23,21 @@ def iter_lines(text):
                 fence = None
 
 
+# Inline code (a backtick run closed by an equal run, within one paragraph) or an HTML comment, whichever
+# opens first, so a comment opener inside code hides nothing. An unclosed comment runs to the end.
+HIDDEN_INLINE_RE = re.compile(
+    r"(?<!`)(`+)(?!`)(?:(?!\n[ \t]*\n).)+?(?<!`)\1(?!`)|<!--.*?(?:-->|\Z)", re.DOTALL)
+
+
+def visible_text(text):
+    """Return text as a reader sees it: fenced blocks, HTML comments and inline code blanked.
+
+    Line numbers are kept, so `.split("\\n")[n - 1]` is still line n of the input.
+    """
+    kept = "\n".join("" if fenced else line for _, line, fenced in iter_lines(text))
+    return HIDDEN_INLINE_RE.sub(lambda m: re.sub(r"[^\n]", " ", m.group()), kept)
+
+
 def strip_frontmatter_lines(text):
     """Return text with a leading YAML front matter block blanked (line numbers kept)."""
     lines = text.splitlines()

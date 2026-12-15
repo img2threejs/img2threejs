@@ -16,9 +16,13 @@ import tempfile
 import unittest
 import zlib
 from pathlib import Path
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+from mdcommon import visible_text  # noqa: E402
+
 SKILL = ROOT / "SKILL.md"
 README = ROOT / "README.md"
 INSTALL = ROOT / "docs" / "INSTALL.md"
@@ -147,7 +151,7 @@ class EntryLeadTest(unittest.TestCase):
 
     def test_start_is_reachable_early_from_both_entries(self) -> None:
         self.assertIn(f"README.md{START_ANCHOR}", MARKDOWN_LINK.findall(self.entry()))
-        headings = re.findall(r"^## (.+)$", README.read_text(encoding="utf-8"), re.MULTILINE)
+        headings = re.findall(r"^## (.+)$", visible_text(README.read_text(encoding="utf-8")), re.MULTILINE)
         self.assertEqual(headings[:2], [START_HEADING, "What it does"])
         self.assertTrue(readme_section(START_HEADING).strip())
 
@@ -380,6 +384,33 @@ class OnePhotoStartTest(unittest.TestCase):
                 self.assertTrue((INSTALL.parent / target.partition("#")[0]).exists(), f"No file for {target}")
         self.assertNotIn("state.py\" mark", section)
         self.assertNotIn("state.py mark", section)
+
+
+class StartHeadingVisibilityTest(unittest.TestCase):
+    """The early-start check reads the headings a reader sees, not examples fenced or commented out."""
+
+    def check(self, readme: str) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "README.md")
+            path.write_text(readme, encoding="utf-8")
+            with mock.patch.object(sys.modules[__name__], "README", path):
+                EntryLeadTest("test_start_is_reachable_early_from_both_entries").test_start_is_reachable_early_from_both_entries()
+
+    def test_headings_only_in_fenced_examples_or_comments_are_rejected(self) -> None:
+        headings = f"## {START_HEADING}\ntext\n\n## What it does\n"
+        for name, readme in {
+            "closed backtick fence": f"```md\n{headings}```\n",
+            "unclosed backtick fence": f"```md\n{headings}",
+            "closed tilde fence": f"~~~md\n{headings}~~~\n",
+            "unclosed tilde fence": f"~~~md\n{headings}",
+            "comment": f"<!--\n{headings}-->\n",
+            "unclosed comment": f"<!--\n{headings}",
+        }.items():
+            with self.subTest(case=name), self.assertRaises(AssertionError):
+                self.check(readme)
+
+    def test_visible_headings_still_pass_beside_hidden_examples(self) -> None:
+        self.check(f"<!--\n## Other\n-->\n```md\n## Other\n```\n## {START_HEADING}\ntext\n\n## What it does\n")
 
 
 if __name__ == "__main__":
