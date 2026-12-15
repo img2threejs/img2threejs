@@ -95,5 +95,10 @@
     <p id="orbit-help">Drag or use arrow keys to orbit. Scroll, pinch, or press + / − to zoom.</p>
   </footer>
 </main>
+<!-- Only a failed fetch fires error. A module that throws while starting still fires load. -->
 <script type="module" src="./viewer.mjs"
-  onerror="document.querySelector('#status').textContent = 'Could not load the studies. See README.md for local setup.'"></script>
+  onerror="document.querySelector('#status').textContent = 'Could not load the studies. See README.md for local setup.'"
+  onload="const line = document.querySelector('#status');
+    if (!window.__IMG2THREEJS_READY__ &amp;&amp; line.textContent === 'Loading local study modules…') {
+      line.textContent = 'The studies failed to start. See README.md for local setup.';
+    }"></script>

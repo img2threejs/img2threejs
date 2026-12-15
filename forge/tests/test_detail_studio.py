@@ -21,30 +21,41 @@ ADAPTER = STUDIES / "geometry.mjs"
 # Startup failures are written to #status, which renders inside these containers.
 STATUS_PATH = ("main", "#stage", "#status")
 HIDDEN = re.compile(r"display\s*:\s*none|visibility\s*:\s*hidden")
+WEBGL_MESSAGE = re.compile(r"status\.textContent = '([^']+)'")
+# Thrown by the failing stand-ins below; it must never reach the page.
+DETAIL = "private build detail"
 
 
 class StartupMarkup(HTMLParser):
-    """Collect the viewer's load-failure handler and the page stylesheet."""
+    """Collect the viewer's startup handlers, the initial status line and the page stylesheet."""
 
     def __init__(self) -> None:
         super().__init__()
         self.viewer_onerror = ""
+        self.viewer_onload = ""
+        self.status = ""
         self.style = ""
         self._in_style = False
+        self._in_status = False
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         found = dict(attrs)
         if tag == "script" and found.get("src") == "./viewer.mjs":
             self.viewer_onerror = found.get("onerror") or ""
+            self.viewer_onload = found.get("onload") or ""
         self._in_style = tag == "style"
+        self._in_status = found.get("id") == "status"
 
     def handle_endtag(self, tag: str) -> None:
         if tag == "style":
             self._in_style = False
+        self._in_status = False
 
     def handle_data(self, data: str) -> None:
         if self._in_style:
             self.style += data
+        if self._in_status:
+            self.status += data
 
 
 def ellipse(cx: float, cy: float, rx: float, ry: float) -> list[list[float]]:
@@ -195,9 +206,10 @@ function create() {
 export { create as createLensModel, create as createRadioModel };
 """
 
-VIEWER_PROBE = """
+# A minimal page for viewer.mjs: just enough DOM for the real module to start.
+FAKE_PAGE = """
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { test } from 'node:test';
 import * as THREE from 'three';
 
@@ -206,7 +218,9 @@ const root = new EventTarget();
 class Element extends EventTarget {
   constructor(extra) {
     super();
-    Object.assign(this, { style: {}, dataset: {}, attributes: {}, clientWidth: 840, clientHeight: 735 }, extra);
+    // Three r186 OrbitControls listens on ownerDocument as well as getRootNode().
+    Object.assign(this, { style: {}, dataset: {}, attributes: {}, clientWidth: 840, clientHeight: 735,
+      ownerDocument: root }, extra);
   }
   setAttribute(name, value) { this.attributes[name] = value; }
   append() {}
@@ -221,6 +235,22 @@ globalThis.window = { devicePixelRatio: 1 };
 globalThis.location = { search: '' };
 globalThis.ResizeObserver = class { observe() {} };
 globalThis.__canvas = new Element();
+"""
+
+# Boot the real viewer the way the page does, then fire the script element's load handler:
+# a module script fires load once its evaluation has ended, whether or not it threw.
+BOOT_PROBE = FAKE_PAGE + """
+const boot = JSON.parse(readFileSync(new URL('./boot.json', import.meta.url), 'utf8'));
+const status = element('#status');
+status.textContent = boot.status;
+const started = await import('./viewer.mjs').then(() => true, () => false);
+new Function(boot.onload).call(new Element());
+writeFileSync(new URL('./state.json', import.meta.url), JSON.stringify({
+  started, ready: window.__IMG2THREEJS_READY__ ?? null, hidden: status.hidden ?? false, text: status.textContent,
+}));
+"""
+
+VIEWER_PROBE = FAKE_PAGE + """
 await import('./viewer.mjs');
 
 const viewer = window.__IMG2THREEJS_VIEWER__;
@@ -317,8 +347,16 @@ test('the inspect preset lifts the lens cap, shows it on the slider, and gives i
 """
 
 
+# Startup faults after the module files themselves were served successfully.
+THROWS_ON_IMPORT = STAND_IN + f"\nthrow new Error('{DETAIL}');\n"
+THROWS_ON_BUILD = (f"export function createLensModel() {{ throw new Error('{DETAIL}'); }}\n"
+                   "export { createLensModel as createRadioModel };\n")
+NO_WEBGL = SHIM.replace("constructor() { this.domElement = globalThis.__canvas; }",
+                        f"constructor() {{ throw new Error('{DETAIL}'); }}")
+
+
 class DetailStudioTest(unittest.TestCase):
-    def run_probe(self, files: dict[str, str]) -> None:
+    def run_probe(self, files: dict[str, str], read: str = "") -> str:
         modules = showcase_root() / "node_modules"
         self.assertTrue((modules / "three/package.json").is_file(), f"Three.js missing in {modules}")
         with tempfile.TemporaryDirectory(prefix="img2threejs-detail-studio-") as tmp:
@@ -329,6 +367,20 @@ class DetailStudioTest(unittest.TestCase):
             result = subprocess.run(["node", "--test", "probe.mjs"], cwd=work,
                                     capture_output=True, text=True, timeout=30)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            return (work / read).read_text(encoding="utf-8") if read else ""
+
+    def boot(self, page: StartupMarkup, study: str = STAND_IN, shim: str = SHIM) -> dict[str, object]:
+        viewer = (STUDIES / "viewer.mjs").read_text(encoding="utf-8")
+        state = self.run_probe({
+            "viewer.mjs": viewer.replace("from 'three';", "from './three-shim.mjs';"),
+            "index.html": (STUDIES / "index.html").read_text(encoding="utf-8"),
+            "three-shim.mjs": shim,
+            "lens.mjs": study,
+            "radio.mjs": study,
+            "boot.json": json.dumps({"status": page.status, "onload": page.viewer_onload}),
+            "probe.mjs": BOOT_PROBE,
+        }, read="state.json")
+        return json.loads(state)
 
     def test_adapter_on_real_three(self) -> None:
         self.run_probe({
@@ -357,3 +409,23 @@ class DetailStudioTest(unittest.TestCase):
                 words = selector.split()
                 if words[:1] == [".clean"] and words[-1] in STATUS_PATH:
                     self.assertNotRegex(body, HIDDEN, f"{selector.strip()} hides startup failures in clean captures")
+
+    def test_startup_failures_after_a_successful_load_reach_the_status_line(self) -> None:
+        page = StartupMarkup()
+        page.feed((STUDIES / "index.html").read_text(encoding="utf-8"))
+        webgl = WEBGL_MESSAGE.search((STUDIES / "viewer.mjs").read_text(encoding="utf-8"))
+        self.assertIsNotNone(webgl, "viewer.mjs no longer reports a missing WebGL context")
+
+        started = self.boot(page)
+        self.assertEqual(started, {"started": True, "ready": True, "hidden": True, "text": page.status})
+
+        for name, study in (("module throws", THROWS_ON_IMPORT), ("model throws", THROWS_ON_BUILD)):
+            with self.subTest(name):
+                failed = self.boot(page, study)
+                self.assertEqual([failed["started"], failed["ready"], failed["hidden"]], [False, None, False])
+                self.assertNotIn(failed["text"], (page.status, webgl[1]))
+                self.assertIn("README.md", failed["text"])
+                self.assertNotIn(DETAIL, failed["text"])
+
+        no_webgl = self.boot(page, shim=NO_WEBGL)
+        self.assertEqual(no_webgl, {"started": False, "ready": None, "hidden": False, "text": webgl[1]})
