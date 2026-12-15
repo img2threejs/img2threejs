@@ -58,6 +58,11 @@ def skill_words() -> int:
     return module.word_count(str(SKILL))
 
 
+def opening_links(text: str) -> list[str]:
+    """Link targets a reader sees before the badge row; a commented or code-quoted link is not one."""
+    return MARKDOWN_LINK.findall(prose(visible_text(text.split("[![License", 1)[0])))
+
+
 def readme_section(heading: str) -> str:
     text = README.read_text(encoding="utf-8")
     match = re.search(rf"^## {re.escape(heading)}\n(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
@@ -142,12 +147,20 @@ class EntryLeadTest(unittest.TestCase):
         text = README.read_text(encoding="utf-8")
         opening = prose(text.split("[![License", 1)[0])
         self.assertLess(opening.index("procedural"), opening.index("generator"))
-        self.assertIn(START_ANCHOR, MARKDOWN_LINK.findall(opening))
+        self.assertIn(START_ANCHOR, opening_links(text))
         limits = prose(readme_section("Honesty about limits"))
         self.assertNotIn("by mirroring visible ones", limits)
         for term in ("symmetr", "inferred"):
             with self.subTest(term=term):
                 self.assertIn(term, limits)
+
+    def test_a_hidden_opening_start_link_does_not_count(self) -> None:
+        text = README.read_text(encoding="utf-8")
+        link = f"[{START_HEADING}]({START_ANCHOR})"
+        self.assertIn(link, text.split("[![License", 1)[0], "The opening keeps its visible start link")
+        for name, hidden in (("comment", f"<!-- {link} -->"), ("inline code", f"`{link}`")):
+            with self.subTest(hidden=name):
+                self.assertNotIn(START_ANCHOR, opening_links(text.replace(link, hidden, 1)))
 
     def test_start_is_reachable_early_from_both_entries(self) -> None:
         self.assertIn(f"README.md{START_ANCHOR}", MARKDOWN_LINK.findall(self.entry()))

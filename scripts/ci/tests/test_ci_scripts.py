@@ -361,6 +361,38 @@ class VisibleTextTest(unittest.TestCase):
         self.assertEqual(mdcommon.visible_text("`<!-- no` shown `[l](u)` more\nnext").split(), ["shown", "more", "next"])
         self.assertEqual(mdcommon.visible_text("a ` b\n\nc `").split(), ["a", "`", "b", "c", "`"])
 
+    def test_a_fence_closes_only_on_its_own_character_length_and_bare_delimiter(self):
+        cases = {
+            "shorter backtick pair in a 4-backtick fence": (
+                "a\n````md\n```\n## H\n```\n````\nb", ["a", "", "", "", "", "", "b"]),
+            "shorter tilde line in an unclosed 4-tilde fence": ("a\n~~~~\n~~~\n## H", ["a", "", "", ""]),
+            "text after a closing delimiter": ("a\n```\n``` x\n## H\n```\nb", ["a", "", "", "", "", "b"]),
+            "other character never closes": ("a\n~~~\n```\n## H\n~~~\nb", ["a", "", "", "", "", "b"]),
+            "a backtick info string with a backtick is no fence": ("```a`b\n## H", ["```a`b", "## H"]),
+            "a tilde info string may hold backticks": ("~~~a`b\n## H\n~~~\nc", ["", "", "", "c"]),
+        }
+        for name, (text, expected) in cases.items():
+            with self.subTest(case=name):
+                out = mdcommon.visible_text(text).split("\n")
+                self.assertEqual([line.strip() for line in out], expected)
+                self.assertEqual([fenced for _, _, fenced in mdcommon.iter_lines(text)],
+                                 [not line and bool(raw.strip()) for line, raw in zip(expected, text.split("\n"))])
+
+    def test_a_closed_comment_hides_a_delimiter_and_never_exposes_fenced_lines(self):
+        cases = {
+            "fence opener inside a closed comment": ("<!--\n```\n-->\n## H", ["", "", "", "## H"]),
+            "backticks inside a comment": ("<!-- `` x\n```` -->\n## H\nb", ["", "", "## H", "b"]),
+            "comment opener inside a fence": ("```\n<!--\n```\n## H", ["", "", "", "## H"]),
+            "code span before a fence": ("`a\n```\n## H\n`\n```\nb", ["`a", "", "", "", "", "b"]),
+            "comment then a genuine fence": ("<!-- c -->\n```\n## H <!--\n```\n## V", ["", "", "", "", "## V"]),
+        }
+        for name, (text, expected) in cases.items():
+            with self.subTest(case=name):
+                out = mdcommon.visible_text(text).split("\n")
+                self.assertEqual(len(out), len(text.splitlines()))
+                self.assertEqual([line.strip() for line in out], expected)
+        self.assertEqual([f for _, _, f in mdcommon.iter_lines("<!--\n```\n-->\n## H")], [False] * 4)
+
 
 if __name__ == "__main__":
     unittest.main()
