@@ -39,6 +39,116 @@ close-up details, changing sections and mixed hard/soft forms.
   [SDF subtraction](implicit_sdf_modeling.md) where the geometry fits, or a real wall and seat.
   Keep the attachment and evidence mapping when refining the surface.
 
+### Continuous relief on a turned wall
+
+A fluted bottle can match the outline with every groove missing. If the wall itself is pressed,
+form its relief in one connected surface, not on a second cylinder laid over it. A plain lathe varies
+radius by height, not angle. Make raised strips or other proud details as separate repeats only for
+real additions with gaps. Use the finish for grain and paint, not for formed recesses.
+
+Estimate pitch only on a known circular section in a rectified, nearly orthographic level view.
+On the visible arc away from the limbs, pick consecutive equivalent features on that circle (e.g.
+crest centers). With center `xc` and radius `Rpx` in pixels, `asin((x − xc) / Rpx)` gives the surface
+angle from the front meridian, not the angle of a line in the image. Estimate the count as
+`2π / median angular pitch` (radians); use pitch spread and uncertainty in `xc` and `Rpx` to give a
+plausible count range. Don't double the visible marks or claim unobserved count, depth or phase.
+
+Use this editable local Three.js wall only as a product-source refinement of a valid representation
+in the relevant unlocked pass. Keep the assembly datums, pivot, part IDs, materials and feature
+links; don't bypass a strict stop. The recipe is an open outer wall, not a standalone spec, closed
+solid or proof of fit. Join compatible end profiles to its unchanged circular seating bands using
+matching boundary samples. For a hollow part, bridge the rims to an inward-facing return wall and
+measure positive thickness through the grooves and joins; label inferred dimensions. Don't cap an
+intended opening. Recheck sections, seating and clearances against the actual mating parts in assembly.
+
+Local Y runs from 0 to `height`. Angle θ starts at +X toward −Z, as for the radial grip; front +Z is
+−π/2. `phaseDeg: 0` puts a groove floor at +X. The radius is
+`R − depth * s(y) * (1 + cos(count * (θ − phase))) / 2`: inward only. Smoothstep ramps `s(y)` up and
+down with zero slope at both ends of each fade. `band.start`, `band.end` and `band.fade` are local
+lengths. Supply a local `THREE` namespace. This example limits local radius and height to `1e-4`
+through `1e4`, avoids near-collapsed features and checks the allocation against both the supplied
+triangle budget and a one-million-triangle ceiling. These are recipe limits, not fit tolerances.
+
+```js
+function flutedWall({ radius, height, count, depth, phaseDeg, band, segmentsPerFlute = 8, maxTriangles }) {
+  const { start, end, fade } = band ?? {};
+  if (![radius, height, depth, phaseDeg, start, end, fade].every(Number.isFinite) ||
+      radius < 1e-4 || radius > 1e4 || height < 1e-4 || height > 1e4 ||
+      depth < 0 || (depth > 0 && depth < radius * 1e-6) || radius - depth < radius * 1e-6 ||
+      fade <= 0 || !Number.isSafeInteger(count) || count < 1 ||
+      !Number.isSafeInteger(segmentsPerFlute) || segmentsPerFlute < 8 || segmentsPerFlute % 2 ||
+      !Number.isSafeInteger(maxTriangles) || maxTriangles < 1) {
+    throw new RangeError('Invalid fluted wall dimensions, sampling or budget');
+  }
+  const lo = start + fade, hi = end - fade;
+  const ys = [0, start, start + fade / 2, lo, hi, end - fade / 2, end, height];
+  if (ys.some((y, i) => i > 0 && !(y - ys[i - 1] >= height * 1e-6))) {
+    throw new RangeError('Need positive seating bands, fades and a full-depth span');
+  }
+  const sectors = count * segmentsPerFlute;
+  const triangles = 2 * sectors * (ys.length - 1);
+  if (!Number.isSafeInteger(triangles) || triangles > Math.min(maxTriangles, 1_000_000)) {
+    throw new RangeError('Fluted wall exceeds triangle budget');
+  }
+
+  const stride = sectors + 1, vertices = stride * ys.length;
+  const positions = new Float32Array(3 * vertices);
+  const normals = new Float32Array(3 * vertices);
+  const uv = new Float32Array(2 * vertices);
+  const indices = vertices <= 65535 ? new Uint16Array(3 * triangles) : new Uint32Array(3 * triangles);
+  const phase = (phaseDeg % 360) * Math.PI / 180;
+  let index = 0;
+  for (const [row, y] of ys.entries()) {
+    const base = row * stride, seam = base + sectors;
+    const t = y <= start || y >= end ? 0 : y < lo ? (y - start) / fade : y > hi ? (end - y) / fade : 1;
+    const s = t * t * (3 - 2 * t);
+    const ds = 6 * t * (1 - t) * (y < lo ? 1 : -1) / fade;
+    for (let i = 0; i < sectors; i++) {
+      const a = base + i, u = i / sectors, theta = 2 * Math.PI * u;
+      const c = Math.cos(theta), sn = Math.sin(theta), arg = count * (theta - phase);
+      const wave = (1 + Math.cos(arg)) / 2;
+      const r = radius - depth * s * wave;
+      positions[3 * a] = r * c;
+      positions[3 * a + 1] = y;
+      positions[3 * a + 2] = -r * sn;
+      // Outward normal before normalization: e_r - (dr/dθ)/r * e_θ - (dr/dy) * e_y.
+      const q = depth * s * count * Math.sin(arg) / (2 * r);
+      const ny = depth * ds * wave;
+      const len = Math.hypot(1, q, ny);
+      normals[3 * a] = (c + q * sn) / len;
+      normals[3 * a + 1] = ny / len;
+      normals[3 * a + 2] = (-sn + q * c) / len;
+      uv[2 * a] = u;
+      uv[2 * a + 1] = y / height;
+      if (row + 1 < ys.length) {
+        const b = a + 1, d = a + stride;
+        indices[index++] = a; indices[index++] = b; indices[index++] = d;
+        indices[index++] = b; indices[index++] = d + 1; indices[index++] = d;
+      }
+    }
+    positions.copyWithin(3 * seam, 3 * base, 3 * base + 3);
+    normals.copyWithin(3 * seam, 3 * base, 3 * base + 3);
+    uv[2 * seam] = 1;
+    uv[2 * seam + 1] = uv[2 * base + 1];
+  }
+  return new THREE.BufferGeometry()
+    .setAttribute('position', new THREE.BufferAttribute(positions, 3))
+    .setAttribute('normal', new THREE.BufferAttribute(normals, 3))
+    .setAttribute('uv', new THREE.BufferAttribute(uv, 2))
+    .setIndex(new THREE.BufferAttribute(indices, 1));
+}
+
+const bottleWall = flutedWall({ radius: 2, height: 5, count: 8, depth: 0.25, phaseDeg: 0,
+  band: { start: 0.6, end: 4, fade: 0.5 }, maxTriangles: 2000 });
+```
+
+The open wall costs `2 * count * segmentsPerFlute * (rowCount - 1)` triangles. U splits at the
+copied seam and follows angle; V follows height, not the ring index. Set texture aspect or repeats
+from physical arc length versus height (roughly `2πR / height` for shallow flutes); angular U is not
+uniform arc length through deep grooves. Use whole U repeats of tileable samples with matching
+edges, not a stretched unique print or one wrapped photo patch. Inspect checker density and seam,
+key-only highlights and neutral clay relief before judging the finish.
+
 ## Material Recipes
 
 - wood: brown base, vertical grain normal, roughness variation, darker creases, lighter worn edges

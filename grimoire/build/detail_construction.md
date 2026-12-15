@@ -70,6 +70,7 @@ or a network connection. It is not evidence that one image alone recovers that c
 | Changing elliptical section that tapers | `tapered-sweep` with `geometryDescriptor.taperedSweep.stations`: `{position, rx, rz, twist}` (`twist` in degrees, optional). | Strict rejects "stations barely taper" if `min(max(rx,rz))/max(max(rx,rz))` over all stations exceeds 0.55. Don't force a taper: use a `tube` for a constant circular section, a TS loft for other sections, or [SDF smooth union](implicit_sdf_modeling.md) for one welded soft volume, not thin layers or sliding joints. |
 | Softened built-in solid | `geometryDescriptor.subdivide` on supported box, sphere, ellipsoid, cylinder, cone or capsule. | There is no spec-native cage. Loft/lathe/extrude cannot be statically budgeted for subdivision; don't stack it on SDF. Shape an explicit TS surface or inspect a local Blender cage first. |
 | Repeated details | `repetitionSystems` is radial. Check the parent is in the emitting pass or the repeat can fall back to root. | Use explicit named components or a TS array for a straight row. A `placement.mode` label does not change the emitter. |
+| Pressed flutes in a turned wall | [Form the relief in one continuous wall](geometry_patterns.md#continuous-relief-on-a-turned-wall). | Use separate repeats for real attachments with gaps; leave grain and paint to the finish. |
 
 If the generator reports `BLOCKED`, correct the cited spec issue and rebuild the unlocked pass; do
 not disable strict checks or repurpose a pass to fit this part. Keep Python for local measurements
