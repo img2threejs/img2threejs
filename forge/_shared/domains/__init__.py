@@ -22,9 +22,11 @@ Optional keys, each defaulting to "contributes nothing":
 
 from __future__ import annotations
 
+import errno
 import importlib.util
 import json
 import os
+import stat
 from pathlib import Path
 from typing import Any, Final
 
@@ -40,6 +42,8 @@ _ALLOWED: Final = {
     "specCollection",
     "rigSteps",
 }
+# What Path.is_file() reads as "not a file": absence keeps meaning "contributes nothing".
+_ABSENT_ERRNOS: Final = frozenset({errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP})
 
 
 class DomainRegistryError(ValueError):
@@ -55,19 +59,22 @@ def _load_module(path: Path) -> Any:
     return module
 
 
-def _validate(entry: Any, source: Path) -> dict[str, Any]:
+def _validate(entry: Any, source: str) -> dict[str, Any]:
     if not isinstance(entry, dict):
-        raise DomainRegistryError(f"{source.name}: DOMAIN must be a mapping")
+        raise DomainRegistryError(f"{source}: DOMAIN must be a mapping")
     for key in _REQUIRED:
         if not entry.get(key):
-            raise DomainRegistryError(f"{source.name}: DOMAIN is missing required key {key!r}")
+            raise DomainRegistryError(f"{source}: DOMAIN is missing required key {key!r}")
+    if not isinstance(entry["id"], str):
+        # The id becomes a --profile choice and a dict key; a container or number is neither.
+        raise DomainRegistryError(f"{source}: DOMAIN id must be a string, not {type(entry['id']).__name__}")
     unknown = sorted(set(entry) - _ALLOWED)
     if unknown:
         # Refused rather than ignored: a typo'd key would otherwise silently contribute nothing.
-        raise DomainRegistryError(f"{source.name}: DOMAIN has unknown key(s) {unknown}")
+        raise DomainRegistryError(f"{source}: DOMAIN has unknown key(s) {unknown}")
     for steps_key, anchor_key in (("setupSteps", "setupAnchorBefore"), ("passSteps", "passAnchorBefore")):
         if entry.get(steps_key) and not entry.get(anchor_key):
-            raise DomainRegistryError(f"{source.name}: {steps_key} needs {anchor_key}")
+            raise DomainRegistryError(f"{source}: {steps_key} needs {anchor_key}")
     return entry
 
 
@@ -80,7 +87,7 @@ def registered_domains() -> dict[str, dict[str, Any]]:
     """
     found: dict[str, dict[str, Any]] = {}
 
-    def claim(entry: Any, source: Path) -> None:
+    def claim(entry: Any, source: str) -> None:
         entry = _validate(entry, source)
         if entry["id"] in found:
             # Two providers claiming one id is ambiguous; the base must not pick one.
@@ -94,10 +101,10 @@ def registered_domains() -> dict[str, dict[str, Any]]:
         entry = getattr(module, "DOMAIN", None)
         if entry is None:
             raise DomainRegistryError(f"{path.name}: a domain module must declare DOMAIN")
-        claim(entry, path)
+        claim(entry, path.name)
 
     for path, entry in _installed_plugin_domains():
-        claim(entry, path)
+        claim(entry, _where(path))
 
     return found
 
@@ -106,49 +113,101 @@ def _img2_home() -> Path:
     return Path(os.environ.get("IMG2_HOME") or Path.home() / ".img2")
 
 
+def _where(path: Path) -> str:
+    """A file named for an error message: repr escapes control characters a registry id may carry."""
+    return repr(str(path))
+
+
+def _is_file(path: Path, what: str) -> bool:
+    """Path.is_file() without turning a check that could not run into a raw error or into absence.
+
+    Nothing there (or a non-directory, dangling or looping component) still means "contributes
+    nothing". Anything else -- an unsearchable parent above all -- names the file instead.
+    """
+    try:
+        return stat.S_ISREG(os.stat(path).st_mode)
+    except OSError as exc:
+        if exc.errno in _ABSENT_ERRNOS:
+            return False
+        raise DomainRegistryError(f"cannot check {what} at {_where(path)}: {exc.strerror or exc}") from exc
+    except ValueError as exc:  # os.stat refuses a path with an embedded NUL byte
+        raise DomainRegistryError(f"cannot check {what} at {_where(path)}: {exc}") from exc
+
+
+def _read_json(path: Path, what: str) -> Any:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise DomainRegistryError(f"cannot read {what} at {_where(path)}: {exc.strerror or exc}") from exc
+    except UnicodeDecodeError as exc:
+        raise DomainRegistryError(f"{what} at {_where(path)} is not UTF-8: {exc.reason} at byte {exc.start}") from exc
+    try:
+        return json.loads(text)
+    except (ValueError, RecursionError) as exc:  # JSONDecodeError, oversized integers, runaway nesting
+        raise DomainRegistryError(f"{what} at {_where(path)} is not valid JSON: {exc}") from exc
+
+
+def _step_rows(rows: Any, declaration: Path, key: str, plugin_dir: str) -> tuple[tuple[str, str], ...]:
+    """Steps arrive as JSON arrays; the splice unpacks them as (id, command) pairs.
+
+    Checked by type rather than by attempting the unpack: a two-character string or a mapping
+    unpacks without error and would otherwise contribute steps nobody wrote.
+    """
+    if not isinstance(rows, list):
+        raise DomainRegistryError(f"{_where(declaration)}: {key} must be an array of [id, command] pairs")
+    for index, row in enumerate(rows):
+        if not isinstance(row, list) or len(row) != 2:
+            raise DomainRegistryError(f"{_where(declaration)}: {key}[{index}] must be an [id, command] pair")
+        for field, value in zip(("id", "command"), row):
+            if not isinstance(value, str) or not value.strip():
+                raise DomainRegistryError(f"{_where(declaration)}: {key}[{index}] {field} must be a nonblank string")
+    # {plugin_dir} is resolved here, the same substitution the harness performs, so a checklist command
+    # a plugin supplied is runnable from the workspace without the caller knowing where it lives.
+    return tuple((step_id, command.replace("{plugin_dir}", plugin_dir)) for step_id, command in rows)
+
+
 def _installed_plugin_domains() -> list[tuple[Path, Any]]:
     """Domain declarations from installed plugins.
 
     Reads the harness registry rather than globbing the plugins directory, so a checkout left behind
     by a removed plugin does not silently contribute steps. A plugin that ships no `domain.json`
     simply contributes no domain -- it may still provide capabilities.
+
+    Both files are external input: every malformed, undecodable or unreadable form is a
+    DomainRegistryError naming the file, which callers already handle -- state.py degrades its
+    choices to the base profiles -- and never a raw exception or an extra profile choice.
     """
-    registry = _img2_home() / "plugins.json"
-    if not registry.is_file():
+    home = _img2_home()
+    registry = home / "plugins.json"
+    if not _is_file(registry, "the plugin registry"):
         return []
-    try:
-        rows = json.loads(registry.read_text(encoding="utf-8")).get("plugins") or []
-    except (OSError, json.JSONDecodeError) as exc:
-        raise DomainRegistryError(f"cannot read the plugin registry at {registry}: {exc}") from exc
+    document = _read_json(registry, "the plugin registry")
+    if not isinstance(document, dict):
+        raise DomainRegistryError(f"the plugin registry at {_where(registry)} must be a JSON object, "
+                                  f"not {type(document).__name__}")
+    rows = document.get("plugins")
+    if rows is None:
+        rows = []
+    if not isinstance(rows, list):
+        raise DomainRegistryError(f"the plugin registry at {_where(registry)}: \"plugins\" must be an array, "
+                                  f"not {type(rows).__name__}")
 
     out: list[tuple[Path, Any]] = []
-    for row in rows:
-        plugin_id = (row or {}).get("id")
-        if not plugin_id:
+    for index, row in enumerate(rows):
+        plugin_id = row.get("id") if isinstance(row, dict) else None
+        if not isinstance(plugin_id, str) or not plugin_id:
+            raise DomainRegistryError(f"the plugin registry at {_where(registry)}: plugins[{index}] must be an "
+                                      "object with a non-empty string id")
+        declaration = home / "plugins" / plugin_id / "domain.json"
+        if not _is_file(declaration, f"plugin {plugin_id!r}'s domain declaration"):
             continue
-        declaration = _img2_home() / "plugins" / plugin_id / "domain.json"
-        if not declaration.is_file():
-            continue
-        try:
-            entry = json.loads(declaration.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
-            raise DomainRegistryError(f"cannot read {declaration}: {exc}") from exc
-        # Steps arrive as JSON arrays; the splice unpacks them as (id, command) pairs. {plugin_dir}
-        # is resolved here, the same substitution the harness performs, so a checklist command a
-        # plugin supplied is runnable from the workspace without the caller knowing where it lives.
-        plugin_dir = str(declaration.parent)
+        entry = _read_json(declaration, f"plugin {plugin_id!r}'s domain declaration")
+        if not isinstance(entry, dict):
+            # Before any key access: `key in entry` on a string is a substring test, on a number a TypeError.
+            raise DomainRegistryError(f"{_where(declaration)}: DOMAIN must be a mapping, not {type(entry).__name__}")
         for key in ("setupSteps", "passSteps", "rigSteps"):
             if key in entry:
-                try:
-                    entry[key] = tuple(
-                        (step_id, command.replace("{plugin_dir}", plugin_dir)) for step_id, command in entry[key]
-                    )
-                except (TypeError, ValueError, AttributeError) as exc:
-                    # Unpacking used to run before validation, so a malformed row surfaced as a bare
-                    # ValueError/AttributeError instead of an error naming the file at fault.
-                    raise DomainRegistryError(
-                        f"{declaration}: {key!r} rows must be [id, command] pairs of strings"
-                    ) from exc
+                entry[key] = _step_rows(entry[key], declaration, key, str(declaration.parent))
         out.append((declaration, entry))
     return out
 

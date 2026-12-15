@@ -1,28 +1,33 @@
 ---
 name: img2threejs
-description: Turn reference images into textured GLBs with a generator, Blender cleanup and host-model likeness review. Jev is optional. Also reconstruct in code as procedural, animation-ready Three.js models.
+description: Reconstruct an editable procedural Three.js model from one image with the single-image procedural entry. Also generate textured GLBs with Blender cleanup and host-model likeness review; Jev is optional.
 license: Apache-2.0
 version: 2.0.1
 ---
 
-# img2threejs — Image to textured 3D model
+# img2threejs — Editable procedural models and textured GLBs
 
-img2threejs turns a reference image into a **textured, realistic 3D model (GLB)**: an image-to-3D
-generator makes the mesh and PBR textures, Blender (bpy) inspects, normalizes and renders it, and
-the host model reviews likeness against the reference. The model is generated, not code-built.
-**Procedural** reconstruction uses a sculpt spec and Three.js: choose `--profile procedural-<domain>`
-or start without a configured generator. An emission target (`--target <kind>`) only transforms an
-already-built model.
+**Choose before setup.** Resume existing state first; honor explicit profile, domain, backend and
+target. A private image limited to local measurement takes the
+[measure-only lane](grimoire/intake/procedural_decisions.md#measure-only-private-image) before any
+access, over all image-reading steps. For a new standalone generic object from one authorized
+image, requests for editable source, procedural reconstruction or code, or that name the
+single-image procedural entry, go to the [Single-image procedural entry](#single-image-procedural-entry). Select `procedural-generic` there
+even if a generator is configured; that entry calls no provider or installer.
 
-Requirements (the textured path fails closed without them, it never fakes a model):
+A plain request keeps the existing default: textured with a configured generator, procedural
+otherwise. Configuration is not permission for a paid call. Textured uses generated mesh and
+PBR textures, Blender inspection/normalization/renders, and host-model likeness review.
+Procedural builds from a sculpt spec in Three.js. `--target <kind>` only transforms an already-built model.
+
+Textured requirements (this path fails closed):
 - a Tripo MCP tool in the host (`mcp__tripo_make`) with an account and credits — paid, per generation;
 - a bpy runtime from `img2 provision`, named by `IMG2_CHARACTER_BPY_PYTHON` or `IMG2_BLENDER_PYTHON`;
 - user attestation for the named host model before image review (`forge/route.py attest-host-model`);
   host answers are `model:<id>`, never Jev. Explicit Jev needs separate disclosure and paid consent.
 
 Use the host's image reader, browser MCP, project preview or supplied screenshot for visual checks.
-
-Follow this router in order. Read each named `grimoire/` or `docs/` contract at its stage.
+Follow this router in order; read each named `grimoire/` or `docs/` contract at its stage.
 
 ## Canonical shared checkout
 
@@ -32,10 +37,9 @@ For Hermes profile links, manual setup and troubleshooting, see [`docs/INSTALL.m
 
 ## When To Use
 
-The user attaches/points to an object image and wants a 3D model of it (textured GLB by default).
-Under an explicit `procedural-*` profile: a procedural Three.js model, a reconstruction/animation/
-destruction plan, a sculpt spec, or code; material studies, action-ready props, game objects,
-botanical/mechanical parts, and stylized reconstructions.
+For object images: textured GLB on the default textured route; on `procedural-*`, Three.js
+models, reconstruction/animation/destruction plans, sculpt specs, code or material studies.
+Examples include action-ready props, game objects, botanical/mechanical parts and stylized models.
 
 ## Route decisions (mandatory for every routed workflow)
 
@@ -45,13 +49,13 @@ build strategy, review, repair and completion are unavailable for everyone, incl
 `decision.py`, `terminal.py`, `cs2_evidence.py` and `route.py --complete-child` return `routing-only`
 (exit 3). Use `forge/next.py --state <child-state>` for read-only status; do not request login.
 Executable outage fallback is disabled; reject both fallback flags and do not use the OMP adapter.
-Do not report a decided route or pending child as a deliverable. Never downgrade 3D to 2D.
+Never report a decided route or pending child as a deliverable; never downgrade 3D to 2D.
 
 ## Profile preflight (once per run, before `forge/next.py`)
 
 Default installation selects character, cs2, interior and pixi2d; Jev is explicitly opt-in.
 An explicit install-time subset is recorded in `$IMG2_HOME/runtime/selectors.json`.
-Before routing, from the skill checkout run:
+For routing, run from the skill checkout:
 
 ```bash
 python3 forge/preflight.py
@@ -89,28 +93,59 @@ adds none. See [the textured checklist](docs/TEXTURED.md).
 
 ## Core Promise
 
-Procedural opt-in: sculpt from a photo, in order — never one-shot a mesh:
-1. **Run `python3 forge/next.py --state .img2threejs/state.json [<spec>]` first**, at every start,
-   resume, and before every correction iteration. It reports the ordered checklist, exact next
-   command, evidence status, and bounded correction-loop status; it never replaces the spec/pass
-   gates. Obey a hard stop; never continue from memory.
-2. **Validate** the image is a suitable 3D target (`grimoire/intake/validation_rubric.md`).
-3. **Assess** object class + complexity, then write a `qualityContract` before any code.
-4. **Spec** it: component hierarchy, materials, lighting, pivots, sockets, action anchors.
-5. **Build pass-by-pass** from blockout → structure → form → material → lighting → interaction → optimization.
-6. **Verify** each pass with a screenshot compared against the reference; fail a pass if an
-   identity-defining feature is wrong even when the global score looks fine.
+Procedural: never one-shot a mesh.
+1. **Run `python3 forge/next.py --state .img2threejs/state.json [<spec>]`** before checklist work,
+   on resume and before corrections. Read the step, command, evidence and budget. Honor hard stops;
+   chat and state cannot replace spec/pass gates.
+2. **Validate** suitability (`grimoire/intake/validation_rubric.md`); single-image: no catalogue or extra references.
+3. **Assess** class and complexity; write the `qualityContract` before code.
+4. **Spec** hierarchy, materials, lighting, pivots, sockets and action anchors.
+5. **Build** only the unlocked pass.
+6. **Verify** each pass with screenshot/reference comparison; a bad identity-defining feature
+   fails even with a good global score.
 
-State explicitly when output is approximate/stylized/low-poly. A single image cannot reveal
-hidden sides or guarantee exact geometry — say so instead of faking confidence.
+Label approximate, stylized or low-poly output. One photo cannot reveal hidden sides or guarantee exact geometry.
+
+## Single-image procedural entry
+
+Only for the standalone request above, never a pending routed child. Resume the recorded lane with
+`next` only; never re-init. Apply [measure-only](grimoire/intake/procedural_decisions.md#measure-only-private-image)
+before any image read or script. Without permission to view, leave visual observations unmeasured.
+If authorized to start:
+
+1. Observe only the [original](grimoire/intake/image_analysis.md) with permission. No catalogue,
+   additional image, prior model or product lookup. Separate measurements, bounded assumptions and
+   unknowns; recollection is inference, hidden geometry never observed.
+
+Follow [standalone preflight](grimoire/intake/procedural_decisions.md#standalone-preflight). Set
+`SKILL` to this pinned checkout and `REFERENCE_IMAGE` to the original path. In the run directory,
+supply the profile yourself:
+
+```bash
+python3 "$SKILL/forge/state.py" init --state .img2threejs/state.json \
+  --reference "$REFERENCE_IMAGE" --profile procedural-generic --spec object-sculpt-spec.json
+python3 "$SKILL/forge/next.py" --state .img2threejs/state.json
+```
+
+Resolve printed `forge/...` and `grimoire/...` paths through `$SKILL`; quote script paths (including
+`"$SKILL/runtime/..."`). Keep artifacts relative to the run directory.
+
+2. At `local-spec-search`, before assessment, name the discriminating check. Search by mechanism
+   (`search_specs.py`: 3 hits, 2 queries per decision, 12 new per run, one reserved for assessment).
+   Check prerequisites; apply, estimate, abstain or reject in the run note. [Hits are methods, not object evidence](grimoire/intake/procedural_decisions.md).
+3. Build only the unlocked pass; fit per [mechanical fits](grimoire/build/mechanical_fits.md).
+4. Read real captures and measurements, compare, repair the first failed cause within budget,
+   recheck dependents, honor hard stops: [evidence](grimoire/review/procedural_evidence.md).
+
+Deliver source, views, unknowns and the verified scope.
 
 ## Mandatory Local State Gate
 
-Conversation context is disposable; `.img2threejs/state.json` is the local checklist authority.
-Initialize once per reconstruction, then gate every step through it:
+`.img2threejs/state.json`, not chat, governs the checklist. Initialize once; gate every step.
+Set `PROFILE` to `procedural-generic`, `procedural-character` or `procedural-<id>`, where `<id>` is the installed domain id:
 
 ```bash
-python3 forge/state.py init --state .img2threejs/state.json --reference <img> --profile <procedural-generic|procedural-character|procedural-installed-domain> --spec object-sculpt-spec.json
+python3 forge/state.py init --state .img2threejs/state.json --reference <img> --profile "$PROFILE" --spec object-sculpt-spec.json
 python3 forge/next.py --state .img2threejs/state.json [object-sculpt-spec.json]
 python3 forge/state.py mark <step-id> --state .img2threejs/state.json --evidence <path>
 ```
@@ -128,12 +163,12 @@ python3 forge/state.py mark <step-id> --state .img2threejs/state.json --evidence
   manifest, and a machine-readable domain review before AI review; `character` requires the
   character contracts and landmark evidence; `animated-character` (requires the installed plugin-character) adds all of `character` plus the
   nine Stage R steps (`grimoire/readiness/animation_contract.md`). Pick it whenever the rig must
-  MOVE — on `character` the Stage R gates are absent and the build completes without ever running
-  them, which is how animation used to ship broken. Its order is load-bearing: repair the mesh,
+  MOVE — on `character` the Stage R gates are absent and the build completes without running
+  them. Its order is load-bearing: repair the mesh,
   freeze it, bind additively, then verify parity. Every profile records suitability, projection
   applicability, and
   material-evidence applicability. The state file is a resumability index, not visual evidence:
-  renders, specs, review history, and deterministic gates remain the authoritative artifacts.
+  renders, specs, review history and deterministic gates remain authoritative.
 
 ## Required Inputs
 
@@ -147,23 +182,18 @@ python3 forge/state.py mark <step-id> --state .img2threejs/state.json --evidence
 ## The Loop (scripts do enforcement; agent vision does judgment)
 
 Run scripts from the skill root (`forge/...`). Pure Python 3.10+ stdlib, no pip installs.
-Full flags: `grimoire/scripts.md`. Never let a script *score* visuals — that is the agent's job.
+Flags: `grimoire/scripts.md`. Never let a script *score* visuals — that is the agent's job.
 
-1. **Analyze the image first** (agent vision, before any script): work the layered observation
-   protocol in `grimoire/intake/image_analysis.md` — identify/classify, decompose macro→meso→micro,
-   map part relationships, name materials in PBR terms, list identity-defining features, and flag
-   what the single view hides. Observation before inference; controlled 3D vocabulary; 3D
-   object-space not 2D image-space. Then probe local images:
-   `forge/stage1_intake/probe_image.py <image>` (metadata only, not a visual check).
+1. **Analyze the image first** (authorized vision, before scripts): `grimoire/intake/image_analysis.md`
+   guides identification/classification, macro→meso→micro decomposition, relationships, PBR materials,
+   identity features and hidden regions. Observe before inferring; use controlled 3D object-space
+   vocabulary. Then probe local images: `forge/stage1_intake/probe_image.py <image>` (metadata only).
 1a. **Local Spec Search** — after image analysis, before writing or refining a spec, pull local
-    domain evidence (anatomy/PBR/wear/geometry/runtime/physics) rather than inventing it:
+    domain evidence rather than inventing it:
     `python3 forge/stage2_spec/new_pre_spec_assessment.py "Name" --image <img> --out assessment.json`
-    (auto-runs BM25 over the `core_3d` collection, or the collection a declared domain contributes
-    -- the collection is NEVER guessed from the target name; writes a `localSpecSearch` bundle that
-    `new_sculpt_spec.py --assessment` carries into the spec). Full query-expansion recipe
-    (bilingual terms, focused `search_specs.py` retrieval, cache rules):
-    `grimoire/intake/local_spec_search.md`. MUST read it before retrying an incomplete or
-    domain-specific query.
+    (BM25 over `core_3d` or a declared domain's collection, NEVER guessed from the target name; its
+    `localSpecSearch` bundle reaches the spec via `new_sculpt_spec.py --assessment`). MUST read
+    `grimoire/intake/local_spec_search.md` before retrying an incomplete or domain-specific query.
 1b. **Domain intake** — when a domain plugin serves the item, complete its intake steps before
     pre-spec authoring (admission, heuristic signal, classification, family/route resolution).
     MUST read the contract its step names, completely, before creating the manifest or
@@ -171,11 +201,10 @@ Full flags: `grimoire/scripts.md`. Never let a script *score* visuals — that i
 1c. **Optional fidelity evidence adapters** — only when they improve an observed weak point; the
     stdlib core remains authoritative. Thin/complex masks → local SAM2; character face/pose →
     MediaPipe; weak front/back cues → Depth Anything V2
-    (`forge/stage1_intake/run_vision_adapter.py <segment|landmarks|depth> ...`; every adapter emits
-    provenance; monocular depth is relative only). **MCP-only scene mutations never count as
+    (`forge/stage1_intake/run_vision_adapter.py <segment|landmarks|depth> ...`; each emits provenance;
+    monocular depth is relative only). **MCP-only scene mutations never count as
     implementation** — write the proven change back to the spec or TypeScript, rebuild, recapture.
-    Full adapter + MCP routing and authority boundaries:
-    `docs/integrations/reference_fidelity_tooling.md`.
+    Adapter and MCP authority boundaries: `docs/integrations/reference_fidelity_tooling.md`.
 2. **Pre-Spec Assessment Gate** — classify + score complexity + write the quality contract:
    `forge/stage2_spec/new_pre_spec_assessment.py "Name" --image <img> --complexity <simple|moderate|complex|ultra-complex> --out assessment.json`. Rules: `grimoire/intake/quality_contract.md`.
    Set `objectClass.primaryDomain` (`object` | `character` | `hybrid`) and fill the seeded
@@ -186,24 +215,28 @@ Full flags: `grimoire/scripts.md`. Never let a script *score* visuals — that i
    step 2c — a procedural finish for a patterned skin (Doppler/Gamma/Marble/Fade) reads visibly
    wrong against the reference. A domain plugin ships its own finish rulebook and texture-acquisition
    guide; read what its checklist steps name.
-2b. **Detail inventory** (do not skip for detailed subjects) — scan zones and enumerate every
-   identity-defining small detail (gloss, bevel, fasteners, linework, contours, stains):
+2b. **Detail inventory** (mandatory for detailed subjects): scan zones for identifying detail
+   (gloss, bevels, fasteners, linework, contours, stains):
    `forge/stage1_intake/build_detail_inventory.py <image> --mode grid-3x3 --out-dir <dir> --out di.json`.
-   Each detail MUST map to a `component.localFeatures` or `material.localOverrides` entry — never
-   prose only. Taxonomy + 3D-term recipes: `grimoire/intake/detail_inventory.md`.
-2c. **Projection-first fidelity** (characters AND reference-matched surfaces — painted skins,
-   decals, painted patterns) — when the goal is matching a specific reference's surface, put the
-   photo's own pixels on the mesh instead of approximating them procedurally. This is the single
-   biggest fidelity lever; a procedural material for a patterned surface is the #1 reconstruction
-   failure. Recipe (`grimoire/character/likeness_maximization.md` — its two levers generalize past
+   Map each to `component.localFeatures` or `material.localOverrides`, not prose alone
+   (`grimoire/intake/detail_inventory.md`). Standalone: `di.json` is not read by spec authoring.
+   Before authoring, copy only filled rows and the scan method into `assessment.json` at
+   `preSpecAssessment.detailInventory`; preserve `targetMinDetails` and other assessment fields.
+   Omit empty placeholders; leave `realization` unset until authoring. Compare draft to assessment:
+   `localFeature` rows gain `realization: "unreported"`, `map` rows `"map-only"`; not evidence of completed geometry.
+2c. **Projection-first fidelity** (characters AND reference-matched painted skins, decals or
+   patterns) — when the goal is matching a specific reference's surface, put the photo's own pixels
+   on the mesh instead of approximating them procedurally; a procedural material for a patterned
+   surface is the #1 reconstruction failure. Recipe
+   (`grimoire/character/likeness_maximization.md` — its two levers generalize past
    characters): solve the camera (`stage1_intake/solve_camera_pose.py` → `referenceCamera`),
    **de-light** the reference (`stage1_intake/delight_albedo.py`, hard requirement — de-lighting is
    what makes projection safe), then project the de-lit crop and bake it into UVs
    (`stage3_build/bake_projected_texture.py --mesh-id <id>`). For a painted skin the projected de-lit
    crop IS the finish — no procedural Doppler material. For characters, first capture landmarks
    (`stage1_intake/extract_landmarks.py --out anatomy.json`), fill `preSpecAssessment.anatomy`,
-   route `grimoire/character/reconstruction.md`. A single view cannot show hidden sides — report
-   per-region confidence and request more views when it matters.
+   route `grimoire/character/reconstruction.md`. A single view hides some sides; report per-region
+   confidence. Request needed extra views only outside the standalone one-image lane.
    Character sub-routes, in order — decide what parts exist before shaping any, and shape the head
    before the hair that sits on it:
    - **Parts** — `grimoire/character/structure_decomposition.md`
@@ -217,14 +250,16 @@ Full flags: `grimoire/scripts.md`. Never let a script *score* visuals — that i
    `anatomy.source: "canon-table"` so canon is never mistaken for measurement, refuses to run when
    the spec names a reference image, and names anything the corpus does not supply rather than
    interpolating it.
-3. Author the spec from the assessment:
-   `forge/stage2_spec/new_sculpt_spec.py "Name" --image <img> --assessment assessment.json --augmentation spec-augmentation.json --domain <profile> --out object-sculpt-spec.json` (the checklist step carries the resolved flags).
-   Replace generic starter `featureReviewTargets` with the object's real identity-defining
-   systems (≤5 critical, ≤3 important per pass); for characters add `anatomy-proportion`,
+3. Author from the assessment. Standalone generic:
+   `python3 forge/stage2_spec/new_sculpt_spec.py "Name" --image "red block.png" --assessment assessment.json --out object-sculpt-spec.json`.
+   From separate run directories, quote the full checkout script path.
+   Installed domains: use checklist-resolved `--augmentation spec-augmentation.json --domain <profile>` after emitting augmentation.
+   Replace starter `featureReviewTargets` with subject-specific identity-defining systems
+   (≤5 critical, ≤3 important per pass); for characters add `anatomy-proportion`,
    `face-landmark-placement`, `pose-silhouette`, `outfit-and-palette`. Use 3D-graphics terms only
    (`grimoire/glossary/3d_vocabulary.md`), never "nice/smooth/shiny". Classify every component's
    `topologyClass`/`topologyRationale` per `grimoire/intake/surface_topology.md` before picking a
-   `primitive` — this is what prevents a continuous organic form from being picked as a box.
+   `primitive` — don't box continuous organic forms.
 4. When material fidelity matters and a source image exists, analyze each material's **finish** then
    extract reference PBR evidence, both per crop (verify the crop is on the part you think it is):
    - `forge/stage1_intake/analyze_texture.py <crop> --spec spec.json --material-id <id> --in-place`
@@ -264,13 +299,12 @@ Full flags: `grimoire/scripts.md`. Never let a script *score* visuals — that i
 7. Render the current pass in a browser/preview, capture a screenshot at a review viewpoint.
 7a. **Off-axis and placement gates — a single review viewpoint is not evidence about the model.**
    Capture a turntable, not one frame, and run all three; each catches a defect class the older
-   gates pass by construction (a hole through a skull, a hat at hip height and a floating charm all
-   survived eight front-only review rounds):
+   gates pass by construction:
    `forge/stage4_review/turntable_gate.py --capture 0=front.png --capture 90=right.png --capture 180=rear.png --capture 270=left.png --json`
    Run `node runtime/scripts/export_mesh_geometry.mjs --url <preview> --out meshes.json` then
    `forge/stage4_review/self_intersection.py meshes.json --json`. For frozen-buffer rig review,
    use `node runtime/scripts/export_mesh_buffers.mjs --url <preview> --out mesh.json`.
-   If the installed checkout lacks the required exporter, the gate is unmeasured; do not pass it.
+   If the checkout lacks the required exporter, the gate is unmeasured; do not pass it.
    `forge/stage4_review/attachment_anchor.py object-sculpt-spec.json --measured measured.json --json`
    All three exit `0` clean / `1` gate failure / `2` error. A failure blocks `continue` even when
    the global fidelity score passes. Read `sampledVertexCount` / `unmeasuredAttachments` /
@@ -328,16 +362,14 @@ schema in `docs/specs/render-profile.v2.schema.json` (+ example; fail-closed val
 ## Gates (do not skip)
 
 Before any visual review or `continue` decision, MUST read the full gate-by-gate contract in
-`grimoire/review/gates_reference.md` (Divine Eye, VLM rescue, multi-angle, interior difference,
-chirality, hair, domain review, bounded correction, Divine Eye fitting, screenshot feedback, assembly,
-attachment, material, detail inventory, rig payload, character track). In short:
+`grimoire/review/gates_reference.md`. In short:
 
 - Validate references first (`grimoire/intake/validation_rubric.md`, `check_reference_admission.py`).
 - `divine_eye.py` is deterministic-first; the VLM (`vlm_gate.py`) is a gated last layer, never
   consulted on a hard-gate failure.
 - A non-planar form must hold from ≥2 angles (`diagnose_render_multi_angle.py`).
-- Measure INSIDE the silhouette every visual pass (`interior_difference.py`). Silhouette IoU reads
-  ~11% of figure cells: a model with its face deleted scored the same 0.8803 as the finished face.
+- Measure INSIDE the silhouette every visual pass (`interior_difference.py`): silhouette IoU cannot
+  see a deleted face.
 - Every `-l`/`-r` pair is a MIRROR, not a rotation — hard at spec time (`validate_chirality`). A pair
   wrong the same way on both sides still passes, and needs `medial_lateral_bias` vs a reference.
 - Hair subjects: `scalp_exposure.py` is HARD and runs on geometry before any render; `hair_gate.py`
@@ -345,8 +377,7 @@ attachment, material, detail inventory, rig payload, character track). In short:
 - Flat colour regions with hard boundaries (blaze/bib/socks, livery stripe, painted marking) are an
   identity feature, so their boundaries are gated on geometry: `vertex_region_gate.py`. Never a
   texture — this pipeline emits code; the shape predicates live in `_shared/vertex_paint.py`.
-- A curve claim ("curled into a hook, not a straight cone") needs `swept_arc_gate.py`: silhouette IoU
-  passes a straight cone occupying roughly the right cells.
+- A curve claim ("curled into a hook") needs `swept_arc_gate.py`: silhouette IoU passes a straight cone.
 - Character builds validate the rig payload (`stage5_rig/validate_rig_payload.py`) before binding a
   `THREE.Skeleton`; it proves payload integrity only, never pose stress or likeness.
 - A rig that must MOVE runs the animation gates too (`grimoire/readiness/animation_contract.md`;
@@ -376,13 +407,12 @@ After every pass, decide exactly one: `continue | refine-spec | refine-code | re
 decision, MUST read the root-cause guide + fidelity scale in `grimoire/review/self_correction.md`,
 record the decision, and re-run the local state gate.
 
-**Small features need a different instrument.** Divine Eye's SSIM/tonal/edge signals run on a 64×64
-luma grid, so a detail a few pixels wide is absent before any comparison happens. When fidelity
-depends on individual tears, spars, fangs or eyes, use the four-tier microscope:
-`grimoire/review/divine_eye_microscope.md`. Two empirically established rules from it: measure
-fidelity on a component's **visible footprint** (full frame minus a component-hidden frame), never
-on an isolation render; and never colour-gate a **concave** feature, where a dark ratio captures
-cavity shading rather than material.
+**Small features need a different instrument.** Divine Eye's signals run on a 64×64 luma grid, so a
+detail a few pixels wide is absent before any comparison. When fidelity depends on individual tears,
+spars, fangs or eyes, use the four-tier microscope: `grimoire/review/divine_eye_microscope.md`.
+Two rules from it: measure a component's **visible footprint** (full frame minus a component-hidden
+frame), never an isolation render; never colour-gate a **concave** feature, where a dark ratio
+captures cavity shading rather than material.
 
 ## Transparency and Process Debugging
 
@@ -404,8 +434,6 @@ Hair has failure modes no other gate can see. Full contract, measurements and no
 
 - Roots bind to the scalp as `(u, v)`, never absolute positions (hard validation error).
 - `standProud` is generator-enforced, not advisory.
-- `scalp_exposure.py` is a HARD pre-render geometry gate; a coverage shortfall never authorises
-  widening the masses.
 - Default tier is `shell`, not locks; strand impression comes from faceting and material
   (`hair.human.code-only`). No textures are emitted, so `plane-card` is rejected.
 - Hair is rigidly parented, never smooth-skinned.
@@ -413,15 +441,13 @@ Hair has failure modes no other gate can see. Full contract, measurements and no
 ## Domain plugins
 
 A domain plugin makes a run exact where this pipeline would otherwise infer. It contributes its own
-checklist steps and gates, and publishes a `spec-augmentation.json` that this pipeline pulls at
-`spec-authoring`. With no plugin serving the item, nothing here changes: author the skeleton and
-infer the shape from the reference, as for any other object.
+checklist steps and gates, and publishes a `spec-augmentation.json` pulled at `spec-authoring`. A
+plugin that does not serve an item publishes none: that is the generic path, not an error or a
+blocked run; infer the shape from the reference as for any other object.
 
 - The steps a plugin contributes appear in the checklist with their own ids and resolved paths. Read
   what each step names -- a plugin ships its own contract, and it governs its own domain.
 - A plugin may **raise** this pipeline's quality floors and can never lower one; the merge clamps.
-- A plugin that does not serve an item publishes no augmentation. That is not an error and not a
-  blocked run: it is the generic path, and the reconstruction proceeds by inference.
 - This pipeline names no domain. If a rule is domain-specific, it lives in that domain's plugin.
 
 ### The img2 harness
@@ -439,19 +465,16 @@ img2 doctor                                       # what each host resolves: bas
 img2 capabilities --from-kind image --to-kind glb # which installed plugin serves an edge
 ```
 
-Setup and the full CLI reference live in the README quick-start and the harness repo's docs.
+Setup and the CLI reference: the README quick-start and the harness repo's docs.
 
 ## Forge Runtime Contracts
 
-Subdivision runtime tests compile generated TypeScript against the showcase checkout. Set
-`IMG2THREEJS_SHOWCASE_ROOT` to that checkout; without it, local runtime-only tests skip with an
-actionable message while static contracts still run. CI should set `IMG2THREEJS_REQUIRE_SHOWCASE=1`
-to turn a missing showcase checkout into a test failure.
+Runtime tests compile generated TypeScript against the showcase checkout. Set
+`IMG2THREEJS_SHOWCASE_ROOT` to it; without it those tests skip with a message while static contracts
+run. CI sets `IMG2THREEJS_REQUIRE_SHOWCASE=1` to make a missing checkout a failure.
 
 ```bash
-IMG2THREEJS_SHOWCASE_ROOT=/path/to/img2threejs-showcase python3 forge/tests/test_subdivision.py
 IMG2THREEJS_SHOWCASE_ROOT=/path/to/img2threejs-showcase python3 -m unittest discover -s forge/tests
-IMG2THREEJS_SHOWCASE_ROOT=/path/to/img2threejs-showcase python3 forge/tests/test_showcase_tsc_smoke.py
 ```
 
 ## Implementation Rules (brief)
@@ -465,28 +488,25 @@ material recipes + hard-won failure patterns: `grimoire/build/geometry_patterns.
 ### Optional Python ↔ Three.js render bridge
 
 When Python is requested for character rendering, use it as a deterministic job/evidence layer
-around the browser Three.js runtime: camera-batch manifests, source/output hashes, readiness and
-settle checks, screenshot persistence, masks, diagnostics, and comparison packaging. The target
-Three.js browser route remains the rendering authority. Do not silently replace the procedural
-TypeScript factory with Blender/VRM/GLB output. Full routing, manifest fields, and failure rules:
+around the browser Three.js runtime (camera-batch manifests, hashes, settle checks, screenshots,
+masks, diagnostics, comparison packaging). The browser route remains the rendering authority; never
+silently replace the procedural TypeScript factory with Blender/VRM/GLB output. Full rules:
 `grimoire/build/python_threejs_render_bridge.md`.
 
 ### Standard character pipeline (merged 1.5 beta + alpha)
 
-Use `grimoire/readiness/standard_character_pipeline.md` for character work. Beta owns the
-strict sculpt/build/review gates; alpha owns deterministic camera manifests, browser screenshot
-evidence and UniRig-shaped rig validation. CharacterGen, Tripo, VRM and other neural/asset
-systems are opt-in adapters with source, checkpoint, license, coordinate conversion and output
-hashes. They never silently replace the procedural TypeScript factory. Image-to-mesh systems emit a
-static mesh with no skeleton, so their output is never animation-ready however good it looks.
-Executable entry points: `forge/stage4_review/render_bridge.py` and
-`scripts/capture_threejs_playwright.py` (`init → browser capture → validate → diagnose`; capture
-must operate on the real showcase/browser route and leave readable PNGs in the workspace).
+Use `grimoire/readiness/standard_character_pipeline.md` for character work. Beta owns the strict
+sculpt/build/review gates; alpha owns camera manifests, browser screenshot evidence and rig
+validation. CharacterGen, Tripo, VRM and other neural/asset systems are opt-in adapters with
+source, checkpoint, license, coordinate conversion and output hashes; they never silently replace
+the procedural factory, and an image-to-mesh output is a static mesh, never animation-ready.
+Entry points: `forge/stage4_review/render_bridge.py` and `scripts/capture_threejs_playwright.py`
+(`init → browser capture → validate → diagnose`; capture the real browser route, leave readable PNGs).
 
 ## Output
 
 - **Analysis-only**: suitability verdict + scores, object extraction, macro→micro hierarchy,
   geometry strategy, material/lighting recipe, animation/destruction feasibility, plan + risks.
-- **Implementation**: the above briefly, then edit code; verify with typecheck/build + a screenshot.
+- **Implementation**: the above briefly, then edit code; verify by typecheck/build + screenshot.
 - **Not feasible**: name the blocker, ask for more views / cleaner image / accepted stylization /
   a narrower target. "This cannot reach the requested fidelity from this image" is a valid result.

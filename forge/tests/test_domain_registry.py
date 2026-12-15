@@ -7,13 +7,21 @@ assertions, which already pin the 21 / 23 / 25 step counts per profile.
 from __future__ import annotations
 
 import contextlib
+import errno
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from unittest import mock
+
+if __package__:
+    from .test_procedural_knowledge import write_png
+else:
+    from test_procedural_knowledge import write_png
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "_shared"))
@@ -151,6 +159,185 @@ class Registry(unittest.TestCase):
             return action()
         finally:
             path.unlink()
+
+
+class UntrustedSources(unittest.TestCase):
+    """plugins.json and each plugin's domain.json are external input. Every malformed, undecodable or
+    unreadable form is a DomainRegistryError naming the file -- never a raw exception, which state.py
+    cannot degrade around, and never an extra profile choice."""
+
+    VALID = {"plugins": [{"id": "fixture"}]}
+
+    @contextlib.contextmanager
+    def home(self, registry, declarations=None):
+        """A disposable $IMG2_HOME; bytes are written verbatim, None leaves the file absent."""
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "img2 home"
+            home.mkdir()
+            if registry is not None:
+                (home / "plugins.json").write_bytes(as_bytes(registry))
+            for plugin_id, body in (declarations or {}).items():
+                (home / "plugins" / plugin_id).mkdir(parents=True)
+                if body is not None:
+                    (home / "plugins" / plugin_id / "domain.json").write_bytes(as_bytes(body))
+            with mock.patch.dict(os.environ, {"IMG2_HOME": str(home)}):
+                yield home
+
+    def refusal(self, action) -> str:
+        try:
+            action()
+        except DomainRegistryError as exc:
+            return str(exc)
+        except Exception as exc:  # noqa: BLE001 -- the defect under test is anything else escaping
+            self.fail(f"untyped {type(exc).__name__} escaped: {exc}")
+        self.fail("malformed or unreadable input was accepted")
+
+    def test_valid_sources_keep_their_contract(self) -> None:
+        for registry in (None, {"version": 1}, {"plugins": None}, {"plugins": []}):
+            with self.subTest(registry=registry), self.home(registry):
+                self.assertEqual(sorted(registered_domains()), ["character"])
+        with self.subTest("capability-only plugin"), self.home(self.VALID, {"fixture": None}):
+            self.assertEqual(sorted(registered_domains()), ["character"])
+        declaration = {"id": "fixture-dom", "setupSteps": [["fx", "run {plugin_dir}/x"]], "setupAnchorBefore": "a"}
+        with self.subTest("supported entry"), self.home(self.VALID, {"fixture": declaration}) as home:
+            self.assertEqual(domain_profile("fixture-dom")["setupSteps"],
+                             (("fx", f"run {home / 'plugins' / 'fixture'}/x"),))
+            message = self.refusal(lambda: domain_profile("cs2"))
+            self.assertIn("no installed provider serves profile 'cs2'", message)
+            self.assertIsNone(domain_profile("generic"))
+
+    def test_malformed_registry_is_typed_and_supplies_no_choice(self) -> None:
+        good = {"id": "fixture"}
+        cases = [b"[]", b'"plugins"', b"1", b"null", b"true", json.dumps([good]).encode(),
+                 {"plugins": 1}, {"plugins": "fixture"}, {"plugins": ""}, {"plugins": good},
+                 {"plugins": [good, 1]}, {"plugins": [good, "fixture"]}, {"plugins": [good, ["fixture"]]},
+                 {"plugins": [good, None]}, {"plugins": [good, {}]}, {"plugins": [good, {"id": ""}]},
+                 {"plugins": [good, {"id": 5}]}, {"plugins": [good, {"id": True}]},
+                 {"plugins": [good, {"id": ["fixture"]}]}, {"plugins": [good, {"id": {"fixture": 1}}]},
+                 b"\xff\xfe{}", b"{", b"[" * 100_000, b"1" * 5_000]
+        for registry in cases:
+            with self.subTest(registry=repr(registry)[:60]), self.home(registry, {"fixture": good}):
+                self.assertIn("plugins.json", self.refusal(registered_domains))
+                self.refusal(lambda: domain_profile("fixture"))
+                self.assertIsNone(domain_profile("generic"))
+        # A NUL byte cannot reach the filesystem check; the refusal names that path with the byte escaped.
+        with self.home({"plugins": [good, {"id": "fix\u0000ture"}]}, {"fixture": good}):
+            message = self.refusal(registered_domains)
+            self.assertIn("fix\\x00ture", message)
+            self.assertNotIn("\0", message)
+            self.refusal(lambda: domain_profile("fixture"))
+
+    def test_malformed_declaration_is_typed_before_key_access_and_names_its_plugin(self) -> None:
+        steps = {"id": "fixture", "setupAnchorBefore": "a", "passAnchorBefore": "a"}
+        cases = [b"[]", b'"setupSteps"', b"5", b"null", b"\xff", b"{", b"[" * 100_000,
+                 {}, {"id": 5}, {"id": ["fixture"]}, {"id": {"fixture": 1}},
+                 {**steps, "setupSteps": None}, {**steps, "setupSteps": "ab"}, {**steps, "setupSteps": ["ab"]},
+                 {**steps, "passSteps": {"ab": "cd"}}, {**steps, "passSteps": [["a", 5]]},
+                 {**steps, "rigSteps": [[1, "cmd"]]}, {**steps, "rigSteps": [["a", "b", "c"]]}]
+        where = os.path.join("plugins", "fixture", "domain.json")
+        for declaration in cases:
+            with self.subTest(declaration=repr(declaration)[:60]), self.home(self.VALID, {"fixture": declaration}):
+                self.assertIn(where, self.refusal(registered_domains))
+                self.refusal(lambda: domain_profile("fixture"))
+
+    def _init(self, home: Path, *selection: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, "-B", str(ROOT / "state.py"), "init", "--state", "state.json", "--reference",
+             "synthetic.png", *selection],
+            cwd=home.parent, env=dict(os.environ, HOME=str(home.parent), IMG2_HOME=str(home),
+                                      IMG2_TEXTURED_GENERATOR="off"),
+            capture_output=True, text=True, timeout=15, check=False,
+        )
+
+    def test_blank_step_fields_are_denied_before_selected_state_creation(self) -> None:
+        declaration = {"id": "fixture", "setupAnchorBefore": "image-analysis", "passAnchorBefore": "render-capture"}
+        for key in ("setupSteps", "passSteps", "rigSteps"):
+            for blank in ("", " \t\n"):
+                for column, row in (("id", [blank, "Do this"]), ("command", ["review-domain", blank])):
+                    rows = [["valid-row", "First action"], row]
+                    with self.subTest(key=key, blank=blank, column=column), \
+                            self.home(self.VALID, {"fixture": {**declaration, key: rows}}) as home:
+                        write_png(home.parent / "synthetic.png", 32, 24, lambda x, y: (x * 7, y * 9, 96))
+                        broken = home / "plugins" / "fixture" / "domain.json"
+                        before = ((home / "plugins.json").read_bytes(), broken.read_bytes())
+                        selected = self._init(home, "--domain", "fixture")
+                        self.assertEqual(selected.returncode, 2, selected.stdout or selected.stderr)
+                        self.assertFalse((home.parent / "state.json").exists())
+                        self.assertIn("state error:", selected.stderr)
+                        self.assertIn(str(broken), selected.stderr)
+                        self.assertIn(f"{key}[1]", selected.stderr)
+                        self.assertIn(column, selected.stderr)
+                        self.assertNotIn("Traceback", selected.stderr)
+                        message = self.refusal(lambda: domain_profile("fixture"))
+                        self.assertIn(f"{key}[1]", message)
+                        generic = self._init(home, "--profile", "procedural-generic")
+                        self.assertEqual(generic.returncode, 0, generic.stderr)
+                        state = json.loads((home.parent / "state.json").read_bytes())
+                        self.assertEqual((state["profile"], state["currentStep"]), ("generic", "image-analysis"))
+                        self.assertEqual(((home / "plugins.json").read_bytes(), broken.read_bytes()), before)
+
+    def test_nonblank_step_fields_keep_spacing_and_empty_lists_contribute_nothing(self) -> None:
+        rows = {
+            "setupSteps": ["review  domain", "  Read the local  review contract  "],
+            "passSteps": ["review  pass", "  Check the local  pass evidence  "],
+            "rigSteps": ["review  rig", "  Check the local  rig evidence  "],
+        }
+        for contribute, expected in ((True, 26), (False, 23)):
+            declaration = {"id": "fixture", "setupAnchorBefore": "image-analysis", "passAnchorBefore": "render-capture",
+                           **{key: [row] if contribute else [] for key, row in rows.items()}}
+            with self.subTest(contribute=contribute), self.home(self.VALID, {"fixture": declaration}) as home:
+                write_png(home.parent / "synthetic.png", 32, 24, lambda x, y: (x * 7, y * 9, 96))
+                selected = self._init(home, "--profile", "procedural-fixture")
+                self.assertEqual(selected.returncode, 0, selected.stderr)
+                state = json.loads((home.parent / "state.json").read_bytes())
+                self.assertEqual((state["profile"], len(state["checklist"])), ("fixture", expected))
+                if contribute:
+                    commands = {entry["id"]: entry["command"] for entry in state["checklist"]}
+                    for step_id, command in rows.values():
+                        self.assertEqual(commands[step_id], command)
+                    step_id, command = rows["setupSteps"]
+                    self.assertEqual(state["currentStep"], step_id)
+                    self.assertIn(f"next command: {command}\n", selected.stdout)
+
+    def test_filesystem_errors_are_typed_even_where_permissions_do_not_bind(self) -> None:
+        """EACCES is simulated so the check holds as root; the CLI test also locks a real directory."""
+        real_stat, real_read = os.stat, Path.read_text
+
+        def denied(target):
+            return OSError(errno.EACCES, os.strerror(errno.EACCES), str(target))
+
+        for name, target in (("registry", "plugins.json"), ("declaration", "domain.json")):
+            with self.home(self.VALID, {"fixture": {"id": "fixture"}}) as home:
+                path = home / target if name == "registry" else home / "plugins" / "fixture" / target
+
+                def stat(candidate, *args, **kwargs):
+                    if os.fspath(candidate) == str(path):
+                        raise denied(path)
+                    return real_stat(candidate, *args, **kwargs)
+
+                def read_text(self_, *args, **kwargs):
+                    if str(self_) == str(path):
+                        raise denied(path)
+                    return real_read(self_, *args, **kwargs)
+
+                with self.subTest(check=name), mock.patch("os.stat", stat):
+                    self.assertIn(target, self.refusal(registered_domains))
+                with self.subTest(read=name), mock.patch.object(Path, "read_text", read_text):
+                    self.assertIn(target, self.refusal(registered_domains))
+
+    def test_the_source_is_named_without_raw_control_characters(self) -> None:
+        plugin_id = "fix\x1b[31mture\nx"
+        registry = {"plugins": [{"id": plugin_id}]}
+        with self.home(registry, {plugin_id: b"[]"}):
+            message = self.refusal(registered_domains)
+        # Names the plugin's file, with the id's control characters escaped rather than emitted.
+        self.assertIn(repr(os.path.join(plugin_id, "domain.json"))[1:-1], message)
+        self.assertNotIn("\x1b", message)
+        self.assertNotIn("\n", message)
+
+
+def as_bytes(value) -> bytes:
+    return value if isinstance(value, bytes) else json.dumps(value).encode("utf-8")
 
 
 if __name__ == "__main__":

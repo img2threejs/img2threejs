@@ -120,24 +120,34 @@ class PreSpecPayload(PreSpecPayloadRequired, total=False):
 
 
 
+class BlankSelectorError(ValueError):
+    """An explicitly supplied selector names nothing; it is never read as omitted."""
+
+
 def select_spec_collection(requested_collection: str | None, domain: str | None = None) -> str:
     """Choose the local evidence collection for a run.
 
     An explicit request wins. Otherwise a resolved domain's own collection is used if it declares
-    one, and the generic corpus if it does not. Never chosen from the target's name -- name
-    similarity is not evidence (PLUGIN_CONTRACT.md section 13), and the old heuristic put anything
-    whose name contained one of seventeen keywords onto a domain corpus.
+    one, and the generic corpus if it does not. An unresolved domain is an error, not a generic
+    assessment, and so is an explicit selector that is blank: only an omitted one (None) falls back.
+    Never chosen from the target's name -- name similarity is not evidence
+    (PLUGIN_CONTRACT.md section 13).
     """
-    if requested_collection:
+    if requested_collection is not None:
+        if not requested_collection.strip():
+            raise BlankSelectorError("--collection is blank; name a spec-search collection, "
+                                     "or omit --collection to use the domain's collection")
         return requested_collection
+    if domain is not None and not domain.strip():
+        raise BlankSelectorError("--domain is blank; pass the domain ID shown by next, "
+                                 "or generic for a generic run")
     if domain:
-        try:
-            profile = domain_profile(domain)
-        except DomainRegistryError:
-            profile = None
+        profile = domain_profile(domain)
         if profile and profile.get("specCollection"):
             return str(profile["specCollection"])
     return "core_3d"
+
+
 def search_local_specs(
     target_name: str,
     collection: str,
@@ -274,13 +284,14 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--character", action="store_true", help="Use the character-v1.5 authoring track")
     parser.add_argument(
         "--collection",
-        help="Spec-search collection; defaults to the resolved domain's collection, else core_3d. "
+        help="Override the spec-search collection. By default, use the selected domain's collection "
+             "if declared, or core_3d for a generic run or a domain with no collection. "
              "Never chosen from the target's name.",
     )
     parser.add_argument(
         "--domain",
         default=None,
-        help="Resolved domain id; its installed plugin may contribute an evidence collection.",
+        help="Selected domain ID; it must resolve unless --collection is supplied.",
     )
     parser.add_argument(
         "--spec-query",
@@ -313,7 +324,13 @@ def main(argv: list[str]) -> int:
         manifest,
         args.character,
     )
-    collection = select_spec_collection(args.collection, args.domain)
+    try:
+        collection = select_spec_collection(args.collection, args.domain)
+    except BlankSelectorError as error:
+        parser.error(str(error))
+    except DomainRegistryError as error:
+        parser.error(f"cannot resolve assessment domain {args.domain!r}; "
+                     f"restore its registration or declaration before retrying: {error}")
     try:
         payload_object["localSpecSearch"] = search_local_specs(
             args.target_name,
