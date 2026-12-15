@@ -7,6 +7,7 @@ import json
 import math
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -269,26 +270,68 @@ class GuideStopTest(unittest.TestCase):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         state_file = Path(scratch.name) / "state.json"
-        state = workflow_state.new_state("ref.png", profile="procedural-generic")
+        reference = "intake ref.png"
+        prefix = ["python3", "forge/stage2_spec/new_sculpt_spec.py", "<name>",
+                  "--image", "{reference}", "--assessment", "assessment.json"]
+        output = ["--out", "object-sculpt-spec.json"]
+        legacy = [*prefix, "--augmentation", "spec-augmentation.json", "--domain", "generic", *output]
+        corrected = [*prefix, *output]
+
+        def tokens(command: str) -> list[str]:
+            lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+            lexer.whitespace_split = True
+            lexer.commenters = ""
+            return list(lexer)
+
+        def spec_commands(state: dict[str, Any]) -> list[list[str]]:
+            return [tokens(row["command"]) for row in state["checklist"] if row["id"] == "spec-authoring"]
+
+        state = workflow_state.new_state(reference, profile="procedural-generic")
+        self.assertEqual(spec_commands(state), [legacy])
         before = [row["id"] for row in state["checklist"]]
         workflow_state.mark_steps(state, before[:before.index("spec-authoring")], status="done", evidence=["seen"])
         workflow_state.save_state(state_file, state)
+        saved = json.loads(state_file.read_bytes())
+        # Only reaching authoring can replace the stock legacy template with the corrected one.
+        stored = spec_commands(saved)
+        self.assertIn(stored, ([legacy], [corrected]))
+        expected = legacy if stored == [legacy] else corrected
+        pending = [f"- {row['id']}" for row in saved["checklist"] if row["status"] == "pending"]
+        pending_report = ["pending mandatory steps:", *pending]
+        counters = r" pass=none loop=\d+/\d+ total=\d+/\d+$"
+
+        def state_snapshot() -> tuple[bytes, int, int, int]:
+            info = state_file.stat()
+            return state_file.read_bytes(), info.st_ino, info.st_mtime_ns, info.st_ctime_ns
 
         def next_step() -> subprocess.CompletedProcess[str]:
-            return subprocess.run([sys.executable, "-B", str(ROOT / "forge" / "next.py"), "--state", str(state_file)],
-                                  capture_output=True, text=True, timeout=60, check=False)
+            snapshot = state_snapshot()
+            result = subprocess.run([sys.executable, "-B", str(ROOT / "forge" / "next.py"), "--state", str(state_file)],
+                                    cwd=state_file.parent, capture_output=True, text=True, timeout=60, check=False)
+            self.assertEqual(state_snapshot(), snapshot, "next.py must not write the state")
+            self.assertEqual(result.stderr, "")
+            return result
 
         active = next_step()
         self.assertEqual(active.returncode, 0, active.stderr)
-        self.assertIn("status=active step=spec-authoring", active.stdout)
-        self.assertIn("--augmentation spec-augmentation.json --domain generic", active.stdout)
+        active_header, _, active_report = active.stdout.partition("\n")
+        self.assertRegex(active_header, r"^LOCAL_STATE status=active step=spec-authoring" + counters)
+        command_line, _, active_pending = active_report.partition("\n")
+        self.assertTrue(command_line.startswith("next command: "), active.stdout)
+        self.assertEqual(tokens(command_line.removeprefix("next command: ")),
+                         [reference if token == "{reference}" else token for token in expected])
+        self.assertEqual(active_pending.splitlines(), pending_report)
+
         state.update(status="stopped", stopReason="correction limit")
         workflow_state.recompute(state)
         workflow_state.save_state(state_file, state)
         stopped = next_step()
         self.assertEqual(stopped.returncode, 3, stopped.stdout)
-        self.assertIn("status=stopped", stopped.stdout)
-        self.assertIn("- spec-authoring", stopped.stdout, "the stop still lists the step as pending")
+        stopped_header, _, stopped_report = stopped.stdout.partition("\n")
+        self.assertRegex(stopped_header, r"^LOCAL_STATE status=stopped step=stopped" + counters)
+        stopped_lines = stopped_report.splitlines()
+        self.assertEqual(stopped_lines, ["STOP: correction limit", *pending_report])
+        self.assertIn("- spec-authoring", stopped_lines, "the stop still lists the step as pending")
         section = prose(self.GUIDE.split("\n## If the generic spec-authoring command stops\n", 1)[1])
         for sentence in ("`status=active step=spec-authoring`", "exit 3 or `status=stopped` is a real stop"):
             self.assertIn(sentence, section)
