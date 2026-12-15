@@ -77,18 +77,22 @@ through `1e4`, avoids near-collapsed features and checks the allocation against 
 triangle budget and a one-million-triangle ceiling. These are recipe limits, not fit tolerances.
 
 ```js
-function flutedWall({ radius, height, count, depth, phaseDeg, band, segmentsPerFlute = 8, maxTriangles }) {
+function flutedWall({ radius, height, count, depth, phaseDeg, band, segmentsPerFlute = 8,
+                      segmentsPerFade = 2, maxTriangles }) {
   const { start, end, fade } = band ?? {};
   if (![radius, height, depth, phaseDeg, start, end, fade].every(Number.isFinite) ||
       radius < 1e-4 || radius > 1e4 || height < 1e-4 || height > 1e4 ||
       depth < 0 || (depth > 0 && depth < radius * 1e-6) || radius - depth < radius * 1e-6 ||
       fade <= 0 || !Number.isSafeInteger(count) || count < 1 ||
       !Number.isSafeInteger(segmentsPerFlute) || segmentsPerFlute < 8 || segmentsPerFlute % 2 ||
+      ![2, 4, 8].includes(segmentsPerFade) ||
       !Number.isSafeInteger(maxTriangles) || maxTriangles < 1) {
     throw new RangeError('Invalid fluted wall dimensions, sampling or budget');
   }
   const lo = start + fade, hi = end - fade;
-  const ys = [0, start, start + fade / 2, lo, hi, end - fade / 2, end, height];
+  // Rings at equal fade steps; between them the rendered contour is straight.
+  const steps = Array.from({ length: segmentsPerFade + 1 }, (_, j) => fade * j / segmentsPerFade);
+  const ys = [0, ...steps.map(f => start + f), ...steps.map(f => end - f).reverse(), height];
   if (ys.some((y, i) => i > 0 && !(y - ys[i - 1] >= height * 1e-6))) {
     throw new RangeError('Need positive seating bands, fades and a full-depth span');
   }
@@ -146,10 +150,11 @@ function flutedWall({ radius, height, count, depth, phaseDeg, band, segmentsPerF
 }
 
 const bottleWall = flutedWall({ radius: 2, height: 5, count: 8, depth: 0.25, phaseDeg: 0,
-  band: { start: 0.6, end: 4, fade: 0.5 }, maxTriangles: 2000 });
+  band: { start: 0.6, end: 4, fade: 0.5 }, segmentsPerFade: 4, maxTriangles: 2000 });
 ```
 
-The open wall costs `2 * count * segmentsPerFlute * (rowCount - 1)` triangles. U splits at the
+The open wall costs `2 * count * segmentsPerFlute * (rowCount - 1)` triangles, with
+`rowCount = 2 * segmentsPerFade + 4` (1408 for `bottleWall`). U splits at the
 copied seam and follows angle; V follows height, not the ring index. Set texture aspect or repeats
 from physical arc length versus height (roughly `2πR / height` for shallow flutes); angular U is not
 uniform arc length through deep grooves. Use whole U repeats of tileable samples with matching
@@ -165,6 +170,17 @@ versus the wall's +X: with N divisible by 4, wall index = lathe index − N/4 (m
 orient the parts or explicitly resample a transition; divisibility alone doesn't cover other
 transforms. `stepped_sleeve` caps segments at 128. Never mask a mismatch with a ripped, stacked or
 sealed join.
+
+Each fade has `segmentsPerFade` straight segments (2, 4 or 8; default 2). Vertices lie on the
+smoothstep target only at its rings; analytic normals shade between them as if curved but don't move
+the silhouette or section. At 2, the rings sit at t = 0, ½ and 1, where smoothstep equals t, so the
+fade renders as a straight chamfer. On a fully sampled groove floor the peak radial error is about
+9.6%, 3.5% and 1.0% of `depth` at 2, 4 and 8. Each extra segment per fade adds two rings and
+`4 * count * segmentsPerFlute` triangles. A radial error `e` at distance `d` projects to about
+`e * viewportHeightPx / (2 * d * tan(fov / 2))` pixels for vertical field of view `fov` (orthographic:
+`e * viewportHeightPx * zoom / (top − bottom)`). For close-ups pick the smallest value whose
+`peak * depth` projects within your tolerance, or measure the rendered section against the target;
+keep 2 for distant or shallow relief. Denser rings shrink the error; they don't remove it.
 
 ## Material Recipes
 

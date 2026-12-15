@@ -108,7 +108,7 @@ plate = shoulder_plate(corners=((-43, -28), (42, -28), (39, 22), (-33, 30)),
                        holes=((3, 0, 19, 19), (-27, 3, 3, 5)))
 grip = radial_grip(id="timer-dial-grip", parent="timer-dial", material="grip-rubber",
                    level="micro", count=48, pitch_radius=17.1, radial_depth=0.8,
-                   axial_length=7, tangential_width=1.1, phase_deg=7.5,
+                   axial_length=7, tangential_width=1.1, phase_deg=3.75,  # half the 360/48 pitch
                    box_segments=4, max_triangles=10_000)
 ```
 

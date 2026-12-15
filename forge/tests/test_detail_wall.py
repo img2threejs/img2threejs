@@ -25,7 +25,7 @@ BUILD = ROOT / "grimoire" / "build"
 HEADING = "### Continuous relief on a turned wall\n"
 TIMER = "## Author a kitchen timer in local units\n"
 sys.path.insert(0, str(ROOT / "forge" / "stage2_spec"))
-from detail_shapes import stepped_sleeve  # noqa: E402
+from detail_shapes import radial_grip, stepped_sleeve  # noqa: E402
 
 
 def wall_recipe() -> str:
@@ -251,6 +251,69 @@ for (const changes of [
 """
 
 
+_FADE_PROBE = """
+const params = { radius: 2, height: 5, count: 8, depth: 0.25, phaseDeg: 0,
+  band: { start: 0.6, end: 4, fade: 0.5 }, maxTriangles: 2000 };
+const { radius, height, count, depth, band } = params;
+const { start, end, fade } = band;
+const sectors = count * 8, stride = sectors + 1;
+const smooth = t => t * t * (3 - 2 * t);
+const target = y => radius - depth * smooth(Math.max(0, Math.min(1, (y - start) / fade, (end - y) / fade)));
+const heights = mesh => Array.from({ length: mesh.getAttribute('position').count / stride },
+  (_, row) => mesh.getAttribute('position').getY(row * stride));
+// Column 0 is the groove floor at phaseDeg 0; its vertical edges are real mesh edges.
+function floorRadius(mesh, y) {
+  const p = mesh.getAttribute('position'), ys = heights(mesh);
+  const row = Math.min(ys.findIndex(h => h > y), ys.length - 1) - 1;
+  const r = k => Math.hypot(p.getX(k * stride), p.getZ(k * stride));
+  return r(row) + (y - ys[row]) / (ys[row + 1] - ys[row]) * (r(row + 1) - r(row));
+}
+const throws = options => {
+  try { flutedWall(options); return false; } catch (e) { return e instanceof RangeError; }
+};
+const out = { walls: {} };
+const wall = n => n === undefined ? flutedWall(params)
+  : flutedWall({ ...params, segmentsPerFade: n, maxTriangles: 4000 });
+for (const n of [undefined, 2, 4, 8]) {
+  const mesh = wall(n), p = mesh.getAttribute('position'), n3 = mesh.getAttribute('normal');
+  const uv = mesh.getAttribute('uv'), ys = heights(mesh);
+  const seams = ys.every((_, row) => [0, 1, 2].every(axis =>
+    p.array[3 * (row * stride + sectors) + axis] === p.array[3 * row * stride + axis] &&
+    n3.array[3 * (row * stride + sectors) + axis] === n3.array[3 * row * stride + axis]) &&
+    uv.getX(row * stride + sectors) === 1 && uv.getY(row * stride + sectors) === uv.getY(row * stride));
+  const peak = Math.max(...Array.from({ length: 2001 }, (_, k) => k / 2000).flatMap(t =>
+    [start + t * fade, end - t * fade].map(y => Math.abs(floorRadius(mesh, y) - target(y)) / depth)));
+  out.walls[n ?? 'default'] = {
+    ys, v: ys.map((_, row) => uv.getY(row * stride)), triangles: mesh.getIndex().count / 3, seams, peak,
+    floor: ys.map((_, row) => Math.hypot(p.getX(row * stride), p.getZ(row * stride))),
+    crest: ys.map((_, row) => Math.hypot(p.getX(row * stride + 4), p.getZ(row * stride + 4))),
+    atFifth: [start + 0.2 * fade, end - 0.2 * fade].map(y => floorRadius(mesh, y)),
+    positions: Array.from(p.array),
+  };
+}
+const bottle = bottleWall.getAttribute('position');
+const fine = out.walls[4].triangles;
+const shifted = flutedWall({ ...params, segmentsPerFade: 4, phaseDeg: 3 * 360 / sectors });
+const full = heights(shifted).findIndex(y => Math.abs(y - (start + fade)) < 1e-6);
+const radiusAt = i => Math.hypot(shifted.getAttribute('position').getX(full * stride + i),
+                                 shifted.getAttribute('position').getZ(full * stride + i));
+out.bottle = { triangles: bottleWall.getIndex().count / 3,
+               sameAsFour: Array.from(bottle.array).every((x, i) => x === out.walls[4].positions[i]) &&
+                           bottle.count * 3 === out.walls[4].positions.length };
+out.phase = { floor: radiusAt(3), crest: radiusAt(7), unshifted: radiusAt(0) };
+out.budget = { exact: !throws({ ...params, segmentsPerFade: 4, maxTriangles: fine }),
+               oneLess: throws({ ...params, segmentsPerFade: 4, maxTriangles: fine - 1 }) };
+out.accepted = [0, 1, 3, 6, 16, 4.5, -4, NaN, Infinity, '4', null, true, [4]]
+  .filter(n => !throws({ ...params, segmentsPerFade: n, maxTriangles: 1e6 })).map(String);
+const tiny = { ...params, band: { start, end, fade: 2e-5 }, maxTriangles: 1e6 };
+out.spacing = { coarse: !throws(tiny), fine: throws({ ...tiny, segmentsPerFade: 8 }) };
+for (const n of [undefined, 2, 4, 8]) delete out.walls[n ?? 'default'].positions;
+out.defaultSame = wall(undefined).getAttribute('position').array.every((x, i) =>
+  x === wall(2).getAttribute('position').array[i]);
+console.log(JSON.stringify(out));
+"""
+
+
 class DetailWallTest(unittest.TestCase):
     def test_native_choices_links_to_early_wall_method(self) -> None:
         guide = (BUILD / "detail_construction.md").read_text(encoding="utf-8")
@@ -335,6 +398,88 @@ class DetailWallTest(unittest.TestCase):
         stepped_sleeve(**{**calls["stepped_sleeve"], "segments": 128})
         with self.assertRaisesRegex(ValueError, "12..128"):
             stepped_sleeve(**{**calls["stepped_sleeve"], "segments": 129})
+
+    def test_denser_fades_bend_the_rendered_floor_within_budget(self) -> None:
+        result = run_with_three(_FADE_PROBE)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        out = json.loads(result.stdout)
+        radius, height, depth, start, end, fade, sectors = 2, 5, 0.25, 0.6, 4, 0.5, 64
+
+        def smooth(t: float) -> float:
+            return t * t * (3 - 2 * t)
+
+        walls = out["walls"]
+        self.assertTrue(out["defaultSame"], "Omitting segmentsPerFade must keep the two-segment wall")
+        self.assertEqual(walls["default"]["ys"], walls["2"]["ys"])
+        for n in (2, 4, 8):
+            wall = walls[str(n)]
+            with self.subTest(segmentsPerFade=n):
+                knots = [j / n for j in range(n + 1)]
+                expected = [0, *(start + fade * t for t in knots),
+                            *(end - fade * t for t in knots[::-1]), height]
+                self.assertEqual(len(wall["ys"]), 2 * n + 4)
+                self.assertEqual(wall["triangles"], 2 * sectors * (2 * n + 3))
+                for actual, y, v in zip(wall["ys"], expected, wall["v"]):
+                    self.assertAlmostEqual(actual, y, delta=1e-6)
+                    self.assertAlmostEqual(v, actual / height, delta=1e-6, msg="V follows actual height")
+                self.assertTrue(all(b - a >= height * 1e-6 for a, b in zip(wall["ys"], wall["ys"][1:])))
+                self.assertTrue(wall["seams"], "Seam copies positions, normals and V; U closes at 1")
+                fades = [0, *knots, *knots[::-1], 0]
+                for r, crest, t in zip(wall["floor"], wall["crest"], fades):
+                    self.assertAlmostEqual(r, radius - depth * smooth(t), delta=2e-6)
+                    self.assertAlmostEqual(crest, radius, delta=2e-6)
+
+        target = radius - depth * smooth(0.2)
+        chamfer = radius - depth * 0.2
+        for end_index in (0, 1):
+            with self.subTest(fade_end=("rising", "falling")[end_index]):
+                coarse, dense = walls["2"]["atFifth"][end_index], walls["4"]["atFifth"][end_index]
+                self.assertAlmostEqual(coarse, chamfer, delta=1e-5,
+                                       msg="Two segments render a straight chamfer")
+                self.assertGreater(abs(dense - chamfer), 0.05 * depth,
+                                   "Four segments must bend off the chamfer")
+                self.assertAlmostEqual(dense, radius - depth * (0.8 * smooth(0.25)), delta=1e-5)
+                self.assertLess(abs(dense - target), 0.25 * abs(coarse - target))
+
+        self.assertTrue(out["bottle"]["sameAsFour"], "The printed bottle wall uses four segments per fade")
+        self.assertEqual(out["bottle"]["triangles"], walls["4"]["triangles"])
+        self.assertLessEqual(out["bottle"]["triangles"], 2000)
+        self.assertGreater(walls["8"]["triangles"], 2000)
+        self.assertEqual(out["budget"], {"exact": True, "oneLess": True})
+        self.assertAlmostEqual(out["phase"]["floor"], radius - depth, delta=2e-6)
+        self.assertAlmostEqual(out["phase"]["crest"], radius, delta=2e-6)
+        self.assertGreater(out["phase"]["unshifted"], radius - depth + 0.01)
+        self.assertEqual(out["accepted"], [], "segmentsPerFade accepts only 2, 4 or 8")
+        self.assertEqual(out["spacing"], {"coarse": True, "fine": True},
+                         "Each new ring keeps the minimum ring spacing")
+
+        prose = " ".join(wall_prose().split())
+        self.assertIn("rowCount = 2 * segmentsPerFade + 4", prose)
+        peaks = re.search(r"(\d+\.\d)%, (\d+\.\d)% and (\d+\.\d)% of `depth`", prose)
+        self.assertIsNotNone(peaks, "State the measured peak fade error for 2, 4 and 8 segments")
+        for stated, n in zip(peaks.groups(), (2, 4, 8)):
+            self.assertAlmostEqual(float(stated) / 100, walls[str(n)]["peak"], delta=5e-4)
+
+    def test_denser_fades_keep_the_literal_wall_invariants(self) -> None:
+        wrap = ("const printed = flutedWall;\n"
+                "flutedWall = options => printed({ segmentsPerFade: 4, ...options });\n")
+        result = run_with_three(wrap + _PROBE)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_timer_grip_phase_offsets_the_rib_set_by_half_a_pitch(self) -> None:
+        _, parts, calls = timer_example()
+        grip, call = parts["grip"], calls["radial_grip"]
+        self.assertEqual((grip["id"], grip["parent"], grip["count"]), ("timer-dial-grip", "timer-dial", 48))
+        unphased = radial_grip(**{**call, "phase_deg": 0})
+        self.assertEqual({**grip, "placement": {**grip["placement"], "startAngleDeg": 0}}, unphased,
+                         "Phase moves only the start angle")
+        pitch = 360 / grip["count"]
+        start = grip["placement"]["startAngleDeg"]
+        # The emitter places instance i at startAngleDeg + i * 360 / count.
+        ribs = [start + i * pitch for i in range(grip["count"])]
+        for angle in ribs:
+            self.assertAlmostEqual(circular_gap(angle, 0, pitch), pitch / 2, delta=1e-9,
+                                   msg="Each rib must sit midway between phase-zero ribs")
 
 
 if __name__ == "__main__":
