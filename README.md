@@ -27,9 +27,9 @@ A skill for Claude Code, Codex, OpenCode and Hermes. [Try it with one photo](#tr
 
 You need Node.js 18+, Python 3.10+, Git and a supported coding agent. The installer supports macOS and Linux.
 
-For this revision, use a trusted writable checkout or choose **Code → Download ZIP** from the intended revision on GitHub.
+Use a trusted, writable checkout of this revision. On GitHub you can also choose **Code → Download ZIP** for the revision you want and extract it.
 
-Point your agent at that revision's `SKILL.md`.
+Point your agent at the folder's `SKILL.md`.
 
 <details>
 <summary>Install a pinned release instead</summary>
@@ -48,7 +48,11 @@ npx --yes img2threejs@latest doctor
 - Without `--host`, install and update change every detected agent.
 - `doctor` only reads. Run it before and after, since `install --ref` can move an agent to an older version. `update --ref` refuses a lower skill version but accepts an older commit at the same version.
 
-For Hermes, [link the skill into your active profile](docs/INSTALL.md#1-install-the-skill) before restarting. For paths with spaces, use double-quoted paths starting with `"$HOME/"` in the link command. `doctor` checks only the shared Hermes link. Restart your agent afterwards. [docs/INSTALL.md](docs/INSTALL.md) covers Hermes profiles, plugins, troubleshooting and the [update procedure](docs/INSTALL.md#4-update-an-existing-install).
+Stop if installation fails. Check that `doctor` shows `managed` for the agent you selected.
+
+For Hermes, `doctor` checks only the shared link. [Link the skill into your active profile](docs/INSTALL.md#1-install-the-skill). If a path contains spaces, double-quote both paths in the link command and start them with `$HOME/`.
+
+Then restart your agent. [docs/INSTALL.md](docs/INSTALL.md) covers Hermes profiles, plugins, troubleshooting and the [update procedure](docs/INSTALL.md#4-update-an-existing-install).
 
 </details>
 
@@ -76,7 +80,7 @@ Without a stated preference, a configured generator defaults to a textured GLB. 
 <details>
 <summary>Run the first steps yourself</summary>
 
-Use your unzipped folder as `SKILL`.
+The example uses Claude Code's installed path. For a ZIP or checkout, replace the value of `SKILL` below with the full path to the folder containing `SKILL.md`.
 
 The agent runs these steps for you. To take the first ones yourself, set three full paths:
 
