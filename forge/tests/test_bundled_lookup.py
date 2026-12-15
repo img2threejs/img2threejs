@@ -89,7 +89,8 @@ class BundledLookup(unittest.TestCase):
                    PYTHONPATH=str(ROOT))
         result = subprocess.run([sys.executable, "-B", str(program), *args], cwd=run, env=env,
                                 capture_output=True, text=True, timeout=15, check=False)
-        self.assertEqual(result.returncode, exit_code, result.stderr or result.stdout)
+        if exit_code is not None:  # None: the caller inspects what was written before the exit code
+            self.assertEqual(result.returncode, exit_code, result.stderr or result.stdout)
         self.assertNotIn("Traceback", result.stderr)
         return result
 
@@ -330,6 +331,161 @@ class BundledLookup(unittest.TestCase):
                 repaired = self.assessment_bundle(replay)
                 self.assertEqual((repaired["collection"], repaired["index"]["fingerprint"], repaired["matches"]),
                                  (first["collection"], first["index"]["fingerprint"], first["matches"]))
+
+    def test_selected_domain_with_an_unusable_collection_refuses_and_keeps_its_receipt(self):
+        control = self.assert_bundled_replay(self.replay("absent registry"))
+        replay = self.replay("unusable declared collection", encode(PLUGIN), FIXTURE_PLUGIN_FILES)
+        run, _, home = replay
+        declaration = home / "plugins" / "fixture" / "domain.json"
+        approved = declaration.read_bytes()
+        self.assess(replay, "fixture", query="fixture compass")
+        first = self.assessment_bundle(replay)
+        self.assertEqual(first["collection"], "fixture")
+        self.assertEqual(first["matches"][0]["file_path"], "specs/guide.md")
+        receipt = (run / "assessment.json").read_bytes()
+        unusable = ([], {}, None, False, 0, "", ["fixture"], {"fixture": 1}, True, 1, " ", " \t", "\n", "\x00")
+        for index, value in enumerate(unusable):
+            with self.subTest(collection=repr(value)):
+                declaration.write_bytes(encode({"id": "fixture", "specCollection": value}))
+                for output, force in (("new/assessment.json", False), ("assessment.json", True)):
+                    with self.subTest(force=force):
+                        before = self.snapshot(run)
+                        denied = self.assess(replay, "fixture", query="fixture compass", output=output,
+                                             force=force, exit_code=None)
+                        try:
+                            # The receipt is inspected first: an exit 0 that rewrote it is the defect.
+                            self.assertFalse((run / "new").exists())
+                            self.assertEqual((run / "assessment.json").read_bytes(), receipt)
+                            self.assertEqual(self.snapshot(run), before)
+                        finally:  # a write that got through must not leak into the next case
+                            shutil.rmtree(run / "new", ignore_errors=True)
+                            (run / "assessment.json").write_bytes(receipt)
+                        self.assertEqual(denied.returncode, 2, denied.stderr or denied.stdout)
+                        self.assertNotIn("Traceback", denied.stderr)
+                        self.assertEqual(denied.stdout, "")
+                        self.assertIn("cannot resolve assessment domain 'fixture'", denied.stderr)
+                        self.assertIn("domain.json", denied.stderr)
+                        self.assertIn("specCollection", denied.stderr)
+                        self.assertNotIn("local spec search failed", denied.stderr)
+                with self.subTest(selection="explicit collection"):
+                    self.assess(replay, "fixture", collection="fixture", query="fixture compass",
+                                output=f"explicit-{index}.json")
+                    self.assertEqual(self.assessment_bundle(replay, f"explicit-{index}.json")["collection"],
+                                     "fixture")
+                with self.subTest(selection="unrelated generic lookup"):
+                    found = self.search(replay)
+                    self.assertEqual((found["collection"], found["index"]["fingerprint"], found["matches"]),
+                                     ("core_3d", *control["search"]))
+                    for label, domain in (("omitted", None), ("generic", "generic")):
+                        self.assess(replay, domain, output=f"{label}-{index}.json")
+                        bundle = self.assessment_bundle(replay, f"{label}-{index}.json")
+                        self.assertEqual((bundle["collection"], bundle["index"]["fingerprint"], bundle["matches"]),
+                                         ("core_3d", *control["assessment"]))
+        declaration.write_bytes(approved)
+        self.assess(replay, "fixture", query="fixture compass", force=True)
+        repaired = self.assessment_bundle(replay)
+        self.assertEqual((repaired["collection"], repaired["index"]["fingerprint"], repaired["matches"]),
+                         (first["collection"], first["index"]["fingerprint"], first["matches"]))
+        # A missing field is still a valid declaration that selects the bundled corpus.
+        declaration.write_bytes(encode({"id": "fixture"}))
+        self.assess(replay, "fixture", output="no-collection.json")
+        bundle = self.assessment_bundle(replay, "no-collection.json")
+        self.assertEqual((bundle["collection"], bundle["matches"][0]["record_id"]), ("core_3d", AXIAL))
+
+    def test_a_domain_cannot_claim_a_core_profile_id(self):
+        replay = self.replay("reserved profile ids", encode({"plugins": [{"id": "pointer"}]}), {
+            "plugins/pointer/domain.json": encode({"id": "pointer", "setupAnchorBefore": "image-analysis",
+                                                   "setupSteps": [["pointer-review", "Read the pointer guide"]]}),
+        })
+        run, _, home = replay
+        declaration = home / "plugins" / "pointer" / "domain.json"
+        approved = json.loads(declaration.read_bytes())
+        started = self.init(replay, "--profile", "procedural-pointer", state="pointer-state.json")
+        self.assertIn("pointer-review", started.stdout)
+        self.assertEqual(json.loads((run / "pointer-state.json").read_bytes())["profile"], "pointer")
+        for reserved in ("textured", "generic", "procedural-textured", "procedural-generic"):
+            declaration.write_bytes(encode({**approved, "id": reserved}))
+            selections = [
+                ("--profile", "generic", "generic"),
+                ("--profile", "procedural-generic", "generic"),
+                ("--profile", "textured", "textured"),
+                ("--profile", "procedural-textured", None),
+                ("--domain", reserved, "generic" if reserved == "generic" else None),
+            ]
+            for selector, value, expected in selections:
+                with self.subTest(id=reserved, selector=selector, value=value):
+                    state = Path(f"{reserved}-{selector[2:]}-{value}") / "state.json"
+                    before = self.snapshot(run)
+                    proc = self.init(replay, selector, value, state=str(state), exit_code=None)
+                    path = run / state
+                    created = json.loads(path.read_bytes()) if path.is_file() else None
+                    if expected is None:
+                        saved = None if created is None else (
+                            created["profile"], "generate" in {row["id"] for row in created["checklist"]}
+                        )
+                        self.assertIsNone(saved, f"unexpected (stored profile, generate row): {saved}")
+                        self.assertEqual(self.snapshot(run), before)
+                        self.assertEqual(proc.returncode, 2, proc.stderr or proc.stdout)
+                        if selector == "--profile":
+                            self.assertEqual(proc.stdout, "")
+                            self.assertIn("invalid choice: 'procedural-textured'", proc.stderr)
+                        else:
+                            self.assertIn("state error:", proc.stderr)
+                            self.assertIn(str(declaration), proc.stderr)
+                            self.assertIn(repr(reserved), proc.stderr)
+                            self.assertIn("reserved", proc.stderr)
+                    else:
+                        self.assertEqual(proc.returncode, 0, proc.stderr)
+                        self.assertIsNotNone(created)
+                        self.assertEqual(created["profile"], expected)
+                        rows = {row["id"] for row in created["checklist"]}
+                        self.assertNotIn("pointer-review", rows)
+                        self.assertEqual("generate" in rows, expected == "textured")
+                        if selector == "--profile":
+                            self.cli(replay, "forge/next.py", "--state", str(state))
+        declaration.write_bytes(encode(approved))
+        restored = self.init(replay, "--profile", "procedural-pointer", state="restored.json")
+        self.assertIn("pointer-review", restored.stdout)
+
+    def test_installed_alias_collision_refuses_selected_domain_until_restored(self):
+        declaration = {"id": "motion-study", "setupAnchorBefore": "image-analysis",
+                       "setupSteps": [["motion-review", "Read the motion guide"]]}
+        registry = {"plugins": [{"id": "motion"}, {"id": "claim"}]}
+        replay = self.replay("ambiguous domain alias", encode(registry), {
+            "plugins/motion/domain.json": encode(declaration),
+            "plugins/claim/domain.json": encode({"id": "procedural-motion-study"}),
+        })
+        run, _, home = replay
+        claim = home / "plugins" / "claim" / "domain.json"
+        before = self.snapshot(run)
+        for selector in ("--domain", "--profile"):
+            with self.subTest(selector=selector):
+                state = f"ambiguous-{selector[2:]}/state.json"
+                denied = self.init(replay, selector, "procedural-motion-study", state=state, exit_code=None)
+                self.assertFalse((run / state).parent.exists(), denied.stdout)
+                self.assertEqual(self.snapshot(run), before)
+                self.assertEqual(denied.returncode, 2, denied.stderr)
+                if selector == "--domain":
+                    self.assertIn("state error:", denied.stderr)
+                    self.assertIn(str(claim), denied.stderr)
+                    self.assertIn("'procedural-motion-study'", denied.stderr)
+                else:
+                    self.assertIn("invalid choice: 'procedural-motion-study'", denied.stderr)
+
+        self.init(replay, "--profile", "procedural-generic", state="generic.json")
+        generic = json.loads((run / "generic.json").read_bytes())
+        self.assertEqual(generic["profile"], "generic")
+        self.assertFalse({"generate", "motion-review"} & {row["id"] for row in generic["checklist"]})
+
+        claim.unlink()
+        for selector, value in (("--domain", "motion-study"), ("--profile", "procedural-motion-study")):
+            with self.subTest(restored=selector):
+                state = f"restored-{selector[2:]}.json"
+                self.init(replay, selector, value, state=state)
+                restored = json.loads((run / state).read_bytes())
+                self.assertEqual(restored["profile"], "motion-study")
+                self.assertEqual(restored["currentStep"], "motion-review")
+                self.assertNotIn("generate", {row["id"] for row in restored["checklist"]})
 
     def test_generic_and_explicit_collection_remain_independent_of_unresolvable_domain(self):
         replay = self.replay("damaged registry controls", b"[]")

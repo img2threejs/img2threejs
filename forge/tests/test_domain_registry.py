@@ -30,6 +30,10 @@ import domains  # noqa: E402
 from domains import DomainRegistryError, domain_profile, registered_domains  # noqa: E402
 from workflow_state import WorkflowStateError, new_state  # noqa: E402
 
+if not __package__:
+    sys.path.insert(0, str(ROOT.parent))
+from forge._shared import domains as package_domains  # noqa: E402
+
 
 class Registry(unittest.TestCase):
     def test_the_base_pipeline_names_no_domain(self) -> None:
@@ -239,6 +243,84 @@ class UntrustedSources(unittest.TestCase):
             with self.subTest(declaration=repr(declaration)[:60]), self.home(self.VALID, {"fixture": declaration}):
                 self.assertIn(where, self.refusal(registered_domains))
                 self.refusal(lambda: domain_profile("fixture"))
+
+    def test_a_declared_spec_collection_must_be_a_usable_name(self) -> None:
+        # Present but unusable is refused, never read as "no collection" -- which would quietly
+        # assess the selected domain against the generic corpus.
+        unusable = [[], {}, None, False, 0, "", ["fixture"], {"fixture": 1}, True, 1, 2.5, " ", " \t",
+                    "\n", "\r\n", "\x00", "fix\x00ture"]
+        where = os.path.join("plugins", "fixture", "domain.json")
+        for value in unusable:
+            declaration = {"id": "fixture", "specCollection": value}
+            with self.subTest(collection=repr(value)), self.home(self.VALID, {"fixture": declaration}):
+                message = self.refusal(registered_domains)
+                self.assertIn(where, message)
+                self.assertIn("specCollection", message)
+                self.assertNotIn("\0", message)
+                self.assertIn("specCollection", self.refusal(lambda: domain_profile("fixture")))
+                self.assertIsNone(domain_profile("generic"))
+        with self.subTest(source="in-repo module"), self.home(None):
+            message = self.refusal(lambda: Registry._with_temp_domain(
+                self, "colltest", 'DOMAIN = {"id": "colltest", "specCollection": []}', registered_domains))
+            self.assertIn("zz_colltest.py", message)
+            self.assertIn("specCollection", message)
+        # Absent stays valid (the bundled corpus is chosen later), and a usable name is kept verbatim.
+        for declaration, expected in (({"id": "fixture"}, None), ({"id": "fixture", "specCollection": "fixture"},
+                                      "fixture"), ({"id": "fixture", "specCollection": " fix ture "}, " fix ture ")):
+            with self.subTest(declaration=declaration), self.home(self.VALID, {"fixture": declaration}):
+                self.assertEqual(domain_profile("fixture").get("specCollection"), expected)
+
+    def test_core_profile_ids_are_reserved_for_the_core(self) -> None:
+        from textured_profile import BASE_PROFILES
+
+        self.assertEqual(set(BASE_PROFILES), {"generic", "textured"})
+        where = os.path.join("plugins", "fixture", "domain.json")
+        for registry in (domains, package_domains):
+            for reserved in ("generic", "textured", "procedural-generic", "procedural-textured"):
+                with self.subTest(mode=registry.__name__, source="declaration", id=reserved), \
+                        self.home(self.VALID, {"fixture": {"id": reserved}}):
+                    with self.assertRaises(registry.DomainRegistryError) as ctx:
+                        registry.registered_domains()
+                    message = str(ctx.exception)
+                    self.assertIn(where, message)
+                    self.assertIn(repr(reserved), message)
+                    self.assertIn("reserved", message)
+                    self.assertIsNone(registry.domain_profile("generic"))
+                with self.subTest(mode=registry.__name__, source="in-repo module", id=reserved), \
+                        self.home(None) as home, mock.patch.object(registry, "_PACKAGE_DIR", home):
+                    (home / "zz_reserved.py").write_text(f'DOMAIN = {{"id": {reserved!r}}}', encoding="utf-8")
+                    with self.assertRaises(registry.DomainRegistryError) as ctx:
+                        registry.registered_domains()
+                    self.assertIn("zz_reserved.py", str(ctx.exception))
+                    self.assertIn(repr(reserved), str(ctx.exception))
+            # Do not strip recursively or forbid a harmless procedural prefix.
+            for allowed in ("pointer", "Textured", "textured-pointer", "generic2",
+                            "procedural-lone", "procedural-procedural-textured"):
+                with self.subTest(mode=registry.__name__, allowed=allowed), \
+                        self.home(self.VALID, {"fixture": {"id": allowed}}):
+                    self.assertEqual(sorted(registry.registered_domains()), sorted(["character", allowed]))
+                    self.assertEqual(registry.domain_profile(allowed)["id"], allowed)
+
+    def test_registered_procedural_aliases_cannot_be_claimed(self) -> None:
+        cases = [
+            ("procedural-character",),
+            ("glide", "procedural-glide"),
+            ("procedural-glide", "glide"),
+            ("procedural-lone", "procedural-procedural-lone"),
+            ("procedural-procedural-lone", "procedural-lone"),
+        ]
+        for registry in (domains, package_domains):
+            for ids in cases:
+                plugins = {f"fixture-{i}": {"id": name} for i, name in enumerate(ids)}
+                inventory = {"plugins": [{"id": name} for name in plugins]}
+                with self.subTest(mode=registry.__name__, ids=ids), self.home(inventory, plugins) as home:
+                    with self.assertRaises(registry.DomainRegistryError) as ctx:
+                        registry.registered_domains()
+                    message = str(ctx.exception)
+                    for name in ids:
+                        self.assertIn(repr(name), message)
+                    self.assertIn(str(home / "plugins" / f"fixture-{len(ids) - 1}" / "domain.json"), message)
+                    self.assertIsNone(registry.domain_profile("generic"))
 
     def _init(self, home: Path, *selection: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(

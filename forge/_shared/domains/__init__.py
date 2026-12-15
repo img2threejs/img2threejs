@@ -9,13 +9,15 @@ moves out to a plugin, its module leaves this directory and the harness supplies
 instead -- the base pipeline does not change either way, which is the property being bought here.
 
 Required keys:
-    id                  the profile identifier a run is started with
+    id                  the declared profile identifier; must not claim a core profile or
+                        another domain's procedural selector
 Optional keys, each defaulting to "contributes nothing":
     setupSteps          ((step_id, command), ...) spliced into the setup phase
     setupAnchorBefore   base step id to splice before; required when setupSteps is non-empty
     passSteps           ((step_id, command), ...) spliced into every correction pass
     passAnchorBefore    base step id to splice before; required when passSteps is non-empty
-    specCollection      an extra local-evidence collection to search
+    specCollection      an extra local-evidence collection to search; when present, a nonblank name
+                        without NUL bytes, kept verbatim
     rigSteps            ((step_id, command), ...) appended after the FINAL steps as the rig track;
                         no anchor -- the rig phase always follows the terminal steps (v1.5.2)
 """
@@ -29,6 +31,11 @@ import os
 import stat
 from pathlib import Path
 from typing import Any, Final
+
+try:  # imported as forge._shared.domains
+    from ..textured_profile import BASE_PROFILES, PROCEDURAL_PREFIX, normalize_profile
+except ImportError:  # imported as the top-level `domains`, with forge/_shared on sys.path
+    from textured_profile import BASE_PROFILES, PROCEDURAL_PREFIX, normalize_profile
 
 _PACKAGE_DIR: Final = Path(__file__).resolve().parent
 
@@ -59,7 +66,8 @@ def _load_module(path: Path) -> Any:
     return module
 
 
-def _validate(entry: Any, source: str) -> dict[str, Any]:
+def _validate(entry: Any, source: str) -> str:
+    """Validate the declaration and return its one-step selector normalization."""
     if not isinstance(entry, dict):
         raise DomainRegistryError(f"{source}: DOMAIN must be a mapping")
     for key in _REQUIRED:
@@ -68,6 +76,9 @@ def _validate(entry: Any, source: str) -> dict[str, Any]:
     if not isinstance(entry["id"], str):
         # The id becomes a --profile choice and a dict key; a container or number is neither.
         raise DomainRegistryError(f"{source}: DOMAIN id must be a string, not {type(entry['id']).__name__}")
+    normalized_id = normalize_profile(entry["id"])
+    if normalized_id in BASE_PROFILES:
+        raise DomainRegistryError(f"{source}: DOMAIN id {entry['id']!r} is reserved for the core profile")
     unknown = sorted(set(entry) - _ALLOWED)
     if unknown:
         # Refused rather than ignored: a typo'd key would otherwise silently contribute nothing.
@@ -75,7 +86,14 @@ def _validate(entry: Any, source: str) -> dict[str, Any]:
     for steps_key, anchor_key in (("setupSteps", "setupAnchorBefore"), ("passSteps", "passAnchorBefore")):
         if entry.get(steps_key) and not entry.get(anchor_key):
             raise DomainRegistryError(f"{source}: {steps_key} needs {anchor_key}")
-    return entry
+    if "specCollection" in entry:
+        # Absent means "no collection of its own"; a present value that names nothing must not read
+        # the same way, or the selected domain is silently assessed against the generic corpus.
+        collection = entry["specCollection"]
+        if not isinstance(collection, str) or not collection.strip() or "\0" in collection:
+            raise DomainRegistryError(f"{source}: specCollection must be a nonblank collection name without "
+                                      f"NUL bytes, not {collection!r:.60}")
+    return normalized_id
 
 
 def registered_domains() -> dict[str, dict[str, Any]]:
@@ -88,11 +106,17 @@ def registered_domains() -> dict[str, dict[str, Any]]:
     found: dict[str, dict[str, Any]] = {}
 
     def claim(entry: Any, source: str) -> None:
-        entry = _validate(entry, source)
-        if entry["id"] in found:
+        normalized_id = _validate(entry, source)
+        domain_id = entry["id"]
+        if domain_id in found:
             # Two providers claiming one id is ambiguous; the base must not pick one.
-            raise DomainRegistryError(f"domain id {entry['id']!r} is declared twice")
-        found[entry["id"]] = entry
+            raise DomainRegistryError(f"domain id {domain_id!r} is declared twice")
+        # Either the literal id is an earlier domain's alias or this domain's alias is an earlier id.
+        conflict = normalized_id if normalized_id in found else PROCEDURAL_PREFIX + domain_id
+        if conflict in found:
+            raise DomainRegistryError(f"{source}: DOMAIN id {domain_id!r} conflicts with domain id {conflict!r} "
+                                      "through a procedural alias")
+        found[domain_id] = entry
 
     for path in sorted(_PACKAGE_DIR.glob("*.py")):
         if path.name == "__init__.py":

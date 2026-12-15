@@ -26,6 +26,17 @@ def readme_entry():
     return " ".join(text.split("A request for an editable", 1)[1].split("For a plugin workflow", 1)[0].split())
 
 
+FIT_SUBJECTS = r"(?:fastener fit|continuous clearance)"
+RECIPE_LIMIT = r"\buse manual checks and static samples, not verified fastener fit or continuous clearance\b"
+
+
+def fit_or_clearance_verified(text):
+    """Return verify/verifies/verified claims about fit or clearance that no explicit denial precedes."""
+    text = " ".join(text.split())
+    return [match.group(0) for match in re.finditer(rf"(?i)\bverif(?:y|ies|ied) {FIT_SUBJECTS}\b", text)
+            if not re.search(r"(?i)(?:\b(?:not|never|no|cannot)|n't)$", text[:match.start()].rstrip())]
+
+
 def rotate_contact(mesh):
     cz, sz = math.cos(math.radians(2)), math.sin(math.radians(2))
     cx, sx = math.cos(math.radians(41.4)), math.sin(math.radians(41.4))
@@ -47,6 +58,7 @@ class ReleaseNotes(unittest.TestCase):
         self.assert_claims(entry, {
             "manual fastener registration, not measured fit": r"manual fastener registration.*independent datum.*not .*fit",
             "no registration or sweep verifier": r"no (?:bundled )?registration or sweep verifier",
+            "--allow omits both directions of the studied pair": r"\bstudied pair in both directions\b[^.]*`--allow` omits both\b",
             "static samples do not establish continuous clearance": r"static samples? (?:do|does) not (?:establish|prove) continuous clearance",
             "flush contact can be flagged; depth is only a bounding-box estimate": r"flush contact can be flagged.*bounding-box (?:estimate|diagnostic)",
             "legacy collapse is whole-view and can flag a thin plate": r"0\.15 whole-view collapse ratio can flag a real thin plate",
@@ -65,12 +77,31 @@ class ReleaseNotes(unittest.TestCase):
         })
 
     def test_readme_does_not_claim_verified_fit_or_clearance(self):
-        subjects = r"(?:fastener fit|continuous clearance)"
+        entry = readme_entry()
+        self.assert_claims(entry, {"manual recipes are not verified fit or clearance": RECIPE_LIMIT})
         self.assertNotRegex(
-            readme_entry(),
-            rf"(?i)(?<!\bnot )\bverified {subjects}\b|\b{subjects} (?:is|are) verified\b",
+            entry,
+            rf"(?i)(?<!\bnot )\bverified {FIT_SUBJECTS}\b|\b{FIT_SUBJECTS} (?:is|are) verified\b",
             "Manual checks and static samples do not verify fit or continuous clearance.",
         )
+        self.assertEqual(fit_or_clearance_verified(entry), [],
+                         "Manual checks and static samples do not verify fit or continuous clearance.")
+
+    def test_fit_or_clearance_guard_separates_denials_from_claims(self):
+        entry = readme_entry()
+        limit = "not verified fastener fit or continuous clearance"
+        self.assertIn(limit, entry)
+        for denial in ("do not verify fastener fit or continuous clearance.",
+                       "do not\n  verify fastener\n  fit or continuous clearance."):
+            with self.subTest(denial=denial):
+                self.assertEqual(fit_or_clearance_verified(f"{entry} Recipes {denial}"), [])
+        swapped = entry.replace(limit, "verify fastener fit and continuous clearance")
+        self.assertNotRegex(swapped, rf"(?i){RECIPE_LIMIT}")
+        self.assertEqual(fit_or_clearance_verified(swapped), ["verify fastener fit"])
+        for verb in ("verify", "verifies", "verified"):
+            with self.subTest(appended=verb):
+                appended = f"{entry} The recipes {verb} fastener fit and continuous clearance."
+                self.assertEqual(fit_or_clearance_verified(appended), [f"{verb} fastener fit"])
 
     def test_readme_reports_unavailable_checks_as_not_measured(self):
         self.assert_claims(readme_entry(), {

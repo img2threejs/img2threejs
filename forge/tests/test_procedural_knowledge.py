@@ -22,6 +22,8 @@ import unittest
 import zlib
 from pathlib import Path
 
+from forge.stage0_route.images import decode as decode_png
+
 ROOT = Path(__file__).resolve().parents[2]
 VOCAB = "docs/specs/vocabulary/core_3d_procedural.jsonl"
 PROFILES = "forge/_shared/spec_search_profiles.json"
@@ -478,36 +480,60 @@ class AssessmentBundle(SharedMirrors):
     def test_replay_on_an_owned_synthetic_two_rim_fixture(self):
         near_a, near_b, far_a, far_b, shift = 200, 100, 200, 100, 104
         cx, cy = 256, 180
+        near_colour, far_colour, gray = (220, 40, 40), (40, 40, 220), (128, 128, 128)
 
         def rim(x, y, centre_y, a, b):
             return abs(((x - cx) / (a / 2)) ** 2 + ((y - centre_y) / (b / 2)) ** 2 - 1) < 0.035
 
         def pixel(x, y):
             if rim(x, y, cy, near_a, near_b):
-                return (220, 40, 40)
+                return near_colour
             if rim(x, y, cy + shift, far_a, far_b):
-                return (40, 40, 220)
-            return (128, 128, 128)
+                return far_colour
+            return gray
+
+        def probe_and_measure(image):
+            probe = subprocess.run([sys.executable, "-B", str(ROOT / "forge/stage1_intake/probe_image.py"), str(image)],
+                                   text=True, capture_output=True, timeout=60)
+            self.assertEqual(probe.returncode, 0, probe.stderr)
+            info = json.loads(probe.stdout)
+            self.assertEqual((info["type"], info["width"], info["height"]), ("png", 512, 512))
+
+            # The same terms can retrieve a method even when the saved image cannot support it.
+            bundle = self.after.assess(image, "Part", "two circular rims share one axis and read as ellipses")["localSpecSearch"]
+            ids = [m["record_id"] for m in bundle["matches"]]
+            self.assertIn("core.procedural.axial-fit", ids)
+
+            # Exact colour labels and axis-aligned extents are for this synthetic replay only.
+            width, height, channels, pixels = decode_png(image.read_bytes())
+            self.assertEqual((width, height, channels), (512, 512, 3))
+            marks = {near_colour: [], far_colour: []}
+            rgb = iter(pixels)
+            for i, colour in enumerate(zip(rgb, rgb, rgb)):
+                if colour in marks:
+                    marks[colour].append((i % width, i // width))
+
+            def extent(points):
+                if not points:
+                    return None
+                xs, ys = zip(*points)
+                return max(xs) - min(xs) + 1, max(ys) - min(ys) + 1, (min(ys) + max(ys)) / 2
+
+            near, far = extent(marks[near_colour]), extent(marks[far_colour])
+            if near is None or far is None:
+                return near, far, None
+            a, b, y_near = near
+            ratio = abs(far[2] - y_near) / math.sqrt(a * a - b * b)
+            return near, far, ratio
 
         image = write_png(self.after.home / "rims.png", 512, 512, pixel)
-        probe = subprocess.run([sys.executable, "-B", str(ROOT / "forge/stage1_intake/probe_image.py"), str(image)],
-                               text=True, capture_output=True, timeout=60)
-        self.assertEqual(probe.returncode, 0, probe.stderr)
-
-        # The observation drives the lookup; the lookup returns the method for it.
-        bundle = self.after.assess(image, "Part", "two circular rims share one axis and read as ellipses")["localSpecSearch"]
-        ids = [m["record_id"] for m in bundle["matches"]]
-        self.assertIn("core.procedural.axial-fit", ids)
-
-        # Measure the marks from the fixture's pixels, then apply the card's own worked formula.
-        def extent(colour):
-            pts = [(x, y) for y in range(512) for x in range(512)
-                   if all(abs(c - t) < 60 for c, t in zip(pixel(x, y), colour))]
-            xs, ys = [p[0] for p in pts], [p[1] for p in pts]
-            return max(xs) - min(xs) + 1, max(ys) - min(ys) + 1, (min(ys) + max(ys)) / 2
-
-        (a, b, y_near), (_, _, y_far) = extent((220, 40, 40)), extent((40, 40, 220))
-        ratio = abs(y_far - y_near) / math.sqrt(a * a - b * b)
+        near, far, ratio = probe_and_measure(image)
+        self.assertIsNotNone(ratio, f"saved PNG needs two rims: {near=}, {far=}")
+        a, b, _ = near
+        far_major, far_minor, _ = far
+        self.assertAlmostEqual(a, near_a, delta=3)
+        self.assertAlmostEqual(b, near_b, delta=1)
+        self.assertEqual((far_major, far_minor), (a, b))
         self.assertAlmostEqual(ratio, shift / math.sqrt(near_a ** 2 - near_b ** 2), delta=0.03)
         self.assertAlmostEqual(ratio, 0.6, delta=0.03)
 
@@ -519,8 +545,20 @@ class AssessmentBundle(SharedMirrors):
         other_low, other_high = interval(160, 91)
         self.assertGreater(other_low, same_high)
         self.assertLess(same_low, same_high)
-        eq_low, eq_high = interval(a, b)
+        eq_low, eq_high = interval(far_major, far_minor)
         self.assertTrue(eq_low <= b / a <= eq_high)
+
+        def near_only(x, y):
+            colour = pixel(x, y)
+            return gray if colour == far_colour else colour
+
+        for name, draw, expected_near in (("gray", lambda x, y: gray, None), ("near-only", near_only, near)):
+            with self.subTest(image=name):
+                negative = write_png(self.after.home / f"{name}.png", 512, 512, draw)
+                negative_near, negative_far, negative_ratio = probe_and_measure(negative)
+                self.assertEqual(negative_near, expected_near)
+                self.assertIsNone(negative_far)
+                self.assertIsNone(negative_ratio)
 
 
 class GuidanceLinks(unittest.TestCase):
@@ -593,6 +631,14 @@ class StandaloneGuidance(unittest.TestCase):
                 body = " ".join(section(guide, heading).split())
                 self.assertNotRegex(body, r"(?i)coaxial.{0,40}\bis a testable assumption")
                 self.assertRegex(body, r"(?i)(single|one)[- ]view.{0,100}\b(?:cannot|does not)\b.{0,70}\b(?:coaxial|axis)\b")
+
+    def test_allow_omits_both_static_sampling_directions(self):
+        body = " ".join(section(self.MECHANICS, "Hinge travel").split())
+        self.assertIn("`--allow` omits both directions.", body)
+
+    def test_fastener_card_limits_the_check_to_registration(self):
+        card = next(c for c in load_cards() if c["record_id"] == "core.procedural.fastener-seat")
+        self.assertIn("Registration only: matching centres and axes do not show that the parts fit.", card["content"])
 
     def test_thin_solid_keeps_whole_view_verdict_and_requires_part_evidence(self):
         body = " ".join(section(self.EVIDENCE, "Thin solids").split())
