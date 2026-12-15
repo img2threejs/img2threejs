@@ -55,13 +55,32 @@ export REFERENCE_IMAGE="$HOME/Pictures/red block.png" # the photo
 export RUN_DIR="$HOME/red block run"                  # a new folder outside the checkout
 ```
 
-Check optional plugin readiness, which is separate from this run:
+Check optional plugin readiness, which is separate from this run, and note its exit code:
 
 ```sh
 python3 -B "$SKILL/forge/preflight.py"
 ```
 
-Without plugins it lists `blocked` rows and exits 1. That does not stop a generic procedural run, and you do not need the suggested repair for one. A domain you ask for by name, such as `--profile procedural-cs2`, is refused until its plugin is installed; do not swap in generic.
+Exit 0: carry on. Without plugins it lists `blocked` rows and exits 1, but a damaged setup prints the same rows, so exit 1 alone settles nothing. It does not stop a new generic procedural run, and you do not need the suggested repair for one, only if this read-only check exits 0 because neither `$IMG2_HOME` (default `~/.img2`) nor `$IMG2_HARNESS_DIR` (default `$IMG2_HOME/harness`) exists:
+
+```sh
+python3 - <<'PY'
+import os, pathlib
+home = pathlib.Path(os.environ.get("IMG2_HOME") or pathlib.Path.home() / ".img2")
+for path in (home, pathlib.Path(os.environ.get("IMG2_HARNESS_DIR") or home / "harness")):
+    if not path.is_absolute():
+        raise SystemExit(path)
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        if path.parent != home:
+            path.parent.resolve(strict=True)
+    else:
+        raise SystemExit(f"{path} exists")
+PY
+```
+
+Anything else stops the run until you report it: invalid selectors, an existing damaged, partial, ambiguous or unreadable setup, a dangling link, a relative path, or any other error. Do not repair, install or authorize anything to get past it. A domain you ask for by name, such as `--profile procedural-cs2`, is refused until its plugin is installed; do not swap in generic.
 
 Start the run:
 

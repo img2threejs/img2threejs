@@ -6,8 +6,9 @@ part's method yourself; the user need not ask for a lathe, bevel or loft. Use on
 image and original local authoring, not another object's measurements, meshes or artwork. Explicit
 procedural work stays generator-free even when a provider is configured; Jev is not required.
 
-Two setup stops come before step 1. If the skill tree is read-only, the mandatory local spec search
-cannot write `.cache/spec-search/` and exits non-zero. With the user's permission, make a writable
+Two setup stops come before step 1. If the skill tree is read-only and the search cache is cold or
+stale, the mandatory local spec search cannot write `.cache/spec-search/` and exits non-zero; a
+current cached hit still works. With the user's permission, make a writable
 copy of the same commit in another allowed directory and run later commands from it, with the same
 reference, project, profile, search and evidence; never edit the original tree, change selectors,
 unlock files or ignore the failure. If reference admission refuses the photo, for example on
@@ -335,8 +336,10 @@ Release 2.0.1 prints the `spec-authoring` command of a generic checklist with
 `--augmentation spec-augmentation.json --domain generic`. No plugin publishes that file for a
 generic object, so the command exits with `augmentation artifact ... does not exist` and writes no
 spec. Do not create a stand-in file, and do not mark the step while there is no spec. Only when the
-printed domain is `generic` and the run stopped with exactly that error, run the same command without
-those two flags, tell the user you did, and mark the step with the spec it wrote as evidence. If the
-printed command already omits them, run it as printed. Strict validation still applies. For any
+printed domain is `generic`, the run stopped with exactly that error and `forge/next.py` still
+prints `status=active step=spec-authoring`, run the same command without those two flags, tell the
+user you did, and mark the step with the spec it wrote as evidence. If the printed command already
+omits them, run it as printed. A `forge/next.py` exit 3 or `status=stopped` is a real stop, even
+with `spec-authoring` still pending: never override it. Strict validation still applies. For any
 other domain or any other failure the stop is correct: for a plugin domain, run that plugin's emit
 step; otherwise fix the cited cause.

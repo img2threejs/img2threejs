@@ -18,7 +18,7 @@ textures, Blender inspection and renders, host-model likeness review), procedura
 Configuration is not permission for a paid call. `--target <kind>` only transforms an already-built
 model.
 
-Requirements (the textured path fails closed without them, it never fakes a model):
+Textured requirements (fail closed, never a fake model):
 - a Tripo MCP tool in the host (`mcp__tripo_make`) with an account and credits — paid, per generation;
 - a bpy runtime from `img2 provision`, named by `IMG2_CHARACTER_BPY_PYTHON` or `IMG2_BLENDER_PYTHON`;
 - user attestation for the named host model before image review (`forge/route.py attest-host-model`);
@@ -69,16 +69,36 @@ Before routing, run from the skill checkout:
 python3 forge/preflight.py
 ```
 
-Run it separately (no `&&` or `set -e` into `init`) and report it. Exit 1 whose only `blocked`
-rows are unrelated plugins does not stop a new, explicit standalone `procedural-generic` request:
-continue to `init` without repair. Never ignore any other error. A requested domain stays blocked.
-Never silently substitute generic for a missing domain, install, authorize, bypass state or advance
-a pending child.
+Run it separately (no `&&` or `set -e` into `init`) and report its exit code. Exit 0: continue.
+Exit 1 with `blocked` rows for unrelated plugins is not enough. Only a new, explicit standalone
+`procedural-generic` request may go on to `init` without repair, and only if this read-only check
+exits 0 because neither `$IMG2_HOME` (default `~/.img2`) nor `$IMG2_HARNESS_DIR` (default
+`$IMG2_HOME/harness`) exists; rows cannot show that. Stop and report on
+invalid selectors, existing damaged, partial, ambiguous or inaccessible setup, dangling links,
+relative paths or a requested domain; never ignore any other error. Never silently substitute generic for a missing
+domain, install, authorize, bypass state or advance a pending child.
+
+```bash
+python3 - <<'PY'
+import os, pathlib
+home = pathlib.Path(os.environ.get("IMG2_HOME") or pathlib.Path.home() / ".img2")
+for path in (home, pathlib.Path(os.environ.get("IMG2_HARNESS_DIR") or home / "harness")):
+    if not path.is_absolute():
+        raise SystemExit(path)
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        if path.parent != home:
+            path.parent.resolve(strict=True)
+    else:
+        raise SystemExit(path)
+PY
+```
 
 It checks domains selected in `$IMG2_HOME/runtime/selectors.json` (by default or without it:
-character, cs2, interior, pixi2d), never Jev by default, even older all-five selections; Jev is
-opt-in. Explicit Jev requires `python3 forge/preflight.py --decider jev` plus user image-disclosure
-and paid-call consent; registration, pins, decision edges and auth remain mandatory.
+character, cs2, interior, pixi2d), never Jev by default, even older all-five selections. Explicit
+Jev requires `python3 forge/preflight.py --decider jev` plus user image-disclosure and paid-call
+consent; registration, pins, decision edges and auth remain mandatory.
 Default `--decider model` needs no Jev/TTY: inspect `questionsRef` and bound images; supply real,
 accumulated `--model-answers`, never canned. `authorizationId` is routing-only; `host-agent` is
 logical, or name the model with `--model-id`. Never type `/dev/tty` consent for the user.
@@ -106,9 +126,8 @@ adds none. See [the textured checklist](docs/TEXTURED.md).
 
 Procedural opt-in: sculpt from a photo, in order — never one-shot a mesh:
 1. **Run `python3 forge/next.py --state .img2threejs/state.json [<spec>]` first**, at every start,
-   resume, and before every correction iteration. It reports the ordered checklist, exact next
-   command, evidence and correction-loop status; it never replaces the spec/pass
-   gates. Obey a hard stop; never continue from memory.
+   resume, and before every correction iteration; it never replaces the spec/pass gates. Obey a
+   hard stop; never continue from memory.
 2. **Validate** the image is a suitable 3D target (`grimoire/intake/validation_rubric.md`).
 3. **Assess** object class + complexity, then write a `qualityContract` before any code.
 4. **Spec** it: component hierarchy, materials, lighting, pivots, sockets, action anchors.
@@ -426,21 +445,19 @@ Full contract, measurements and non-goals: `docs/HAIR_PIPELINE.md`. The hard rul
 A domain plugin makes a run exact where this pipeline would otherwise infer. It contributes its own
 checklist steps and gates, and publishes a `spec-augmentation.json` that this pipeline pulls at
 `spec-authoring`. With no plugin serving the item, nothing here changes: author the skeleton and
-infer the shape from the reference, as for any other object.
+infer the shape from the reference.
 
 - Plugin steps appear in the checklist with ids and resolved paths. Read what each names: the
   plugin's own contract governs its domain.
 - A plugin may **raise** this pipeline's quality floors and can never lower one; the merge clamps.
-- A plugin that does not serve an item publishes no augmentation. That is not an error and not a
-  blocked run: it is the generic path, and the reconstruction proceeds by inference.
+- A plugin that does not serve an item publishes no augmentation: not an error or blocked run.
 - This pipeline names no domain. If a rule is domain-specific, it lives in that domain's plugin.
 
 ### The img2 harness
 
 The separate, dependency-free `img2` harness
 ([img2threejs/img2](https://github.com/img2threejs/img2), Node launcher, Python core) installs and
-manages plugins. This skill vendors no domain logic and never writes a substitute for it. The preflight
-above handles a missing profile, so report only a plugin missing upstream as a blocker.
+manages plugins. This skill vendors no domain logic and never writes a substitute for it.
 
 ```bash
 img2 plugins                                      # list plugins
@@ -449,19 +466,16 @@ img2 doctor                                       # resolved base skill, version
 img2 capabilities --from-kind image --to-kind glb # which installed plugin serves an edge
 ```
 
-Setup and the full CLI reference live in the README quick-start and the harness repo's docs.
+Setup and CLI reference: the README quick-start and the harness docs.
 
 ## Forge Runtime Contracts
 
 Subdivision runtime tests compile generated TypeScript against the showcase checkout. Set
-`IMG2THREEJS_SHOWCASE_ROOT` to that checkout; without it, local runtime-only tests skip with an
-actionable message while static contracts still run. CI should set `IMG2THREEJS_REQUIRE_SHOWCASE=1`
-to turn a missing showcase checkout into a test failure.
+`IMG2THREEJS_SHOWCASE_ROOT` to it, or runtime-only tests skip. In CI, set
+`IMG2THREEJS_REQUIRE_SHOWCASE=1` to fail instead.
 
 ```bash
-IMG2THREEJS_SHOWCASE_ROOT=/path/to/img2threejs-showcase python3 forge/tests/test_subdivision.py
 IMG2THREEJS_SHOWCASE_ROOT=/path/to/img2threejs-showcase python3 -m unittest discover -s forge/tests
-IMG2THREEJS_SHOWCASE_ROOT=/path/to/img2threejs-showcase python3 forge/tests/test_showcase_tsc_smoke.py
 ```
 
 ## Implementation Rules (brief)
