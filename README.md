@@ -50,7 +50,7 @@ npx --yes img2threejs@latest doctor
 
 Stop if installation fails. Check that `doctor` shows `managed` for the agent you selected.
 
-For Hermes, `doctor` checks only the shared link. [Link the skill into your active profile](docs/INSTALL.md#1-install-the-skill). If a path contains spaces, double-quote both paths in the link command and start them with `$HOME/`.
+For Hermes, the default profile already uses the shared link once `doctor` shows `managed`, so it needs nothing more. An existing named profile also needs [the extra link from the Hermes step](docs/INSTALL.md#1-install-the-skill), made with its actual ID before you restart. `doctor` checks only the shared location, so it does not report that link. The linked command already double-quotes its `$HOME/` paths.
 
 Then restart your agent. [docs/INSTALL.md](docs/INSTALL.md) covers Hermes profiles, plugins, troubleshooting and the [update procedure](docs/INSTALL.md#4-update-an-existing-install).
 
@@ -315,7 +315,7 @@ That single endpoint is what keeps this project's loop affordable — the pipeli
 
 **[Tripo](https://www.tripo3d.ai/)** turns a prompt or a reference image into a production 3D asset: High Detail meshes up to 2M polygons for render and print, artist-grade quad **Smart Mesh** from 500 to 50K triangles for real-time engines, AI auto-rigging, PBR texturing up to 8K, and part-level segmentation. Exports GLB, FBX, OBJ, USD, STL and 3MF, with first-party plugins for Blender, Unity, Unreal, Godot, Cocos and ComfyUI.
 
-It pairs with img2threejs as the measuring stick. A procedural rebuild lives or dies on silhouette, proportion and joint placement, and a quad mesh plus an auto-rig of the same subject gives those gates a second read that one reference photograph cannot settle on its own.
+A Tripo mesh and auto-rig of the same subject can serve as a baseline for comparing a procedural rebuild's silhouette, proportion and joint placement. The generated geometry is a hypothesis about surfaces the photo does not show, so hidden sides still need real photos or measurements.
 
 **→ [Open Tripo Studio](https://www.tripo3d.ai/)**
 

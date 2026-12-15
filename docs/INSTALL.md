@@ -18,10 +18,13 @@ If you would rather let your coding agent do it, paste:
 ```text
 Install the img2threejs skill for me, following
 https://github.com/img2threejs/img2threejs/blob/main/docs/INSTALL.md
-1. Run `npx --yes img2threejs@latest install`, then `npx --yes img2threejs@latest doctor`.
+1. Run `npx --yes img2threejs@latest install`. On any non-zero exit, show me the output and stop.
+   Exit 2 means an existing skill is in the way: show me the path. After exit 0, run
+   `npx --yes img2threejs@latest doctor`.
    Always use the npx form, never a bare `img2threejs` command.
-   Exit 2 means an existing skill is in the way: show me the path and stop.
-2. If ~/.hermes exists, run the Hermes step in §1.
+2. For Hermes, once `doctor` shows `managed` for it, the default profile (`~/.hermes`) needs nothing
+   more. If I name an existing Hermes profile, link it as in §1 with that exact ID. Never guess or
+   create a profile.
 3. Require the selected plugins and runtime preflight in §3 (default four, Jev opt-in); a base-skill link alone is not a complete install.
 4. Re-running any step is safe. Do not edit dotfiles by hand.
 5. Tell me which agents were linked and that I must restart them.
@@ -30,8 +33,8 @@ https://github.com/img2threejs/img2threejs/blob/main/docs/INSTALL.md
 ## 1. Install the skill
 
 ```bash
-npx --yes img2threejs@latest install   # links the skill into every agent it finds
-npx --yes img2threejs@latest doctor    # one line per agent: "managed" means installed
+npx --yes img2threejs@latest install &&   # links the skill into every agent it finds
+npx --yes img2threejs@latest doctor       # one line per agent: "managed" means installed
 ```
 
 Expected output of `install` (one `✓` line per agent found):
@@ -46,16 +49,39 @@ An agent is found when its folder exists: `~/.claude`, `~/.codex`, `~/.config/op
 (or `$XDG_CONFIG_HOME/opencode`), `~/.hermes`. Install into one only with `--host claude`
 (or `codex`, `opencode`, `hermes`). Preview without changing anything with `--dry-run`.
 
-**Hermes only — one more line.** Hermes loads skills per profile, and the installer only writes
-`~/.hermes/skills/`. Link the skill into the profile you use (default `img2threejs`):
+If `install` exits non-zero, for instance when it cannot resolve the latest release, `doctor` does
+not run. Stop there, do not assume `managed`, and add no profile link. The
+[README Quick start](../README.md#quick-start) shows the explicit pinned install.
+
+**Hermes profiles.** The built-in default profile is `~/.hermes` itself. Once `doctor` shows
+`managed` for `hermes`, it already uses the shared `~/.hermes/skills/img2threejs`. Add nothing and
+restart Hermes. Do not create a `default` profile or link into `profiles/default`.
+
+An existing named profile has its own `skills/` folder, so link the shared skill into it before the
+restart. Use the profile's real ID, which is its folder name under `~/.hermes/profiles/` (lowercase
+letters, digits, `_` and `-`). Replace the placeholder and run this once per profile:
 
 ```bash
-ln -sfn ~/.hermes/skills/img2threejs ~/.hermes/profiles/${HERMES_ACTIVE_PROFILE:-img2threejs}/skills/img2threejs
+(
+  link="$HOME/.hermes/profiles/REPLACE-WITH-PROFILE-ID/skills/img2threejs"
+  src="$HOME/.hermes/skills/img2threejs"
+  if [ ! -d "${link%/*}" ] || [ ! -d "$src" ]; then
+    echo "Nothing linked: no skills folder for that profile, or $src is missing" >&2; exit 1
+  elif [ "$(readlink "$link")" = "$src" ]; then
+    echo "Already linked"
+  elif [ -e "$link" ] || [ -L "$link" ]; then
+    echo "Not replaced: $link already exists" >&2; exit 1
+  else
+    ln -s "$src" "$link"
+  fi
+)
 ```
 
-Use `ln -sfn`, not `ln -s`: running `ln -s` a second time on an existing directory link silently
-creates a stray link *inside* the skill checkout. Repeat the line for each profile that should see
-the skill. Without it, Hermes reports "Unknown skill".
+The parentheses keep a failed run from closing your own shell. The block creates no profile or
+folder, never replaces another file or link, and is safe to repeat. A bare `ln -s` run twice would
+put a stray link *inside* the skill checkout. `doctor` checks only the shared link, so it never lists
+a profile link. Without the link a named profile reports "Unknown skill". The paths assume the
+standard `~/.hermes` layout.
 
 ## 2. Restart your agent and try it
 
@@ -138,10 +164,16 @@ What `install` changes on your machine:
   (or `alias img2='npx --yes @img2threejs/img2@latest'`).
 
 `add` links the plugin as a skill (`img2-<id>`) for Claude Code, Codex and OpenCode. **Hermes**
-needs it by hand, per plugin:
+needs it by hand, per plugin and per profile, apart from the skill link. Run the link block from
+[§1](#1-install-the-skill), replacing only its `link` and `src` assignments with the lines below.
+Keep the parentheses and use exactly one `link` line. The default profile uses `~/.hermes/skills`.
+An existing named profile uses its own `skills/` folder, with its real ID, by swapping in the
+commented `link` line:
 
 ```bash
-ln -sfn "${IMG2_HOME:-$HOME/.img2}/plugins/cs2" ~/.hermes/profiles/${HERMES_ACTIVE_PROFILE:-img2threejs}/skills/img2-cs2
+src="${IMG2_HOME:-$HOME/.img2}/plugins/cs2"
+link="$HOME/.hermes/skills/img2-cs2"   # default profile
+# existing named profile instead: link="$HOME/.hermes/profiles/REPLACE-WITH-PROFILE-ID/skills/img2-cs2"
 ```
 
 The `environment` plugin is private: it needs a GitHub account with access to its repository.
@@ -197,8 +229,9 @@ each line on its own:
 If every line says `(no link)`, tell the user img2threejs is not installed and point them to
 [§1](#1-install-the-skill); do not run step 2.
 
-Hermes: `doctor` checks only `~/.hermes/skills`. A profile link made by hand (§5) shows as
-`(no link)` and is not updated by this procedure; say so if the user uses Hermes.
+Hermes: `doctor` checks only `~/.hermes/skills`, the built-in default profile's folder, so it never
+lists a named-profile link (§1, §5). This procedure does not touch that link. A §1 link points at
+the shared link and follows the update. Say so if the user uses Hermes.
 
 **2. Update the managed and dangling links**, one agent at a time. `<agent>` is the first word of
 its `doctor` line (`claude`, `codex`, `opencode`, `hermes`). Always pass `--host`: without it,
@@ -267,11 +300,12 @@ git clone https://github.com/img2threejs/img2threejs.git ~/src/img2threejs
 ln -sfn ~/src/img2threejs ~/.claude/skills/img2threejs
 ln -sfn ~/src/img2threejs ~/.codex/skills/img2threejs
 ln -sfn ~/src/img2threejs ~/.config/opencode/skills/img2threejs
-ln -sfn ~/src/img2threejs ~/.hermes/profiles/${HERMES_ACTIVE_PROFILE:-img2threejs}/skills/img2threejs
-ln -sfn ~/src/img2threejs ~/.hermes/skills/img2threejs   # only so `doctor` sees Hermes
+ln -sfn "$HOME/src/img2threejs" "$HOME/.hermes/skills/img2threejs"   # Hermes default profile, and what `doctor` checks
 ```
 
-Create the parent `skills/` folder first if it does not exist. A clone follows the default
+Create the parent `skills/` folder first if it does not exist, except under a named Hermes profile,
+which must already exist. For an existing named profile, then run the [§1](#1-install-the-skill)
+link block unchanged, since it links to that same path. A clone follows the default
 branch; the CLI pins a release.
 
 ## 6. When something is off
@@ -285,8 +319,9 @@ branch; the CLI pins a release.
 | `error (1): cannot resolve the latest release` / `latest release lookup returned HTTP …` | no access to github.com, or an HTTP(S) proxy | pass `--ref <tag>` |
 | `error (2): ref must be a vX.Y.Z tag or 40-char SHA` | `--ref` got a branch or short SHA | pass a tag or the full SHA |
 | Slash command or skill not found after install | the agent was not restarted | restart it / open a new session |
-| Hermes says "Unknown skill" | no link in the profile folder | the Hermes line in [§1](#1-install-the-skill) |
-| `doctor` shows `hermes … (no link)` though Hermes works | `doctor` checks only `~/.hermes/skills/` | link that path too, or ignore |
+| Hermes says "Unknown skill" on a named profile | that named profile has no link in its own `skills/` folder | the named-profile block in [§1](#1-install-the-skill), with its real ID, then restart |
+| Hermes says "Unknown skill" on the default profile | no shared skill yet, or no restart | `doctor` must show `managed`, then restart. No profile link is needed |
+| `doctor` shows `hermes … (no link)` though a named profile works | `doctor` checks only the shared `~/.hermes/skills/` | link that path too, or ignore |
 | A plugin is installed but the run does not offer its profile | it is registered in a different `$IMG2_HOME` | [`PLUGINS.md`](PLUGINS.md#what-a-run-sees-depends-on-img2_home) |
 | `~/.claude/settings.json` changed after `img2 install` | `~/.claude/` exists (see §3) | expected; back the file up first if you want to restore it |
 | `git ls-remote … failed` / `could not read Username for 'https://github.com'` | private plugin, no GitHub access | sign in with an account that has access and configure Git credentials |
