@@ -34,7 +34,7 @@ Point your agent at that revision's `SKILL.md`.
 <details>
 <summary>Install a pinned release instead</summary>
 
-The latest release may predate the one-photo procedural path, so pin a tag or commit that contains it. Replace the placeholder on the first line, and replace `codex` with your agent (`claude`, `codex`, `opencode` or `hermes`) in the install command.
+The latest release may predate the one-photo procedural path, so pin a tag or commit that contains it. To pin an unreleased feature, check that the commit includes it. Replace the placeholder on the first line, and replace `codex` with your agent (`claude`, `codex`, `opencode` or `hermes`) in the install command.
 
 ```sh
 REF="REPLACE-WITH-A-TAG-OR-40-CHARACTER-SHA"
@@ -44,17 +44,17 @@ npx --yes img2threejs@latest doctor
 ```
 
 - `@latest` only picks which installer runs. Without `--ref`, install and update follow GitHub's latest release, which must be a plain `vX.Y.Z` tag.
-- `--ref` takes a `vX.Y.Z` tag or a full 40-character lowercase commit SHA. Branches and short SHAs are refused.
+- `--ref` takes a release or prerelease tag (`vX.Y.Z` or `vX.Y.Z-beta.N`) or a full 40-character lowercase commit SHA. Branches and short SHAs are refused.
 - Without `--host`, install and update change every detected agent.
-- `doctor` only reads. Run it before and after, since `install --ref` can move an agent to an older version and `update --ref` refuses a downgrade.
+- `doctor` only reads. Run it before and after, since `install --ref` can move an agent to an older version. `update --ref` refuses a lower skill version but accepts an older commit at the same version.
 
-Restart your agent afterwards. [docs/INSTALL.md](docs/INSTALL.md) covers Hermes profiles, plugins, troubleshooting and the [update procedure](docs/INSTALL.md#4-update-an-existing-install).
+For Hermes, [link the skill into your active profile](docs/INSTALL.md#1-install-the-skill) before restarting. Its `doctor` checks only the shared link. Restart your agent afterwards. [docs/INSTALL.md](docs/INSTALL.md) covers Hermes profiles, plugins, troubleshooting and the [update procedure](docs/INSTALL.md#4-update-an-existing-install).
 
 </details>
 
 ## Try it with one photo
 
-Open a fresh project outside the skill folder. Attach a photo you have permission to use and replace the path in this prompt.
+[Get this revision](#quick-start), then open a fresh project outside the skill folder. Attach a photo you have permission to use and replace the path in this prompt.
 
 > Read /path/to/img2threejs/SKILL.md. Rebuild the object in this photo as editable procedural Three.js without mesh providers. Show close-ups and several views. Label any details you inferred.
 
@@ -62,7 +62,9 @@ If the skill is installed, replace only the first sentence with "Use img2threejs
 
 A successful run gives you an editable JSON spec, a Three.js factory that returns a `THREE.Group`, rendered views and notes on uncertainty.
 
-If the object has a ribbed dial, try a second prompt.
+### Driving it harder
+
+After the one-photo prompt, a second prompt can change one part. If the object has a ribbed dial, try this.
 
 > Give the dial grip twice as many ribs. Leave every other part alone and show the close-up again.
 
@@ -187,7 +189,7 @@ The list is generated from the gallery's [`demos.json`](https://img2threejs.io/d
 
 ## Plugins and routing
 
-Generic objects and static characters are built in. Animated characters and other plugin domains need their plugin, installed through the separate `img2` harness, and a missing domain stops the run. Routing can start a pending child run. It does not build the model. Optional Jev routing needs your own login and per-run consent. See [installation](docs/INSTALL.md#3-required-plugins-and-runtime-preflight), [plugins](docs/PLUGINS.md) and [routing](grimoire/intake/routing.md).
+Generic objects and static characters are built in. Animated characters and other plugin domains need their plugin, installed through the separate `img2` harness after [harness setup](docs/PLUGINS.md#install), and a missing domain stops the run. Run the [preflight](docs/INSTALL.md#3-required-plugins-and-runtime-preflight) to check plugin readiness. Routing can start a pending child run. It does not build the model. Optional Jev routing needs your own login and per-run consent. See [plugins](docs/PLUGINS.md) and [routing](grimoire/intake/routing.md).
 
 <details>
 <summary>Plugin catalog (generated list)</summary>
@@ -218,7 +220,7 @@ img2threejs is free and open source. Support it on [Ko-fi](https://ko-fi.com/O8A
 
 ## Sponsors
 
-Five sponsors fund the inference behind check reruns, render comparisons and material fits.
+Five sponsors fund the inference behind check reruns, render comparisons and material fits. The Infistar link is a referral link.
 
 <table>
   <tr>
@@ -283,7 +285,7 @@ Five sponsors fund the inference behind check reruns, render comparisons and mat
 <details>
 <summary>About the sponsors</summary>
 
-These descriptions are provided by the sponsors and were not checked independently here. The Infistar link is a referral link.
+These descriptions are provided by the sponsors and were not checked independently here.
 
 ### MiniMax
 
@@ -319,7 +321,7 @@ It pairs with img2threejs as the measuring stick. A procedural rebuild lives or 
 
 **[Hyper3D](https://hyper3d.ai/)** builds **Rodin**, which generates a 3D asset from a prompt or an image in seconds with high reference fidelity and coherent detail across views. Generation is steerable rather than a dice roll: bounding-box, voxel and point-cloud ControlNet guidance, partial editing to refine one region without disturbing the rest, smart low-poly optimisation, and ChatAvatar for rigged production faces. Exports STL, FBX, OBJ, GLB, glTF and USDZ.
 
-It answers the one question a single photograph never can — what the back looks like. Generate the subject, orbit it, and the hidden sides become references the material and surface gates can actually be run against, instead of assumptions the pipeline has to make silently.
+A generated back is a design hypothesis, and only real photos or measurements of the subject count as evidence of its hidden sides.
 
 **→ [Open Hyper3D Rodin](https://hyper3d.ai/)**
 
