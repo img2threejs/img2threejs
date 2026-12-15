@@ -63,31 +63,32 @@ Do not report a decided route or pending child as a deliverable. Never downgrade
 
 ## Profile preflight (once per run, before `forge/next.py`)
 
-Installs select character, cs2, interior and pixi2d by default (Jev is opt-in) and record a chosen
-subset in `$IMG2_HOME/runtime/selectors.json`. Before routing, run from the skill checkout:
+Before routing, run from the skill checkout:
 
 ```bash
 python3 forge/preflight.py
 ```
 
-Preflight checks selected domains (all four without selectors), never Jev in default mode, including
-older all-five selections. Explicit Jev requires `python3 forge/preflight.py --decider jev`:
-registration, pins, decision edges and auth remain mandatory.
+Run it separately (no `&&` or `set -e` into `init`) and report it. Exit 1 whose only `blocked`
+rows are unrelated plugins does not stop a new, explicit standalone `procedural-generic` request:
+continue to `init` without repair. Never ignore any other error. A requested domain stays blocked:
+never silently substitute generic, install, authorize, bypass state or advance a pending child.
+
+It checks domains selected in `$IMG2_HOME/runtime/selectors.json` (by default or without it:
+character, cs2, interior, pixi2d), never Jev by default, even older all-five selections; Jev is
+opt-in. Explicit Jev requires `python3 forge/preflight.py --decider jev` plus user image-disclosure
+and paid-call consent; registration, pins, decision edges and auth remain mandatory.
 Default `--decider model` needs no Jev/TTY: inspect `questionsRef` and bound images; supply real,
-accumulated `--model-answers`, never canned answers. `authorizationId` is routing-only;
-`host-agent` is logical, or identify the answering model with `--model-id`.
-Explicit Jev needs separate user image-disclosure and paid-call consent. Never type `/dev/tty`
-consent for the user. Host usage `0/0` means unavailable or unverified; positive counts
-are self-reported. Ledger totals are not measured charges or an enforced host-spend cap. Refuse a
-hard-cap requirement with `--require-enforceable-spend-cap`; the 64,000 v1 decision limit is unchanged
-(227,239 reported tokens still overrun it).
+accumulated `--model-answers`, never canned. `authorizationId` is routing-only; `host-agent` is
+logical, or name the model with `--model-id`. Never type `/dev/tty` consent for the user.
+Host usage `0/0` means unavailable or unverified; positive counts are self-reported; ledger totals
+are neither measured charges nor an enforced host-spend cap. Refuse a hard-cap requirement with
+`--require-enforceable-spend-cap`; the 64,000 v1 decision limit stands.
 See [installation](docs/INSTALL.md#3-required-plugins-and-runtime-preflight);
 `img2threejs repair` belongs to the bundled installer.
-Never silently substitute generic for a missing domain. `forge/route.py` exposes per-object
-`pluginRejections` (also retained in the decision/journal); inspect them even on a decided route.
-Follow each installed plugin's `SKILL.md` and step-named contracts.
-For isolated routing checks, see [`docs/E2E.md`](docs/E2E.md): role/observations are explicit;
-interior probes trusted `IMG2_BLENDER_PYTHON` for `interior-bpy>=4.3`, not a separate Blender CLI.
+Inspect `forge/route.py` per-object `pluginRejections` (also in decision/journal), even on decided
+routes. Follow each installed plugin's `SKILL.md` and step-named contracts. Isolated routing checks:
+[`docs/E2E.md`](docs/E2E.md).
 
 ## Textured build (default for 3D)
 

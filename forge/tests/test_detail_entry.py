@@ -140,6 +140,44 @@ class EntryLeadTest(unittest.TestCase):
         self.assertIn(f"\n## {START_HEADING}\n", early)
 
 
+class PreflightDecisionTest(unittest.TestCase):
+    """A reader of the preflight section alone must know what its exit 1 means for a generic run."""
+
+    def section(self) -> str:
+        text = SKILL.read_text(encoding="utf-8")
+        match = re.search(r"^## Profile preflight[^\n]*\n(.*?)(?=^## )", text, re.MULTILINE | re.DOTALL)
+        self.assertIsNotNone(match, "SKILL.md needs its Profile preflight section")
+        return match[1]
+
+    def decision(self) -> str:
+        """The paragraph right after the command: where the reader decides whether to go on."""
+        _, command, after = self.section().partition("python3 forge/preflight.py\n```\n")
+        self.assertTrue(command, "Keep the preflight command as a block of its own")
+        return prose(after.strip().split("\n\n", 1)[0]).lower()
+
+    def test_exit_one_for_unrelated_plugins_does_not_stop_an_explicit_generic_run(self) -> None:
+        decision = self.decision()
+        for term in ("report", "exit 1", "blocked", "unrelated", "new", "explicit", "standalone",
+                     "procedural-generic", "without repair"):
+            with self.subTest(term=term):
+                self.assertIn(term, decision)
+
+    def test_the_exception_stays_narrow(self) -> None:
+        decision = self.decision()
+        for term in ("requested domain", "any other", "ignore", "never", "substitute", "install",
+                     "authorize", "pending"):
+            with self.subTest(term=term):
+                self.assertIn(term, decision)
+
+    def test_preflight_is_never_chained_into_the_start(self) -> None:
+        decision = self.decision()
+        for term in ("&&", "set -e"):
+            with self.subTest(term=term):
+                self.assertIn(term, decision)
+        for text in (SKILL.read_text(encoding="utf-8"), readme_section(START_HEADING)):
+            self.assertIsNone(re.search(r"preflight\.py\"?[^\n]*&&", text))
+
+
 class OnePhotoStartTest(unittest.TestCase):
     """Run the documented blocks with a configured but inert generator and an isolated home."""
 
