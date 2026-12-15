@@ -630,12 +630,18 @@ class Entry(unittest.TestCase):
     def test_detail_inventory_handoff_reaches_the_draft_only_through_assessment(self):
         from forge.tests.test_generic_authoring import GenericAuthoring
 
-        fixture = GenericAuthoring()
-        fixture.setUp()
+        # This caller owns its install and cleanup stack, independent of the suite's fixture.
+        class DetailInventoryAuthoring(GenericAuthoring):
+            pass
+
+        self.addCleanup(DetailInventoryAuthoring.doClassCleanups)
+        DetailInventoryAuthoring.setUpClass()
+        fixture = DetailInventoryAuthoring()
         self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
         assessment = fixture.prepare_assessment()
-        argv = fixture.displayed_authoring_command()
-        fixture.author(argv)
+        command = fixture.displayed_command()
+        fixture.author(command)
         path = "preSpecAssessment"
         draft = fixture.read_json(fixture.spec)
         self.assertEqual(draft[path]["detailInventory"]["details"], [],
@@ -664,7 +670,7 @@ class Entry(unittest.TestCase):
         originals = {name: (fixture.work / name).read_bytes() for name in ("assessment.json", "di.json")}
         originals[fixture.reference.name] = fixture.reference.read_bytes()
         fixture.spec.unlink()
-        fixture.author(argv)
+        fixture.author(command)
         actual = fixture.read_json(fixture.spec)
         self.assertEqual(actual[path]["detailInventory"]["targetMinDetails"], floor)
         self.assertEqual(actual[path]["detailInventory"]["scanMethod"], incoming["scanMethod"])

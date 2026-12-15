@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+import os
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from forge._shared.workflow_state import mark_steps, new_state, status_payload
 from forge.tests.test_domain_spec_contract import artifact
@@ -16,22 +19,72 @@ from forge.tests.test_reference_admission import _centered_block, write_rgb_png
 
 ROOT = Path(__file__).resolve().parents[2]
 AUTHORING_STEP = "spec-authoring"
+ASSESSMENT_STEP = "pre-spec-assessment"
 SPEC_SCRIPT = "forge/stage2_spec/new_sculpt_spec.py"
+ASSESSMENT_SCRIPT = "forge/stage2_spec/new_pre_spec_assessment.py"
 LEGACY_GENERIC_COMMAND = (
     f'python3 {SPEC_SCRIPT} "<name>" --image {{reference}} --assessment assessment.json'
     " --augmentation spec-augmentation.json --domain generic --out object-sculpt-spec.json"
 )
+ASSESSMENT_COMMAND = (
+    f'python3 {ASSESSMENT_SCRIPT} "<name>" --image {{reference}} --domain {{domain}} --out assessment.json'
+)
+# The procedural scripts resolve their project root, and with it the spec-search cache, from their
+# own location. Every run executes a disposable copy of just these parts, never the source checkout.
+PACKAGE_PARTS = ("forge/_shared", "forge/stage1_intake", "forge/stage2_spec", "forge/stage3_build",
+                 "forge/state.py", "forge/next.py", "docs/specs/vocabulary")
+SEARCH_CACHE = Path(".cache/spec-search")
+GAUGE_COLLECTION = "gauge_parts"
+
+
+def copy_package(source, target):
+    ignore = shutil.ignore_patterns("__pycache__", "*.pyc")
+    for part in PACKAGE_PARTS:
+        if (source / part).is_dir():
+            shutil.copytree(source / part, target / part, ignore=ignore)
+        else:
+            (target / part).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source / part, target / part)
+
+
+def tree_bytes(root):
+    """Every path under `root` with its bytes (None for a directory); empty when `root` is absent."""
+    paths = sorted(root.rglob("*")) if root.is_dir() else []
+    return {path.relative_to(root).as_posix(): None if path.is_dir() else path.read_bytes() for path in paths}
+
+
+def set_tree_writable(root, writable):
+    for path in [root, *root.rglob("*")]:
+        path.chmod((0o755 if path.is_dir() else 0o644) if writable else (0o555 if path.is_dir() else 0o444))
+
+
+def isolated_env(base):
+    home = base / "home"
+    home.mkdir()
+    return {"HOME": str(home), "IMG2_HOME": str(home / "img2"), "PYTHONUTF8": "1"}
 
 
 class GenericAuthoring(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # A cold stand-in installation indexes core_3d into its own root once; each test copies it.
+        scratch = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(scratch.cleanup)
+        base = Path(scratch.name).resolve()
+        cls.installed = base / "installed"
+        copy_package(ROOT, cls.installed)
+        subprocess.run([sys.executable, "-B", cls.installed / "forge/stage1_intake/search_specs.py", "occlusion"],
+                       cwd=base, env=isolated_env(base), capture_output=True, check=True, timeout=60)
+        cls.warm_cache = tree_bytes(cls.installed / SEARCH_CACHE)
+
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         base = Path(scratch.name).resolve()
-        home = base / "home"
-        home.mkdir()
-        self.img2_home = home / "img2"
-        self.env = {"HOME": str(home), "IMG2_HOME": str(self.img2_home), "PYTHONUTF8": "1"}
+        self.root = base / "install"
+        shutil.copytree(self.installed, self.root)
+        self.env = isolated_env(base)
+        self.img2_home = Path(self.env["IMG2_HOME"])
         self.work = base / "authoring thử"
         self.work.mkdir()
         self.reference = self.work / "red block.png"
@@ -43,7 +96,7 @@ class GenericAuthoring(unittest.TestCase):
 
     def run_cli(self, script, *args, exit_code=0):
         result = subprocess.run(
-            [sys.executable, "-B", ROOT / script, *args], cwd=self.work, env=self.env,
+            [sys.executable, "-B", self.root / script, *args], cwd=self.work, env=self.env,
             text=True, encoding="utf-8", capture_output=True, timeout=20,
         )
         self.assertEqual(result.returncode, exit_code, f"{result.args!r}\n{result.stdout}{result.stderr}")
@@ -64,7 +117,7 @@ class GenericAuthoring(unittest.TestCase):
     def mark(self, step, evidence):
         self.run_cli("forge/state.py", "mark", step, "--evidence", evidence)
 
-    def prepare_assessment(self, profile="generic", *, finish_setup=True):
+    def prepare_assessment(self, profile="generic", *, finish_setup=True, displayed=False):
         self.init(profile)
         self.mark("image-analysis", "Centered red block on a white background")
         self.mark("reference-suitability", "Conditional: the silhouette is clear; depth is unknown")
@@ -74,8 +127,11 @@ class GenericAuthoring(unittest.TestCase):
         search = self.run_cli("forge/stage1_intake/search_specs.py", "occlusion", "--json")
         (self.work / "search.json").write_text(search.stdout, encoding="utf-8")
         self.mark("local-spec-search", "search.json")
-        self.run_cli("forge/stage2_spec/new_pre_spec_assessment.py", self.name, "--image", self.reference,
-                     "--domain", profile or "generic", "--complexity", "simple", "--out", "assessment.json")
+        if displayed:
+            self.run_displayed(self.displayed_command(ASSESSMENT_STEP), ASSESSMENT_SCRIPT)
+        else:
+            self.run_cli(ASSESSMENT_SCRIPT, self.name, "--image", self.reference,
+                         "--domain", profile or "generic", "--complexity", "simple", "--out", "assessment.json")
         assessment = self.read_json("assessment.json")
         assessment["preSpecAssessment"]["objectClass"].update(primaryDomain="object", primaryType="block")
         self.write_json("assessment.json", assessment)
@@ -99,10 +155,10 @@ class GenericAuthoring(unittest.TestCase):
         state.update(fields)
         self.write_json(self.state_file, state)
 
-    def displayed_authoring_command(self):
+    def displayed_command(self, step=AUTHORING_STEP):
         saved = self.state_file.read_bytes()
         status = json.loads(self.run_cli("forge/state.py", "status", "--json").stdout)
-        self.assertEqual(status["currentStep"], AUTHORING_STEP)
+        self.assertEqual(status["currentStep"], step)
         self.assertEqual(status["status"], "active")
         self.assertEqual(status["loop"], {"passCount": 0, "maxPerPass": 2, "totalCount": 0, "maxTotal": 4})
         command = status["nextCommand"]
@@ -113,17 +169,73 @@ class GenericAuthoring(unittest.TestCase):
         self.assertEqual(self.state_file.read_bytes(), saved, "reporting must not rewrite pre-spec state")
         return command
 
+    def parse_command(self, command):
+        try:
+            return shlex.split(command)
+        except ValueError as exc:
+            self.fail(f"displayed command is not one shell line: {command!r} ({exc})")
+
+    def run_displayed(self, command, script, *, exit_code=0):
+        # Parsed into argv and run without a shell: only the "<name>" placeholder is substituted.
+        argv = self.parse_command(command)
+        self.assertEqual(argv[:3], ["python3", script, "<name>"])
+        return self.run_cli(script, self.name, *argv[3:], exit_code=exit_code)
+
     def author(self, command, *, exit_code=0):
-        argv = shlex.split(command)
-        self.assertEqual(argv[:3], ["python3", SPEC_SCRIPT, "<name>"])
-        return self.run_cli(SPEC_SCRIPT, self.name, *argv[3:], exit_code=exit_code)
+        return self.run_displayed(command, SPEC_SCRIPT, exit_code=exit_code)
+
+    def install_domain(self, domain_id, *, collection=None):
+        plugin = self.img2_home / "plugins" / "fixture-plugin"
+        plugin.mkdir(parents=True)
+        declaration = {"id": domain_id, **({"specCollection": collection} if collection else {})}
+        self.write_json(plugin / "domain.json", declaration)
+        if collection:
+            record = {
+                "record_id": "fixture.gauge.bezel", "collection": collection, "domain": "fixture", "kind": "method",
+                "entity": "gauge bezel", "title": "Gauge bezel ring", "aliases": ["bezel"],
+                "content": "Fit the bezel as a ring before the dial face.", "constraints": [], "measurements": [],
+                "source_refs": [{"path": "records.jsonl"}], "evidence_refs": [],
+                "observation_status": "unverified", "confidence": 0,
+                "assumptions": ["Synthetic fixture card; not object evidence."],
+            }
+            (plugin / "records.jsonl").write_text(json.dumps(record) + "\n", encoding="utf-8")
+            self.write_json(plugin / "spec_search_profile.json", {"collections": {collection: {
+                "source_roots": [], "optional_source_roots": [], "distilled_records": ["records.jsonl"],
+                "documentation": "records.jsonl", "cache": f"{SEARCH_CACHE.as_posix()}/{collection}.json"}}})
+        registry = self.img2_home / "plugins.json"
+        self.write_json(registry, {"version": 1, "plugins": [{"id": "fixture-plugin"}]})
+        return registry
+
+    def assert_selected_domain_round_trips(self, domain_id):
+        self.install_domain(domain_id, collection=GAUGE_COLLECTION)
+        assessment = self.prepare_assessment(domain_id, displayed=True)
+        self.assertEqual(self.read_json(self.state_file)["profile"], domain_id)
+        search = assessment["localSpecSearch"]
+        self.assertEqual((search["collection"], search["index"]["status"]), (GAUGE_COLLECTION, "rebuilt"),
+                         "the assessment must search the selected domain's own collection")
+        self.assertTrue((self.root / SEARCH_CACHE / f"{GAUGE_COLLECTION}.json").is_file())
+        command = self.displayed_command()
+        self.assertEqual(self.parse_command(command)[5:], [
+            "--assessment", "assessment.json", "--augmentation", self.augmentation.name,
+            "--domain", domain_id, "--out", self.spec.name,
+        ])
+        error = self.author(command, exit_code=2)
+        self.assertIn(f"--domain {domain_id} is resolved but the augmentation artifact", error.stderr)
+        self.assertFalse(self.spec.exists())
+        self.write_json(self.augmentation, {"kind": "spec-augmentation-v1",
+                                            "provenance": {"provider": domain_id, "version": "1.0.0"},
+                                            "specSections": {"fixtureSection": {"part": "bezel"}}})
+        self.author(command)
+        spec = self.read_json(self.spec)
+        self.assertEqual(spec["preSpecAssessment"]["objectClass"]["domain"], domain_id)
+        self.assertEqual(spec["fixtureSection"], {"part": "bezel"})
 
     def publish_testdomain_augmentation(self):
         self.write_json(self.augmentation, artifact(specSections={"fixtureSection": {"part": "test-block"}}))
 
     def assert_authors_generic_spec(self, assessment):
         before = self.augmentation.read_bytes() if self.augmentation.exists() else None
-        self.author(self.displayed_authoring_command())
+        self.author(self.displayed_command())
         spec = self.read_json(self.spec)
         self.assertIsNone(spec.get("specAugmentation"), "generic must not pull unrelated augmentation")
         self.assertIsNone(spec.get("fixtureSection"))
@@ -245,7 +357,7 @@ class GenericAuthoring(unittest.TestCase):
         self.prepare_assessment()
         custom = LEGACY_GENERIC_COMMAND.replace("spec-augmentation.json", "custom-augmentation.json")
         self.save_legacy_row(custom)
-        self.assertEqual(self.displayed_authoring_command(), custom.format(reference=shlex.quote(str(self.reference))))
+        self.assertEqual(self.displayed_command(), custom.format(reference=shlex.quote(str(self.reference))))
 
     def test_stopped_legacy_state_never_suggests_authoring(self):
         self.prepare_assessment()
@@ -267,7 +379,7 @@ class GenericAuthoring(unittest.TestCase):
         registry = self.img2_home / "plugins.json"
         self.write_json(registry, {"version": 1, "plugins": [{"id": "fixture-plugin"}]})
         self.prepare_assessment("testdomain")
-        command = self.displayed_authoring_command()
+        command = self.displayed_command()
         self.assertEqual(shlex.split(command)[5:], [
             "--assessment", "assessment.json", "--augmentation", self.augmentation.name,
             "--domain", "testdomain", "--out", self.spec.name,
@@ -285,7 +397,7 @@ class GenericAuthoring(unittest.TestCase):
         # A saved non-generic profile is not a generic job even with the precise old generic row.
         self.spec.unlink()
         self.save_legacy_row()
-        self.assertEqual(self.displayed_authoring_command(),
+        self.assertEqual(self.displayed_command(),
                          LEGACY_GENERIC_COMMAND.format(reference=shlex.quote(str(self.reference))))
         registry.unlink()
         saved = self.state_file.read_bytes()
@@ -295,3 +407,59 @@ class GenericAuthoring(unittest.TestCase):
                 self.assertIn("no installed provider serves profile 'testdomain'", error.stderr)
         self.assertEqual(self.state_file.read_bytes(), saved)
         self.assertFalse(self.spec.exists())
+
+    def test_padded_domain_reaches_assessment_and_authoring_intact(self):
+        self.assert_selected_domain_round_trips(" gauge-part ")
+
+    def test_domain_with_an_apostrophe_and_spaces_reaches_assessment_and_authoring_intact(self):
+        self.assert_selected_domain_round_trips(" gauge's  part ")
+
+    def test_setup_commands_carry_the_selected_id_as_one_literal_argument(self):
+        for domain_id in ("generic", "testdomain", " gauge-part ", " gauge's  part ", "gauge {part}"):
+            with self.subTest(domain=domain_id):
+                shutil.rmtree(self.img2_home, ignore_errors=True)
+                if domain_id != "generic":
+                    self.install_domain(domain_id)
+                with mock.patch.dict(os.environ, {"IMG2_HOME": str(self.img2_home)}):
+                    state = new_state(str(self.reference), profile=domain_id)
+                rows = [row["id"] for row in state["checklist"] if row["scope"] == "setup"]
+                for step, script in ((ASSESSMENT_STEP, ASSESSMENT_SCRIPT), (AUTHORING_STEP, SPEC_SCRIPT)):
+                    mark_steps(state, rows[rows.index(state["currentStep"]):rows.index(step)],
+                               status="done", evidence=["setup.json"])
+                    argv = self.parse_command(status_payload(state)["nextCommand"])
+                    self.assertEqual(argv[:3], ["python3", script, "<name>"])
+                    if domain_id == "generic" and step == AUTHORING_STEP:
+                        self.assertNotIn("--domain", argv)
+                    else:
+                        self.assertEqual(argv[argv.index("--domain") + 1], domain_id)
+                if " " not in domain_id and "{" not in domain_id:
+                    # A safe single-token id keeps its established, unquoted command text.
+                    commands = {row["id"]: row["command"] for row in state["checklist"]}
+                    self.assertEqual(commands[ASSESSMENT_STEP], ASSESSMENT_COMMAND.replace("{domain}", domain_id))
+                    if domain_id == "testdomain":
+                        established = LEGACY_GENERIC_COMMAND.replace("generic", domain_id)
+                        self.assertEqual(commands[AUTHORING_STEP], established)
+
+    def test_a_cold_installation_indexes_into_itself_not_the_source_checkout(self):
+        checkout_cache = tree_bytes(ROOT / SEARCH_CACHE)
+        shutil.rmtree(self.root / SEARCH_CACHE.parts[0])
+        self.assertEqual(tree_bytes(self.root / SEARCH_CACHE), {})
+        assessment = self.prepare_assessment()
+        self.assertEqual(tree_bytes(self.root / SEARCH_CACHE), self.warm_cache,
+                         "a cold stand-in installation must build its own cache")
+        self.assert_authors_generic_spec(assessment)
+        self.assertEqual(tree_bytes(ROOT / SEARCH_CACHE), checkout_cache, "tests must never write the source checkout")
+
+    def test_a_read_only_warm_installation_is_never_written(self):
+        checkout_cache = tree_bytes(ROOT / SEARCH_CACHE)
+        installed = tree_bytes(self.root)
+        cache = SEARCH_CACHE.as_posix()
+        self.assertEqual({path: data for path, data in installed.items() if path.startswith(f"{cache}/")},
+                         {f"{cache}/{path}": data for path, data in self.warm_cache.items()})
+        self.addCleanup(set_tree_writable, self.root, True)
+        set_tree_writable(self.root, False)
+        assessment = self.prepare_assessment()
+        self.assertEqual(assessment["localSpecSearch"]["index"]["status"], "hit")
+        self.assert_authors_generic_spec(assessment)
+        self.assertEqual(tree_bytes(self.root), installed, "a run must not write the installation")
+        self.assertEqual(tree_bytes(ROOT / SEARCH_CACHE), checkout_cache, "tests must never write the source checkout")

@@ -865,11 +865,15 @@ def fastener_contract_breaks(cards: list[dict]) -> list[str]:
 class AxialOneViewLimits(unittest.TestCase):
     """The axial card asks only what one photograph can give, and says what happens when it cannot."""
 
+    HEADING = "Axial length of a revolved part"
+    CARD_BLOCKER = "if that length is essential, report that blocker."
+    GUIDE_BLOCKER = "If that length is essential, report the blocker instead of adding another view to this lane."
+
     def setUp(self):
         self.card = next(c for c in load_cards() if c["record_id"] == AXIAL_ID)
         self.rules = {c.split(":", 1)[0]: flat(c) for c in self.card["constraints"] if ":" in c}
         cited = [r["heading"] for r in self.card["source_refs"] if r["path"] == MECHANICS and "heading" in r]
-        self.assertEqual(cited, ["Axial length of a revolved part", "Weak versus perspective projection",
+        self.assertEqual(cited, [self.HEADING, "Weak versus perspective projection",
                                  "Reserved points and bare coaxial parts"])
         self.guide = {heading: flat(section(ROOT / MECHANICS, heading)) for heading in cited}
 
@@ -907,12 +911,69 @@ class AxialOneViewLimits(unittest.TestCase):
         fallback = self.rules["Fallback"]
         self.assertRegex(fallback, r"(?i)\bunsupported hypothesis or an arc below the limits\b")
         self.assertRegex(fallback, r"(?i)\babstain, keep the prior profile and mark the axial length unknown\b")
-        self.assertRegex(fallback, r"(?i)\bif the part is essential, report that blocker\b")
+        self.assert_card_blocks_on_essential_length(self.card)
         self.assertRegex(guide, r"(?i)abstain and keep the prior if a limit fails, "
                                 r"an assumption or independent check is\s+unsupported")
         self.assertRegex(guide, r"(?i)leave unsupported axial length `unknown`")
         limits = {m["name"]: m["value"] for m in self.card["measurements"]}
         self.assertEqual((limits["minimum supported arc per rim"], limits["minimum samples per rim"]), ("120", "6"))
+
+    def assert_card_blocks_on_essential_length(self, card):
+        fallback, = [flat(rule) for rule in card["constraints"] if rule.lstrip().startswith("Fallback:")]
+        decision = fallback.partition("mark the axial length unknown;")[2]
+        self.assertTrue(decision.startswith(" " + self.CARD_BLOCKER), f"axial card blocker: {fallback}")
+
+    def assert_guide_blocks_on_essential_length(self, path):
+        guide = section(path, self.HEADING)
+        fallback, = [flat(p) for p in re.split(r"\n[ \t]*\n", guide) if p.lstrip().startswith("**Fallback:**")]
+        decision = fallback.partition("Leave unsupported axial length `unknown`.")[2]
+        self.assertTrue(decision.startswith(" " + self.GUIDE_BLOCKER), f"axial guide blocker: {fallback}")
+        self.assertNotRegex(fallback, r"(?i)\brequest\w*\s+(?:another|a second|more|an? (?:extra|additional|new))\s+views?\b")
+
+    def test_cited_axial_guide_blocks_only_for_essential_length_without_another_view(self):
+        self.assert_guide_blocks_on_essential_length(ROOT / MECHANICS)
+
+    def test_card_blocker_depends_on_the_length_even_if_other_text_mentions_it(self):
+        wrong = self.CARD_BLOCKER.replace("that length", "the part")
+        for wrapped in (False, True):
+            for blocker in (self.CARD_BLOCKER, wrong):
+                with self.subTest(wrapped=wrapped, blocker=blocker):
+                    rules = self.card["constraints"].copy()
+                    slot, = [i for i, rule in enumerate(rules) if rule.lstrip().startswith("Fallback:")]
+                    replacement = blocker.replace(" is essential, ", " is\n  essential,\t") if wrapped else blocker
+                    rules[slot], count = re.subn(r"(?<=unknown; )if [^.]+\.", replacement, flat(rules[slot]))
+                    self.assertEqual(count, 1, "mutate the actual fallback decision")
+                    decoy = self.CARD_BLOCKER if blocker == wrong else wrong
+                    card = {**self.card, "constraints": [*rules, "Neighboring text: " + decoy]}
+                    if blocker == wrong:
+                        with self.assertRaisesRegex(AssertionError, "axial card blocker:"):
+                            self.assert_card_blocks_on_essential_length(card)
+                    else:
+                        self.assert_card_blocks_on_essential_length(card)
+
+    def test_guide_blocker_rejects_part_requirement_and_second_view_in_the_fallback(self):
+        source = ROOT / MECHANICS
+        shipped = source.read_text(encoding="utf-8")
+        axial = section(source, self.HEADING)
+        # Edit after the unknown-length instruction, not any matching text in a nearby section.
+        slot = r"(?<=`unknown`\.)\s+If\s+[^.]+\."
+        wrong_part = self.GUIDE_BLOCKER.replace("that length", "the part")
+        extra_view = "If that length is essential, request a second view and use it in this lane."
+        with tempfile.TemporaryDirectory() as scratch:
+            path = Path(scratch) / Path(MECHANICS).name
+            for wrapped in (False, True):
+                for blocker in (self.GUIDE_BLOCKER, wrong_part, extra_view):
+                    with self.subTest(wrapped=wrapped, blocker=blocker):
+                        replacement = blocker.replace(" is essential, ", " is\nessential,\t") if wrapped else blocker
+                        decoy = self.GUIDE_BLOCKER if blocker != self.GUIDE_BLOCKER else wrong_part
+                        changed, count = re.subn(slot, f" {replacement}\n\n{decoy}", axial)
+                        self.assertEqual(count, 1, "mutate the actual fallback decision")
+                        path.write_text(shipped.replace(axial, changed, 1), encoding="utf-8")
+                        if blocker == self.GUIDE_BLOCKER:
+                            self.assert_guide_blocks_on_essential_length(path)
+                        else:
+                            with self.assertRaisesRegex(AssertionError, "axial guide blocker:"):
+                                self.assert_guide_blocks_on_essential_length(path)
 
 
 class FastenerRegistrationOnly(unittest.TestCase):

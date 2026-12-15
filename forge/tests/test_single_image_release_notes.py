@@ -41,10 +41,7 @@ FIT_CLAIM = "The recipes verify fastener fit and continuous clearance."
 FIT_DENIAL = "The recipes do not verify fastener fit or continuous clearance."
 PAST_FIT_CLAIM = "Fastener fit was verified by the recipes."
 PERFECT_CLEARANCE_CLAIM = "Continuous clearance has been verified by the recipes."
-VERIFIED_FIT = (
-    rf"(?i)(?<!\bnot )\bverified {FIT_SUBJECTS}\b"
-    rf"|\b{FIT_SUBJECTS} (?:is|are|was|were|(?:has|have|had) been) verified\b"
-)
+PASSIVE_VERIFIED_FIT = rf"(?i)\b{FIT_SUBJECTS} (?:is|are|was|were|(?:has|have|had) been) verified\b"
 FIT_MESSAGE = "Manual checks and static samples do not verify fit or continuous clearance."
 
 
@@ -102,7 +99,7 @@ class ReleaseNotes(unittest.TestCase):
         })
 
     def assert_no_verified_fit_claim(self, entry):
-        self.assertNotRegex(plain_words(entry), VERIFIED_FIT, FIT_MESSAGE)
+        self.assertNotRegex(plain_words(entry), PASSIVE_VERIFIED_FIT, FIT_MESSAGE)
         self.assertEqual(fit_or_clearance_verified(entry), [], FIT_MESSAGE)
 
     def test_readme_does_not_claim_verified_fit_or_clearance(self):
@@ -203,6 +200,30 @@ class ReleaseNotes(unittest.TestCase):
                     self.assertIn(" ".join(denial.split()), entry)
                     boundaries(entry)
                     self.assert_no_verified_fit_claim(entry)
+
+    def test_active_fit_denials_pass_on_both_shipped_entries(self):
+        for negation in ("not", "never"):
+            for subject in ("fastener fit", "continuous clearance"):
+                denials = (f"The recipes have **{negation} verified {subject}**.",
+                           f"The recipes have {negation}\nverified {subject}.")
+                for denial in denials:
+                    for name, (entry, boundaries) in self.shipped_entries(denial).items():
+                        with self.subTest(document=name, denial=denial):
+                            self.assertIn(" ".join(denial.split()), entry)
+                            boundaries(entry)
+                            self.assert_no_verified_fit_claim(entry)
+
+    def test_adjacent_active_fit_denial_does_not_hide_a_claim(self):
+        for sentence in (
+            "The recipes have **never verified fastener fit**, but they verify continuous clearance.",
+            "The recipes verify continuous clearance, but have **never verified fastener fit**.",
+        ):
+            for name, (entry, boundaries) in self.shipped_entries(sentence).items():
+                with self.subTest(document=name, sentence=sentence):
+                    boundaries(entry)
+                    self.assertEqual(fit_or_clearance_verified(entry), ["verify continuous clearance"])
+                    with self.assertRaisesRegex(AssertionError, re.escape(FIT_MESSAGE)):
+                        self.assert_no_verified_fit_claim(entry)
 
     def test_fit_check_reads_only_the_entry_it_scopes(self):
         self.assertTrue(first_unreleased_entry().startswith("Add the single-image procedural entry:"))

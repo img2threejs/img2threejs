@@ -114,6 +114,11 @@ class WorkflowStateError(ValueError):
     pass
 
 
+def _template_word(value: str) -> str:
+    """`value` as one shell word inside a command template; braces stay literal for str.format."""
+    return shlex.quote(value).replace("{", "{{").replace("}", "}}")
+
+
 def _anchor_index(rows: list[Any], anchor: str, profile: str, key) -> int:
     for index, row in enumerate(rows):
         if key(row) == anchor:
@@ -173,7 +178,8 @@ def new_state(
     except DomainRegistryError as exc:
         raise WorkflowStateError(str(exc)) from exc
 
-    setup = [_step(sid, cmd.replace("{profile}", profile), scope="setup") for sid, cmd in SETUP_STEPS]
+    # A simple id quotes to itself, so its established command text is unchanged.
+    setup = [_step(sid, cmd.replace("{profile}", _template_word(profile)), scope="setup") for sid, cmd in SETUP_STEPS]
     pass_steps = list(PASS_STEPS)
     if domain is not None:
         setup = _splice(setup, domain.get("setupSteps"), domain.get("setupAnchorBefore"), profile, scope="setup")
