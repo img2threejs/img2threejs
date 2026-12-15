@@ -261,6 +261,14 @@ def make_payload(
     return payload
 
 
+class _LiteralDomain(argparse.Action):
+    """Store --domain as given. Some argparse releases strip the bound literal of `--domain=--` to an
+    empty list, the one way a single-value option yields []; only that is restored to `--`."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        setattr(namespace, self.dest, "--" if values == [] else values)
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("target_name", help="Human-readable object name")
@@ -291,6 +299,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument(
         "--domain",
         default=None,
+        action=_LiteralDomain,
         help="Selected domain ID; it must resolve unless --collection is supplied.",
     )
     parser.add_argument(

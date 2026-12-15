@@ -35,6 +35,14 @@ PACKAGE_PARTS = ("forge/_shared", "forge/stage1_intake", "forge/stage2_spec", "f
                  "forge/state.py", "forge/next.py", "docs/specs/vocabulary")
 SEARCH_CACHE = Path(".cache/spec-search")
 GAUGE_COLLECTION = "gauge_parts"
+# Registered ids a parser would read as an option: a long-option collision, help, an apostrophe,
+# braces and whitespace, an equals sign, and the bare end-of-options marker.
+OPTION_LOOKING_IDS = ("-dial", "--out", "--help", "-gauge's {dial}  part", "-scale=2", "--")
+
+
+def domain_words(domain_id):
+    """The argv a setup row carries for `domain_id`; an option-looking id is bound to its flag."""
+    return [f"--domain={domain_id}"] if domain_id.startswith("-") else ["--domain", domain_id]
 
 
 def copy_package(source, target):
@@ -131,7 +139,7 @@ class GenericAuthoring(unittest.TestCase):
             self.run_displayed(self.displayed_command(ASSESSMENT_STEP), ASSESSMENT_SCRIPT)
         else:
             self.run_cli(ASSESSMENT_SCRIPT, self.name, "--image", self.reference,
-                         "--domain", profile or "generic", "--complexity", "simple", "--out", "assessment.json")
+                         *domain_words(profile or "generic"), "--complexity", "simple", "--out", "assessment.json")
         assessment = self.read_json("assessment.json")
         assessment["preSpecAssessment"]["objectClass"].update(primaryDomain="object", primaryType="block")
         self.write_json("assessment.json", assessment)
@@ -206,19 +214,15 @@ class GenericAuthoring(unittest.TestCase):
         self.write_json(registry, {"version": 1, "plugins": [{"id": "fixture-plugin"}]})
         return registry
 
-    def assert_selected_domain_round_trips(self, domain_id):
+    def assert_selected_domain_round_trips(self, domain_id, *, displayed=True):
         self.install_domain(domain_id, collection=GAUGE_COLLECTION)
-        assessment = self.prepare_assessment(domain_id, displayed=True)
+        assessment = self.prepare_assessment(domain_id, displayed=displayed)
         self.assertEqual(self.read_json(self.state_file)["profile"], domain_id)
         search = assessment["localSpecSearch"]
         self.assertEqual((search["collection"], search["index"]["status"]), (GAUGE_COLLECTION, "rebuilt"),
                          "the assessment must search the selected domain's own collection")
         self.assertTrue((self.root / SEARCH_CACHE / f"{GAUGE_COLLECTION}.json").is_file())
         command = self.displayed_command()
-        self.assertEqual(self.parse_command(command)[5:], [
-            "--assessment", "assessment.json", "--augmentation", self.augmentation.name,
-            "--domain", domain_id, "--out", self.spec.name,
-        ])
         error = self.author(command, exit_code=2)
         self.assertIn(f"--domain {domain_id} is resolved but the augmentation artifact", error.stderr)
         self.assertFalse(self.spec.exists())
@@ -229,6 +233,11 @@ class GenericAuthoring(unittest.TestCase):
         spec = self.read_json(self.spec)
         self.assertEqual(spec["preSpecAssessment"]["objectClass"]["domain"], domain_id)
         self.assertEqual(spec["fixtureSection"], {"part": "bezel"})
+        self.assertEqual(spec["specAugmentation"]["provider"], domain_id)
+        self.assertEqual(self.parse_command(command)[5:], [
+            "--assessment", "assessment.json", "--augmentation", self.augmentation.name,
+            *domain_words(domain_id), "--out", self.spec.name,
+        ])
 
     def publish_testdomain_augmentation(self):
         self.write_json(self.augmentation, artifact(specSections={"fixtureSection": {"part": "test-block"}}))
@@ -414,8 +423,78 @@ class GenericAuthoring(unittest.TestCase):
     def test_domain_with_an_apostrophe_and_spaces_reaches_assessment_and_authoring_intact(self):
         self.assert_selected_domain_round_trips(" gauge's  part ")
 
+    def test_a_dash_led_domain_reaches_assessment_and_authoring_intact(self):
+        self.assert_selected_domain_round_trips("-dial")
+
+    def test_the_authoring_row_binds_a_dash_led_domain_after_a_bound_assessment(self):
+        # The assessment runs on the bound control spelling; only the displayed authoring row is replayed.
+        self.assert_selected_domain_round_trips("-dial", displayed=False)
+
+    def test_a_domain_named_like_the_out_option_reaches_assessment_and_authoring_intact(self):
+        self.assert_selected_domain_round_trips("--out")
+
+    def test_a_domain_named_like_the_help_option_reaches_assessment_and_authoring_intact(self):
+        self.assert_selected_domain_round_trips("--help")
+
+    def test_a_dash_led_domain_with_quote_braces_and_spaces_reaches_assessment_and_authoring_intact(self):
+        self.assert_selected_domain_round_trips("-gauge's {dial}  part")
+
+    def test_a_dash_led_domain_with_an_equals_sign_reaches_assessment_and_authoring_intact(self):
+        self.assert_selected_domain_round_trips("-scale=2")
+
+    def test_the_two_dash_domain_reaches_assessment_and_authoring_intact(self):
+        self.assert_selected_domain_round_trips("--")
+
+    def test_both_tools_bind_a_dash_led_id_given_with_equals(self):
+        # The control: `--domain=-dial` already binds in both tools, while some argparse releases
+        # hand `--domain=--` back as [] instead of the literal two-dash id.
+        for domain_id in ("-dial", "--"):
+            with self.subTest(domain=domain_id):
+                shutil.rmtree(self.img2_home, ignore_errors=True)
+                (self.work / "assessment.json").unlink(missing_ok=True)
+                self.install_domain(domain_id, collection=GAUGE_COLLECTION)
+                bound = f"--domain={domain_id}"
+                self.run_cli(ASSESSMENT_SCRIPT, self.name, "--complexity", "simple", bound, "--out", "assessment.json")
+                self.assertEqual(self.read_json("assessment.json")["localSpecSearch"]["collection"], GAUGE_COLLECTION)
+                error = self.run_cli(SPEC_SCRIPT, self.name, "--augmentation", self.augmentation.name, bound,
+                                     "--out", self.spec.name, exit_code=2)
+                self.assertIn(f"--domain {domain_id} is resolved but the augmentation artifact", error.stderr)
+                self.assertFalse(self.spec.exists())
+
+    def test_both_tools_refuse_a_missing_domain_and_keep_ordinary_and_omitted_selection(self):
+        self.install_domain("gauge-part", collection=GAUGE_COLLECTION)
+        tools = ((ASSESSMENT_SCRIPT, ("--complexity", "simple")),
+                 (SPEC_SCRIPT, ("--augmentation", self.augmentation.name)))
+        for script, extra in tools:
+            for words in (("--domain",), ("--domain", "-dial")):
+                with self.subTest(script=script, refused=words):
+                    before = tree_bytes(self.work)
+                    result = self.run_cli(script, self.name, *extra, "--out", "refused.json", *words, exit_code=2)
+                    self.assertIn("argument --domain: expected one argument", result.stderr)
+                    self.assertEqual(tree_bytes(self.work), before, "a refused command must not write")
+
+        self.run_cli(ASSESSMENT_SCRIPT, self.name, "--complexity", "simple", "--domain", "gauge-part",
+                     "--out", "selected.json")
+        self.assertEqual(self.read_json("selected.json")["localSpecSearch"]["collection"], GAUGE_COLLECTION)
+        self.run_cli(ASSESSMENT_SCRIPT, self.name, "--complexity", "simple", "--out", "omitted.json")
+        self.assertEqual(self.read_json("omitted.json")["localSpecSearch"]["collection"], "core_3d")
+
+        self.run_cli(SPEC_SCRIPT, self.name, "--augmentation", self.augmentation.name, "--out", "omitted-spec.json")
+        omitted = self.read_json("omitted-spec.json")
+        self.assertNotIn("domain", omitted["preSpecAssessment"]["objectClass"])
+        self.assertNotIn("fixtureSection", omitted)
+        self.write_json(self.augmentation, {"kind": "spec-augmentation-v1",
+                                            "provenance": {"provider": "gauge-part", "version": "1.0.0"},
+                                            "specSections": {"fixtureSection": {"part": "bezel"}}})
+        self.run_cli(SPEC_SCRIPT, self.name, "--augmentation", self.augmentation.name, "--domain", "gauge-part",
+                     "--out", "selected-spec.json")
+        selected = self.read_json("selected-spec.json")
+        self.assertEqual(selected["preSpecAssessment"]["objectClass"]["domain"], "gauge-part")
+        self.assertEqual(selected["fixtureSection"], {"part": "bezel"})
+
     def test_setup_commands_carry_the_selected_id_as_one_literal_argument(self):
-        for domain_id in ("generic", "testdomain", " gauge-part ", " gauge's  part ", "gauge {part}"):
+        for domain_id in ("generic", "testdomain", " gauge-part ", " gauge's  part ", "gauge {part}",
+                          *OPTION_LOOKING_IDS):
             with self.subTest(domain=domain_id):
                 shutil.rmtree(self.img2_home, ignore_errors=True)
                 if domain_id != "generic":
@@ -430,9 +509,21 @@ class GenericAuthoring(unittest.TestCase):
                     self.assertEqual(argv[:3], ["python3", script, "<name>"])
                     if domain_id == "generic" and step == AUTHORING_STEP:
                         self.assertNotIn("--domain", argv)
+                    elif domain_id.startswith("-"):
+                        # Bound to its flag, so neither parser can read the id as an option.
+                        self.assertNotIn("--domain", argv)
+                        self.assertEqual([word for word in argv if word.startswith("--domain")],
+                                         domain_words(domain_id))
                     else:
                         self.assertEqual(argv[argv.index("--domain") + 1], domain_id)
-                if " " not in domain_id and "{" not in domain_id:
+                if " " not in domain_id and "{" not in domain_id and domain_id.startswith("-"):
+                    # A safe option-looking token is bound with `=` and otherwise left unquoted.
+                    commands = {row["id"]: row["command"] for row in state["checklist"]}
+                    self.assertEqual(commands[ASSESSMENT_STEP],
+                                     ASSESSMENT_COMMAND.replace(" {domain}", f"={domain_id}"))
+                    self.assertEqual(commands[AUTHORING_STEP],
+                                     LEGACY_GENERIC_COMMAND.replace(" generic", f"={domain_id}"))
+                elif " " not in domain_id and "{" not in domain_id:
                     # A safe single-token id keeps its established, unquoted command text.
                     commands = {row["id"]: row["command"] for row in state["checklist"]}
                     self.assertEqual(commands[ASSESSMENT_STEP], ASSESSMENT_COMMAND.replace("{domain}", domain_id))

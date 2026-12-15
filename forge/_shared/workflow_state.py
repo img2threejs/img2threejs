@@ -119,6 +119,12 @@ def _template_word(value: str) -> str:
     return shlex.quote(value).replace("{", "{{").replace("}", "}}")
 
 
+def _domain_option(profile: str) -> str:
+    """`--domain <id>` for a setup row; an id a parser would read as an option is bound with `=`."""
+    word = _template_word(profile)
+    return f"--domain={word}" if profile.startswith("-") else f"--domain {word}"
+
+
 def _anchor_index(rows: list[Any], anchor: str, profile: str, key) -> int:
     for index, row in enumerate(rows):
         if key(row) == anchor:
@@ -179,7 +185,8 @@ def new_state(
         raise WorkflowStateError(str(exc)) from exc
 
     # A simple id quotes to itself, so its established command text is unchanged.
-    setup = [_step(sid, cmd.replace("{profile}", _template_word(profile)), scope="setup") for sid, cmd in SETUP_STEPS]
+    setup = [_step(sid, cmd.replace("--domain {profile}", _domain_option(profile)), scope="setup")
+             for sid, cmd in SETUP_STEPS]
     pass_steps = list(PASS_STEPS)
     if domain is not None:
         setup = _splice(setup, domain.get("setupSteps"), domain.get("setupAnchorBefore"), profile, scope="setup")
