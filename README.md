@@ -61,7 +61,9 @@ Check optional plugin readiness, which is separate from this run, and note its e
 python3 -B "$SKILL/forge/preflight.py"
 ```
 
-Exit 0: carry on. Without plugins it lists `blocked` rows and exits 1, but a damaged setup prints the same rows, so exit 1 alone settles nothing. It does not stop a new generic procedural run, and you do not need the suggested repair for one, only if this read-only check exits 0 because neither `$IMG2_HOME` (default `~/.img2`) nor `$IMG2_HARNESS_DIR` (default `$IMG2_HOME/harness`) exists:
+Exit 0 covers only the plugin domains you selected. With none selected it prints the same rows even over a corrupt unused registry, so it never means a healthy installation or permission for an unselected domain, and an empty selection alone is not an error. Even on 0, stop and report known or signaled damage, a partial or ambiguous setup or any other error; otherwise carry on: a new, explicit standalone `procedural-generic` request works with an empty selection.
+
+Exit 1 is what you get without plugins: it lists `blocked` rows, but a damaged setup prints the same rows, so exit 1 alone settles nothing. It does not stop a new generic procedural run, and you do not need the suggested repair for one, only if this read-only check exits 0 because neither `$IMG2_HOME` (default `~/.img2`) nor `$IMG2_HARNESS_DIR` (default `$IMG2_HOME/harness`) exists:
 
 ```sh
 python3 - <<'PY'
@@ -93,7 +95,7 @@ python3 -B "$SKILL/forge/state.py" init --state .img2threejs/state.json --refere
 python3 -B "$SKILL/forge/next.py" --state .img2threejs/state.json
 ```
 
-It writes only `.img2threejs/state.json` in the new folder and stops at `step=image-analysis`: you or your model must look at the photo before anything is analysed. Do not mark a step you have not done. The `forge/` and `grimoire/` paths it prints are inside `$SKILL`.
+It writes only `.img2threejs/state.json` in the new folder, and `next.py` exits 0 at `step=image-analysis`: a normal handoff, not a stop. You or your model must look at the photo before anything is analysed. Do not mark a step you have not done. The `forge/` and `grimoire/` paths it prints are inside `$SKILL`.
 
 Later, resume without initializing again:
 
@@ -105,7 +107,7 @@ python3 -B "$SKILL/forge/next.py" --state .img2threejs/state.json
 If you are stuck:
 
 - `mkdir` says the folder exists: resume it or pick a new name. Never delete or re-initialize to get past a stop.
-- A `STOP:` line or exit 3: report the reason and give the input it asks for.
+- A `STOP:` line or exit 3 is a real stop: report the reason and give the input it asks for.
 - `spec-authoring` asks for a missing augmentation file (release 2.0.1, generic only): [follow this note](grimoire/build/detail_construction.md#if-the-generic-spec-authoring-command-stops).
 - The skill does not load or link: [installation troubleshooting](docs/INSTALL.md#6-when-something-is-off).
 

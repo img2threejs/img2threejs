@@ -22,8 +22,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from the photo before authoring, without needing construction jargon, then deliver editable source
   and the unknowns. Changing cross-sections and joined hard and soft forms also trigger the guide.
   Add a copyable [one-photo start](README.md#try-it-with-one-photo) that works from a new folder outside
-  the checkout and stops at image analysis, and stop saying unseen faces are simply mirrored. No
-  default, resolver, gate or script changed.
+  the checkout and hands over at image analysis (exit 0, not a stop), and stop saying unseen faces are
+  simply mirrored. After the plugin preflight, exit 1 with `blocked` rows lets only a new, explicit
+  standalone generic request go on, and only once a read-only absence check finds neither `IMG2_HOME`
+  nor the harness; exit 0 covers only selected domains, so an empty selection can hide a corrupt unused
+  registry. New scripts: that documented absence check, `forge/stage2_spec/detail_shapes.py` and the
+  study modules. No default, resolver, gate or existing workflow script changed: `forge/preflight.py`,
+  `forge/state.py` and `forge/next.py` behave as before.
 - Limit the integration release to deciding routes and creating pending children (`--create-children`).
   Refuse integrated build, consultation and completion (`routing-only`, exit 3) before work,
   disclosure or policy loading, including with explicit Jev and through direct core entrypoints.

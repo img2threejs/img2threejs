@@ -9,12 +9,12 @@ version: 2.0.1
 
 **Single-image procedural entry.** Resume any existing run with `forge/next.py`, never a new `init`.
 A new standalone generic object, requested as editable code from one authorized image, is built with no
-mesh provider. Look at the image first. Then run `forge/state.py init` once with profile
-`procedural-generic` and follow `forge/next.py`: observe, choose each part's construction, write a
-sculpt spec, build pass by pass and compare real captures.
+mesh provider. Look at the image first. Run the
+[preflight](#profile-preflight-once-per-run-before-forgenextpy), then `forge/state.py init` once with
+profile `procedural-generic` and follow `forge/next.py`: observe, choose each part's construction,
+write a sculpt spec, build pass by pass and compare real captures.
 
-A plain request keeps the default: textured with a configured generator (generated mesh and PBR
-textures, Blender inspection and renders, host-model likeness review), procedural otherwise.
+A plain request keeps the default: textured with a configured generator, procedural otherwise.
 Configuration is not permission for a paid call. `--target <kind>` only transforms an already-built
 model.
 
@@ -69,14 +69,18 @@ Before routing, run from the skill checkout:
 python3 forge/preflight.py
 ```
 
-Run it separately (no `&&` or `set -e` into `init`) and report its exit code. Exit 0: continue.
-Exit 1 with `blocked` rows for unrelated plugins is not enough. Only a new, explicit standalone
-`procedural-generic` request may go on to `init` without repair, and only if this read-only check
-exits 0 because neither `$IMG2_HOME` (default `~/.img2`) nor `$IMG2_HARNESS_DIR` (default
-`$IMG2_HOME/harness`) exists; rows cannot show that. Stop and report on
-invalid selectors, existing damaged, partial, ambiguous or inaccessible setup, dangling links,
-relative paths or a requested domain; never ignore any other error. Never silently substitute generic for a missing
-domain, install, authorize, bypass state or advance a pending child.
+Run it separately (no `&&` or `set -e` into `init`) and report its exit code. Exit 0 covers only
+selected domains (with none selected, the same rows print over a corrupt unused registry), so never
+infer a healthy install, permission for an unselected domain, or an error from empty selection alone.
+Even on 0, stop and report, never ignore: invalid selectors, known or signaled damage, partial,
+ambiguous or inaccessible setup, dangling links, relative paths, a blocked requested domain or any
+other error; otherwise continue (a new, explicit standalone `procedural-generic` request may use an
+empty selection).
+Exit 1 with `blocked` rows for unrelated plugins is not enough: only that request may go on to `init`
+without repair, and only if this read-only check exits 0 because neither `$IMG2_HOME` (default
+`~/.img2`) nor `$IMG2_HARNESS_DIR` (default `$IMG2_HOME/harness`) exists; rows cannot show that.
+Never silently substitute generic for a missing domain, install, authorize, bypass state or advance a
+pending child.
 
 ```bash
 python3 - <<'PY'
@@ -442,31 +446,27 @@ Full contract, measurements and non-goals: `docs/HAIR_PIPELINE.md`. The hard rul
 
 ## Domain plugins
 
-A domain plugin makes a run exact where this pipeline would otherwise infer. It contributes its own
-checklist steps and gates, and publishes a `spec-augmentation.json` that this pipeline pulls at
-`spec-authoring`. With no plugin serving the item, nothing here changes: author the skeleton and
-infer the shape from the reference.
+A domain plugin makes a run exact where this pipeline would infer: it adds checklist steps and gates
+and publishes a `spec-augmentation.json`, pulled at `spec-authoring`. Unserved items get no
+augmentation: normal, not an error or blocked run; author the skeleton and infer the shape from the
+reference. The stock generic command can still fail on that absent file while the state stays
+active: follow step 3.
 
-- Plugin steps appear in the checklist with ids and resolved paths. Read what each names: the
+- Plugin steps appear in the checklist with ids and resolved paths; read what each names, as the
   plugin's own contract governs its domain.
 - A plugin may **raise** this pipeline's quality floors and can never lower one; the merge clamps.
-- A plugin that does not serve an item publishes no augmentation: not an error or blocked run.
-- This pipeline names no domain. If a rule is domain-specific, it lives in that domain's plugin.
 
 ### The img2 harness
 
-The separate, dependency-free `img2` harness
-([img2threejs/img2](https://github.com/img2threejs/img2), Node launcher, Python core) installs and
-manages plugins. This skill vendors no domain logic and never writes a substitute for it.
+The separate `img2` harness ([img2threejs/img2](https://github.com/img2threejs/img2)) installs and
+manages plugins. This skill names and vendors no domain logic and never writes a substitute for it.
 
 ```bash
 img2 plugins                                      # list plugins
-img2 add img2threejs/plugin-<id> --ref <tag>      # install at a tag (e.g. plugin-cs2)
-img2 doctor                                       # resolved base skill, version, plugin gates
+img2 add img2threejs/plugin-<id> --ref <tag>      # install at a tag
+img2 doctor                                       # resolved skill, version, plugin gates
 img2 capabilities --from-kind image --to-kind glb # which installed plugin serves an edge
 ```
-
-Setup and CLI reference: the README quick-start and the harness docs.
 
 ## Forge Runtime Contracts
 

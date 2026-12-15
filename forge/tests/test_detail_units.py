@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -65,6 +66,22 @@ def decision_docs() -> dict[str, str]:
             "README.md": start[1].partition("forge/preflight.py\"\n```\n")[2] if start else ""}
 
 
+def exit_zero_branch(text: str) -> str:
+    """What one decision says for exit 0: from its own sentence to the sentence that opens exit 1."""
+    branch = re.search(r"(?:^|(?<=[.:] ))Exit 0\b(.*?)(?=(?<=[.:] )Exit 1\b)", prose(text))
+    return branch[0] if branch else ""
+
+
+def sentences(text: str) -> list[str]:
+    """The prose sentences of a passage, without its code blocks."""
+    return re.split(r"(?<=[.;])\s+", prose(re.sub(r"^```.*?^```$", "", text, flags=re.MULTILINE | re.DOTALL)))
+
+
+def slug(heading: str) -> str:
+    """GitHub's anchor for a Markdown heading."""
+    return re.sub(r"[^\w\- ]", "", heading.strip().lower()).replace(" ", "-")
+
+
 def absence_check(text: str) -> str:
     """The one documented command that reads IMG2_HOME and IMG2_HARNESS_DIR, before the next action."""
     blocks = [body for body in FENCE.findall(text.split("python3 -B \"$SKILL/forge/state.py\"")[0])
@@ -124,6 +141,28 @@ SETUPS: dict[str, Callable[[Home], None]] = {
 MODES = {"both overridden": (True, True), "defaults": (False, False), "harness overridden": (False, True)}
 
 
+def pinned_empty_selection(home: Home, selected: list[str]) -> None:
+    """A valid owner-only selection pinned to valid harness locks, over a valid empty registry."""
+    locks = {"dependencies.lock.json": "{}\n", "plugins.lock.json": '{"schema":1,"plugins":[]}\n'}
+    for name, text in locks.items():
+        home.write(home.harness / name, text)
+    digest = {name: hashlib.sha256((home.harness / name).read_bytes()).hexdigest() for name in locks}
+    home.write(home.home / "plugins.json", '{"version":1,"plugins":[]}\n')
+    selectors = home.home / "runtime" / "selectors.json"
+    home.write(selectors, json.dumps({
+        "schema": 1, "lockDigest": digest["dependencies.lock.json"],
+        "pluginsLockDigest": digest["plugins.lock.json"], "selectedPlugins": selected, "env": {},
+        "createdAt": "2026-01-01T00:00:00Z"}))
+    selectors.chmod(0o600)
+
+
+def snapshot(home: Home) -> dict[str, tuple[int, bytes | None]]:
+    """Every path's mode and, for files, its bytes: what a read-only check must leave alone."""
+    return {str(path.relative_to(home.root)): (path.lstat().st_mode,
+                                               path.read_bytes() if path.is_file() and not path.is_symlink() else None)
+            for path in home.root.rglob("*")}
+
+
 class PreflightDecisionTest(unittest.TestCase):
     """Exit 1 from the real preflight must not let two different setups pass for each other."""
 
@@ -146,6 +185,63 @@ class PreflightDecisionTest(unittest.TestCase):
         self.assertNotRegex(skill, r"whose only `blocked` rows are unrelated plugins does not stop")
         readme = prose(decision_docs()["README.md"])
         self.assertNotIn("That does not stop a generic procedural run, and you do not need", readme)
+
+    def test_exit_zero_with_nothing_selected_prints_the_same_over_a_corrupt_unused_registry(self) -> None:
+        for mode in MODES:
+            with self.subTest(mode=mode):
+                home = self.home(mode, "empty")
+                pinned_empty_selection(home, [])
+                pins = {name: hashlib.sha256((home.harness / name).read_bytes()).hexdigest()
+                        for name in ("dependencies.lock.json", "plugins.lock.json")}
+
+                def checked() -> subprocess.CompletedProcess[str]:
+                    before = snapshot(home)
+                    result = home.preflight()
+                    self.assertEqual(snapshot(home), before, "The preflight is read-only")
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    return result
+
+                healthy = checked()
+                self.assertEqual(healthy.stdout.count("not installed by choice"), 5, healthy.stdout)
+                home.write(home.home / "plugins.json", "{not json")  # the only change
+                corrupt = checked()
+                self.assertEqual(corrupt.stdout, healthy.stdout, "Exit 0 cannot tell these apart")
+                self.assertEqual(json.loads((home.home / "runtime" / "selectors.json").read_bytes())["pluginsLockDigest"],
+                                 pins["plugins.lock.json"])
+                self.assertEqual({name: hashlib.sha256((home.harness / name).read_bytes()).hexdigest()
+                                  for name in pins}, pins, "Still the pinned locks")
+                self.assertNotEqual(home.decide(absence_check(decision_docs()["SKILL.md"])).returncode, 0,
+                                    "and the clean-absence check does not pass an existing home")
+                # Control: the same corruption under a selected domain is reported, so only selection hid it.
+                control = self.home(mode, "empty")
+                pinned_empty_selection(control, ["cs2"])
+                control.write(control.home / "plugins.json", "{not json")
+                shown = control.preflight()
+                self.assertEqual(shown.returncode, 1, shown.stdout + shown.stderr)
+                self.assertIn("registry-or-plugins-lock-invalid-or-missing", shown.stdout)
+
+    def test_the_exit_zero_branch_says_what_it_does_not_prove(self) -> None:
+        for name, text in decision_docs().items():
+            with self.subTest(document=name):
+                block = absence_check(text)
+                self.assertTrue(block, f"{name}: no documented check to run")
+                before = text.split(block)[0]
+                branch = exit_zero_branch(before)
+                self.assertTrue(branch, f"{name}: an exit 0 branch of its own, before the exit 1 branch")
+                lower = branch.lower()
+                self.assertRegex(lower, r"\bonly\b[^.]*\bselected\b", "exit 0 covers selected domains only")
+                self.assertRegex(lower, r"none (is |are )?selected[^.]*same[^.]*corrupt[^.]*unused registry")
+                self.assertRegex(lower, r"never\b[^.]*healthy[^.]*unselected domain[^.]*error")
+                self.assertRegex(lower, r"even on (exit )?0[^.]*stop and report[^.]*damage[^.]*partial[^.]*"
+                                        r"ambiguous[^.]*other error")
+                stop = lower.index("stop and report")
+                go_on = re.search(r"\botherwise\b[^.]*new, explicit standalone `procedural-generic` request", lower)
+                self.assertTrue(go_on and go_on.start() > stop, "go on only after the stop, for a new explicit request")
+                self.assertNotRegex(lower, r"\b(detects?|catch(es)?|finds?|reports?) (every|all|any)\b")
+        for name in ("SKILL.md", "README.md"):
+            with self.subTest(unconditional=name):
+                self.assertNotRegex(prose((ROOT / name).read_text(encoding="utf-8")),
+                                    r"(?i)exit(s)? 0[:,]? *(then )?(continue|carry on|go on)\b")
 
     def test_exit_one_prints_the_same_for_empty_and_damaged_setup_so_the_check_must_decide(self) -> None:
         for mode in MODES:
@@ -220,6 +316,69 @@ class PreflightDecisionTest(unittest.TestCase):
                 home.env["IMG2_HOME"] = str(home.root / "mount" / "img2")
                 self.assertEqual(home.preflight().returncode, 1, "the preflight sees an empty home")
                 self.assertNotEqual(home.decide(block).returncode, 0)
+
+
+class EntryGuidanceTest(unittest.TestCase):
+    """The first lines, the plugin note, the README handoff and the changelog say what really happens."""
+
+    SKILL = (ROOT / "SKILL.md").read_text(encoding="utf-8")
+
+    def test_the_lead_runs_the_preflight_before_initial_setup(self) -> None:
+        lead = self.SKILL.split("\n# ", 1)[1].split("\n\n", 2)[1]
+        text = prose(lead)
+        for term in ("authorized image", "Resume", "never a new `init`", "no mesh provider", "procedural-generic"):
+            with self.subTest(term=term):
+                self.assertIn(term, text)
+        steps = ("Look at the image first", "preflight", "`forge/state.py init`")
+        for term in steps:
+            self.assertIn(term, text)
+        order = [text.index(term) for term in steps]
+        self.assertEqual(order, sorted(order), "image, then preflight, then the one init")
+        heading = re.search(r"^## (Profile preflight[^\n]*)$", self.SKILL, re.MULTILINE)[1]
+        self.assertIn(f"#{slug(heading)}", re.findall(r"\]\(([^)\s]+)\)", lead))
+
+    def test_unserved_augmentation_is_normal_but_the_stock_generic_failure_goes_to_step_3(self) -> None:
+        section = self.SKILL.split("\n## Domain plugins\n", 1)[1].split("\n### The img2 harness\n", 1)[0]
+        said = sentences(section)
+        normal = next((i for i, s in enumerate(said) if re.search(r"no augmentation[^.]*not an error", s)), None)
+        self.assertIsNotNone(normal, "An item no plugin serves gets no augmentation, and that is normal")
+        stock = [s for s in said if "generic" in s and "command" in s]
+        self.assertEqual(len(stock), 1, said)
+        for term in ("fail", "active", "step 3"):
+            with self.subTest(term=term):
+                self.assertIn(term, stock[0])
+        self.assertGreater(said.index(stock[0]), normal)
+        for recipe in ("new_sculpt_spec", "--domain", "--augmentation", "```"):
+            with self.subTest(no_new_recipe=recipe):
+                self.assertNotIn(recipe, section)
+
+    def test_readme_tells_the_image_analysis_handoff_from_a_real_stop(self) -> None:
+        start = re.search(r"^## Try it with one photo\n(.*?)(?=^## )", (ROOT / "README.md").read_text(encoding="utf-8"),
+                          re.MULTILINE | re.DOTALL)[1]
+        said = sentences(start)
+        handoff = [s for s in said if "step=image-analysis" in s]
+        self.assertEqual(len(handoff), 1)
+        self.assertIn("exits 0", handoff[0])
+        self.assertNotRegex(handoff[0], r"\bstops at\b")
+        self.assertIn("not a stop", handoff[0])
+        stop = [s for s in said if "`STOP:`" in s]
+        self.assertEqual(len(stop), 1)
+        for term in ("exit 3", "real stop", "report"):
+            with self.subTest(term=term):
+                self.assertIn(term, stop[0])
+
+    def test_the_one_photo_changelog_entry_tells_new_scripts_from_unchanged_ones(self) -> None:
+        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        entry = prose(re.search(r"^- Lead `SKILL\.md` and the README with the one-image procedural path.*?(?=^- |^## )",
+                                changelog, re.MULTILINE | re.DOTALL)[0])
+        self.assertNotIn("gate or script changed", entry)
+        self.assertIn("absence check", entry)
+        self.assertIn("existing workflow script", entry)
+        named = re.findall(r"`([\w./-]+\.(?:py|mjs))`", entry)
+        self.assertIn("forge/stage2_spec/detail_shapes.py", named)
+        for path in named:
+            with self.subTest(path=path):
+                self.assertTrue((ROOT / path).is_file(), path)
 
 
 class GuideStopTest(unittest.TestCase):
