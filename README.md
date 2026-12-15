@@ -43,9 +43,9 @@ Ask your agent for editable, procedural Three.js and it builds a code-only model
 > **Textured path.** Requires a Tripo MCP account (paid per generation), a bpy runtime from
 > `img2 provision` (`IMG2_CHARACTER_BPY_PYTHON` / `IMG2_BLENDER_PYTHON`), and user attestation for
 > review by the named host model (`model:<id>`, not Jev). See [docs/TEXTURED.md](docs/TEXTURED.md).
-> The gallery includes Three.js models reconstructed in code and other demos that use imported assets.
 
-### [→ Open the Live Demo Gallery](https://img2threejs.io/) · [Playground](https://playground.img2threejs.io/) <sub>(sign-in required)</sub>
+### [Showcase](https://img2threejs.io/) · [Playground](https://playground.img2threejs.io/) <sub>(sign-in required)</sub>
+<!-- showcase:link-only -->
 
 ---
 
@@ -60,36 +60,6 @@ If the skill is already installed in your agent, replace only the first sentence
 A successful run gives you an editable JSON spec, a Three.js factory that returns a `THREE.Group`, rendered views and notes on uncertainty. One photo cannot show the back or the inside, so those stay inferred or unknown.
 
 Prefer to take the first steps yourself? Follow the [manual steps](docs/INSTALL.md#run-the-first-steps-yourself). To see how parts are built, read the [construction guide](grimoire/build/detail_construction.md) and try the [lens and radio studies](grimoire/build/studies/README.md).
-
----
-
-## Live demos
-
-Open any model to orbit it, inspect its reference, and read the generated source. Some demos include imported assets or hand-authored geometry.
-
-<!-- showcase:start -->
-| Demo | Subject | Built with | View | Source |
-| --- | --- | --- | --- | --- |
-| Tropical Island — Code-only Diorama | object | — | [Live](https://img2threejs.io/#/demo/tropical-island) | [code](https://github.com/img2threejs/img2threejs-showcase/blob/main/src/demos/tropical-island/createTropicalIslandModel.ts) |
-| Man Robot · Segment Color Studio | character | — | [Live](https://img2threejs.io/#/demo/man-robot-studio) | [code](https://github.com/img2threejs/img2threejs-showcase/blob/main/src/demos/man-robot-studio/robotModel.ts) |
-| Snowbound Crossing — Mini Game | object | — | [Live](https://img2threejs.io/#/demo/snowy-village) | [code](https://github.com/img2threejs/img2threejs-showcase/blob/main/src/demos/snowy-village/createSnowyVillageModel.ts) |
-| Ocean Blue PRS Guitar — Measured Surface Flow | object | `v1.5.2` | [Live](https://img2threejs.io/#/demo/prs-ocean) | [code](https://github.com/img2threejs/img2threejs-showcase/blob/main/src/demos/prs-ocean/createPrsOceanModel.ts) |
-| Groot — Heart of the Forest | character | `v1.5.2` | [Live](https://img2threejs.io/#/demo/monster-tree) | [code](https://github.com/img2threejs/img2threejs-showcase/blob/main/src/demos/monster-tree/createMonsterTreeModel.ts) |
-| Raz — Detonating Strike VFX | character | `v1.5.2` | [Live](https://img2threejs.io/#/demo/raz) | [code](https://github.com/img2threejs/img2threejs-showcase/blob/main/src/demos/raz/razVfx.ts) |
-| Starship + Super Heavy | object | `v1.2.0` | [Live](https://img2threejs.io/#/demo/starship-super-heavy) | [code](https://github.com/img2threejs/img2threejs-showcase/blob/main/src/demos/starship-super-heavy/createStarshipSuperHeavyModel.ts) |
-| Mars Cat — Measured Procedural Surfaces | character | `v1.5.1` | [Live](https://img2threejs.io/#/demo/mars-cat) | [code](https://github.com/img2threejs/img2threejs-showcase/blob/main/src/demos/mars-cat/createMarsCatModel.ts) |
-| Lee Sin — Game Character | character | `v1.5.1` | [Live](https://img2threejs.io/#/demo/leesin) | [code](https://github.com/img2threejs/img2threejs-showcase/blob/main/src/demos/leesin/createLeesinModel.ts) |
-| Dual-Sword Warrior — Procedural Character | character | `v1.5.1` | [Live](https://img2threejs.io/#/demo/girl-character-3) | [code](https://github.com/img2threejs/img2threejs-showcase/blob/main/src/demos/girl-character-3/createGirlCharacter3Model.ts) |
-| AWP \| Medusa (Minimal Wear) · V2 rebuild | object | `v1.4.4` | [Live](https://img2threejs.io/#/demo/awp-medusa-v2) | [code](https://github.com/img2threejs/img2threejs-showcase/blob/main/src/demos/awp-medusa-v2/createAwpMedusaModelV2.ts) |
-| ★ Talon Knife \| Doppler Ruby (Factory New) | object | `v1.4.4` | [Live](https://img2threejs.io/#/demo/talon-doppler-ruby) | [code](https://github.com/img2threejs/img2threejs-showcase/blob/main/src/demos/talon-doppler-ruby/createTalonDopplerRubyModel.ts) |
-<!-- showcase:end -->
-
-The newest finished demos, generated from the gallery's
-[`demos.json`](https://img2threejs.io/demos.json) by `scripts/ci/showcase_table.py`. The gallery
-also has work in progress. **Built with** is the version tag in each demo's own `generatedWith`
-record (— when it names none).
-
-The gallery source lives in [img2threejs/img2threejs-showcase](https://github.com/img2threejs/img2threejs-showcase). If this project is useful, a star on this repo helps others find it.
 
 ---
 
@@ -346,44 +316,6 @@ The arc: assets (v1.4–v1.5) → the plugin ecosystem (v2.0–v2.1) → worlds 
 ## Honesty about limits
 
 A single photo cannot establish depth or hidden surfaces. The skill uses symmetry only where the visible shape supports it, labels inferred details and can stop to ask for more evidence. Expect stylized characters and the best results on hard-surface objects.
-
----
-
-## Achievements
-
-### GitHub
-
-Repository snapshot for [img2threejs/img2threejs](https://github.com/img2threejs/img2threejs) on 15 Dec 2026.
-
-[![GitHub stars for img2threejs](https://img.shields.io/github/stars/img2threejs/img2threejs?style=flat)](#star-history)
-[![GitHub forks for img2threejs](https://img.shields.io/github/forks/img2threejs/img2threejs?style=flat)](https://github.com/img2threejs/img2threejs/forks)
-
-- [**23,237 stars**](#star-history)
-- [**1,976 forks**](https://github.com/img2threejs/img2threejs/forks)
-- [**77 watchers**](https://api.github.com/repos/img2threejs/img2threejs)
-- [**9 releases**](https://github.com/img2threejs/img2threejs/releases)
-
-[GitHub Traffic](https://docs.github.com/en/repositories/viewing-activity-and-data-for-your-repository/viewing-traffic-to-a-repository) recorded the following from 30 Nov to 13 Dec 2026 (UTC).
-
-- **22,579 views** by **12,330 unique visitors**
-- **26,350 full clones** by **9,610 unique cloners**
-
-### npm downloads
-
-The `img2threejs` CLI installer on npm recorded [**13,437 downloads**](https://api.npmjs.org/downloads/point/2026-10-07:2026-12-13/img2threejs) from 7 Oct to 13 Dec 2026, including [**2,415**](https://api.npmjs.org/downloads/point/2026-11-30:2026-12-13/img2threejs) during 30 Nov to 13 Dec 2026.
-
-### Trendshift
-
-[Trendshift](https://trendshift.io/repositories/83608#achievements) ranked img2threejs **[#22](https://trendshift.io/api/badge/trendshift/repositories/83608/monthly?language=Python)** among Python repositories in July 2026.
-
-<a href="https://trendshift.io/repositories/83608#achievements"><img src="https://trendshift.io/api/badge/trendshift/repositories/83608/monthly?language=Python" alt="Trendshift badge for img2threejs, #22 monthly among Python repositories, July 2026" width="250"></a>
-
-Overall includes projects in all languages.
-
-| Period | Python | Overall |
-| :--- | :---: | :---: |
-| 24 Jul 2026 | **[#1](https://trendshift.io/api/badge/trendshift/repositories/83608/daily?language=Python)** | **[#4](https://trendshift.io/api/badge/trendshift/repositories/83608/daily)** |
-| Week 30, 2026 | **[#4](https://trendshift.io/api/badge/trendshift/repositories/83608/weekly?language=Python)** | **[#10](https://trendshift.io/api/badge/trendshift/repositories/83608/weekly)** |
 
 ---
 

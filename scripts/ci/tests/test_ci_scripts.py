@@ -1,8 +1,11 @@
+import contextlib
+import io
 import json
 import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import md_links  # noqa: E402
@@ -210,6 +213,103 @@ class ShowcaseTableTest(unittest.TestCase):
         with open(self.cat, "w") as f:
             f.write('{"demos": [{"id": "x"}]}')
         self.assertEqual(self._run("--check"), 2)
+
+
+LINK = "### [Showcase](https://img2threejs.io/) · [Playground](https://playground.img2threejs.io/)"
+MARK = "<!-- showcase:link-only -->"
+TABLE = "<!-- showcase:start -->\nold\n<!-- showcase:end -->"
+
+
+class ShowcaseLinkOnlyTest(unittest.TestCase):
+    """A README may opt out of the generated table with one marker below its [Showcase] link."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.readme = os.path.join(tmp.name, "README.md")
+
+    def _run(self, text, *flags):
+        data = text if isinstance(text, bytes) else text.encode()
+        with open(self.readme, "wb") as f:
+            f.write(data)
+        err = io.StringIO()
+        # The default catalog is a network URL; reaching it would fail the run, so success proves it was not read.
+        with mock.patch.object(showcase_table.urllib.request, "urlopen", side_effect=AssertionError("network")), \
+                contextlib.redirect_stderr(err):
+            code = showcase_table.main(["--readme", self.readme, *flags])
+        with open(self.readme, "rb") as f:
+            self.assertEqual(f.read(), data, "the README must not change")
+        return code, err.getvalue()
+
+    def test_valid_document_passes_check_and_write_without_network_or_changes(self):
+        doc = f"intro\n\n{LINK} <sub>(sign-in required)</sub>\n{MARK}\n\n---\n"
+        for flag in ("--check", "--write"):
+            with self.subTest(flag=flag):
+                self.assertEqual(self._run(doc, flag), (0, ""))
+
+    def test_repository_readme_is_in_link_only_mode(self):
+        # --write runs on a disposable copy, never on the checkout.
+        with open(os.path.join(os.path.dirname(__file__), "..", "..", "..", "README.md"), "rb") as f:
+            data = f.read()
+        for flag in ("--check", "--write"):
+            self.assertEqual(self._run(data, flag), (0, ""))
+
+    def test_invalid_states_fail_closed(self):
+        bad = {
+            "no link above": f"text\n{MARK}\n",
+            "first line": f"{MARK}\n{LINK}\n",
+            "blank line between": f"{LINK}\n\n{MARK}\n",
+            "wrong host": f"### [Showcase](https://example.com/)\n{MARK}\n",
+            "wrong path": f"### [Showcase](https://img2threejs.io/demos.json)\n{MARK}\n",
+            "wrong label": f"### [Gallery](https://img2threejs.io/)\n{MARK}\n",
+            "image link": f"### ![Showcase](https://img2threejs.io/)\n{MARK}\n",
+            "backticked example": f"`### [Showcase](https://img2threejs.io/)`\n{MARK}\n",
+            "not a heading": f"see [Showcase](https://img2threejs.io/)\n{MARK}\n",
+            "duplicate marker": f"{LINK}\n{MARK}\n{MARK}\n",
+            "marker repeated inline": f"{LINK}\n{MARK}\nsee {MARK}\n",
+            "not standalone": f"{LINK}\nx {MARK}\n",
+            "mixed with table": f"{LINK}\n{MARK}\n{TABLE}\n",
+            "not utf-8": b"\xff\xfe" + MARK.encode(),
+        }
+        for name, doc in bad.items():
+            for flag in ("--check", "--write"):
+                with self.subTest(case=name, flag=flag):
+                    code, err = self._run(doc, flag)
+                    self.assertEqual(code, 2)
+                    self.assertIn("showcase_table:", err)
+
+    def test_plain_output_still_prints_the_table_for_a_link_only_document(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        cat = os.path.join(tmp.name, "demos.json")
+        with open(cat, "w") as f:
+            json.dump({"schema": 1, "demos": [_demo(1, "2026-01-01")]}, f)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(self._run(f"{LINK}\n{MARK}\n", "--catalog", cat)[0], 0)
+        self.assertEqual(out.getvalue().strip(), showcase_table.render([_demo(1, "2026-01-01")]))
+        for doc in (f"text\n{MARK}\n", f"{LINK}\n{MARK}\n{TABLE}\n"):  # still fails closed
+            self.assertEqual(self._run(doc, "--catalog", cat)[0], 2)
+
+    def test_table_documents_keep_their_behaviour(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        cat = os.path.join(tmp.name, "demos.json")
+        with open(cat, "w") as f:
+            json.dump({"schema": 1, "demos": [_demo(1, "2026-01-01")]}, f)
+        readme = os.path.join(tmp.name, "README.md")
+        with open(readme, "w") as f:
+            f.write(f"x\n{TABLE}\ny\n")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(showcase_table.main(["--catalog", cat, "--readme", readme]), 0)
+        self.assertEqual(out.getvalue().strip(), showcase_table.render([_demo(1, "2026-01-01")]))
+        with open(readme, "w") as f:
+            f.write("no markers here\n")
+        for flag in ("--check", "--write"):
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(showcase_table.main(["--catalog", cat, "--readme", readme, flag]), 2)
+            self.assertIn("markers", err.getvalue())
 
 
 if __name__ == "__main__":

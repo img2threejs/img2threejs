@@ -147,8 +147,9 @@ class EntryLeadTest(unittest.TestCase):
 
     def test_start_is_reachable_early_from_both_entries(self) -> None:
         self.assertIn(f"README.md{START_ANCHOR}", MARKDOWN_LINK.findall(self.entry()))
-        early = README.read_text(encoding="utf-8").split("<!-- showcase:start -->", 1)[0]
-        self.assertIn(f"\n## {START_HEADING}\n", early)
+        headings = re.findall(r"^## (.+)$", README.read_text(encoding="utf-8"), re.MULTILINE)
+        self.assertEqual(headings[:2], [START_HEADING, "What it does"])
+        self.assertTrue(readme_section(START_HEADING).strip())
 
 
 class AgentFirstDocsTest(unittest.TestCase):

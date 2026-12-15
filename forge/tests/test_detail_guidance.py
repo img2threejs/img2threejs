@@ -34,6 +34,15 @@ SH_FENCE = re.compile(r"^```sh\n(.*?)^```$", re.MULTILINE | re.DOTALL)
 CONSTRUCTORS = ("stepped_sleeve", "shoulder_plate", "radial_grip")
 
 
+def start_section() -> str:
+    """The README's `Try it with one photo` section; it must be the first H2, ahead of `What it does`."""
+    text = (ROOT / "README.md").read_text(encoding="utf-8")
+    headings = re.findall(r"^## (.+)$", text, re.MULTILINE)
+    if headings[:2] != ["Try it with one photo", "What it does"]:
+        raise AssertionError(f"README must open with the Try it section, then What it does; found {headings[:2]}")
+    return re.search(r"^## Try it with one photo\n(.*?)(?=^## )", text, re.MULTILINE | re.DOTALL)[1]
+
+
 class DetailGuidanceTest(unittest.TestCase):
     def assert_links_to(self, source: Path, text: str, target: Path) -> None:
         links = re.findall(r"\[[^\]\n]+\]\(([^\s)#]+)(?:#[^\s)]+)?\)", text)
@@ -57,9 +66,7 @@ class DetailGuidanceTest(unittest.TestCase):
         self.assert_links_to(SKILL, inventory, GUIDE)
         self.assert_links_to(PATTERNS, PATTERNS.read_text(encoding="utf-8"), GUIDE)
         self.assert_links_to(GUIDE, GUIDE.read_text(encoding="utf-8"), PATTERNS)
-        readme = ROOT / "README.md"
-        gallery_intro = readme.read_text(encoding="utf-8").split("<!-- showcase:start -->", 1)[0]
-        self.assert_links_to(readme, gallery_intro, GUIDE)
+        self.assert_links_to(ROOT / "README.md", start_section(), GUIDE)
 
     def test_copyable_example_uses_all_three_constructors_with_a_repeat_budget(self) -> None:
         self.assertTrue(GUIDE.is_file(), "Supply the copyable authoring example in the detail guide")
@@ -151,9 +158,7 @@ class DetailGuidanceTest(unittest.TestCase):
                 self.assertIn(cue, reminder)
 
     def test_runnable_studies_are_linked_and_name_their_real_controls(self) -> None:
-        readme = ROOT / "README.md"
-        gallery_intro = readme.read_text(encoding="utf-8").split("<!-- showcase:start -->", 1)[0]
-        self.assert_links_to(readme, gallery_intro, STUDIES)
+        self.assert_links_to(ROOT / "README.md", start_section(), STUDIES)
         self.assert_links_to(GUIDE, GUIDE.read_text(encoding="utf-8"), STUDIES)
         studies = STUDIES.read_text(encoding="utf-8")
         self.assert_links_to(STUDIES, studies, GUIDE)
