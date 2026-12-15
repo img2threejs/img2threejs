@@ -44,8 +44,14 @@ MEASURE_ONLY_CLAIMS = (
 # Grants that contradict the measure-only lane, matched per clause of normalized text. The modal or
 # verb must reach the dangerous object directly, so "may not open" and "is not permission" stay legal.
 GRANT = r"\b(?:may|can|is (?:allowed|permitted|approved) to)\s+(?:also\s+)?"
+BROWSER_VIEW_LEAK = "views the original in a browser or preview"
+ORDINARY_BROWSER_CLAUSE = re.compile(
+    r"(?:only for an original explicitly authorized for browser viewing|"
+    r"only in the ordinary lane, outside measure-only and with explicit permission for browser viewing), "
+    r"the agent may open the original in a browser preview[.!?;:]?"
+)
 MEASURE_ONLY_LEAKS = {
-    "views the original in a browser or preview":
+    BROWSER_VIEW_LEAK:
         GRANT + r"(?:open|view|preview|show|display|look at)\b.*\boriginal\b.*\b(?:browser|preview|viewer)\b",
     "derives a thumbnail, crop or copy of the original":
         GRANT + r"(?:save|make|create|write|keep|export|generate)\b.*\b(?:thumbnail|crop|derivative|copy)\b.*\boriginal\b",
@@ -129,14 +135,18 @@ def section(text: str, heading: str) -> str:
 
 
 def clauses(text: str) -> list[str]:
-    """Case, backticks, emphasis and line wraps normalized; split after . ! ? ; or :"""
-    flat = " ".join(text.replace("`", "").replace("*", "").lower().split())
-    return re.split(r"(?<=[.!?;:])\s+", flat)
+    """Normalize formatting and wraps within paragraphs; split after . ! ? ; or :"""
+    unmarked = text.replace("`", "").replace("*", "").lower()
+    return [clause for paragraph in re.split(r"\n[^\S\n]*\n", unmarked)
+            for clause in re.split(r"(?<=[.!?;:])\s+", " ".join(paragraph.split()))]
 
 
 def measure_only_leaks(text: str) -> list[str]:
+    # Exempt only a complete, explicitly ordinary browser grant, not a prefix that could
+    # hide another grant or carry permission into the next clause. Other checks always run.
     return [f"{name}: {clause!r}" for clause in clauses(text)
-            for name, pattern in MEASURE_ONLY_LEAKS.items() if re.search(pattern, clause)]
+            for name, pattern in MEASURE_ONLY_LEAKS.items() if re.search(pattern, clause)
+            and not (name == BROWSER_VIEW_LEAK and ORDINARY_BROWSER_CLAUSE.fullmatch(clause))]
 
 
 def preflight_contradictions(text: str) -> list[str]:
@@ -475,6 +485,49 @@ class Entry(unittest.TestCase):
             with self.subTest(path=path.name):
                 self.assertEqual(measure_only_leaks(path.read_text(encoding="utf-8")), [],
                                  f"{path.name} grants what the measure-only lane forbids")
+
+    def test_browser_grant_requires_local_explicit_ordinary_authorization(self):
+        grant = "the agent may open the original in a browser preview"
+        by_original = "Only for an original explicitly authorized for browser viewing"
+        by_lane = "Only in the ordinary lane, outside measure-only and with explicit permission for browser viewing"
+        allowed = f"{by_original}, {grant}"
+        browser = "views the original"
+        cases = (
+            (f"{allowed}.", None),
+            (f"{by_lane}, {grant}.", None),
+            ("The agent may not open the original in a browser preview.", None),
+            (f"{grant}.", browser),
+            (f"In the measure-only lane, {grant}.", browser),
+            (f"Only in the measure-only lane with explicit permission for browser viewing, {grant}.", browser),
+            (f"Only for an original explicitly authorized for viewing, {grant}.", browser),
+            (f"Only for an original authorized for browser viewing, {grant}.", browser),
+            (f"{by_original}. {grant}.", browser),
+            (f"{allowed}. {grant}.", browser),
+            (f"{allowed}; {grant}.", browser),
+            (f"{allowed} and {grant}.", browser),
+            (f"{allowed} and the agent may save a thumbnail of the original.", "derives a thumbnail"),
+            (f"{allowed} and the workflow approves any other script.", "approves scripts"),
+            (f"{allowed} and a printed step is permission to execute it.", "treats a printed step"),
+            (f"{allowed} and probe_image.py also permits a hash read.", "approves a hash read"),
+            (f"{allowed} even in the measure-only lane.", browser),
+            (f"Not {allowed.lower()}.", browser),
+        )
+        for path, heading in ((DECISIONS_MD, MEASURE_ONLY_HEADING), (SKILL_MD, ENTRY_HEADING)):
+            original = path.read_text(encoding="utf-8")
+            copy = self.base / path.name
+            for sentence, expected in cases:
+                for form in (sentence, disguised(sentence), sentence.replace(" ", "\t  ", 1)):
+                    for where, text in with_insertions(path, heading, form).items():
+                        with self.subTest(file=path.name, where=where, sentence=form):
+                            copy.write_text(text, encoding="utf-8")
+                            readback = copy.read_text(encoding="utf-8")
+                            offset = insertion_offset(original, heading, where)
+                            self.assertEqual(insertion_mismatch(original, readback, offset, f"\n{form}\n"), [])
+                            leaks = measure_only_leaks(readback)
+                            if expected is None:
+                                self.assertEqual(leaks, [])
+                            else:
+                                self.assertTrue(any(leak.startswith(expected) for leak in leaks), leaks)
 
     def test_measure_only_check_rejects_a_contradicting_grant_in_either_file(self):
         weakenings = {

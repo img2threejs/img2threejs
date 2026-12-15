@@ -82,10 +82,10 @@ class BundledLookup(unittest.TestCase):
         registry = home / "plugins.json"
         return registry.read_bytes() if registry.exists() else None
 
-    def cli(self, replay, script, *args, exit_code=0):
+    def cli(self, replay, script, *args, exit_code=0, generator="off"):
         run, project, home = replay
         program = (project if script in (SEARCH, ASSESS) else ROOT) / script
-        env = dict(os.environ, HOME=str(run), IMG2_HOME=str(home), IMG2_TEXTURED_GENERATOR="off",
+        env = dict(os.environ, HOME=str(run), IMG2_HOME=str(home), IMG2_TEXTURED_GENERATOR=generator,
                    PYTHONPATH=str(ROOT))
         result = subprocess.run([sys.executable, "-B", str(program), *args], cwd=run, env=env,
                                 capture_output=True, text=True, timeout=15, check=False)
@@ -94,10 +94,10 @@ class BundledLookup(unittest.TestCase):
         self.assertNotIn("Traceback", result.stderr)
         return result
 
-    def init(self, replay, *selection, state="state.json", exit_code=0):
+    def init(self, replay, *selection, state="state.json", exit_code=0, generator="off"):
         return self.cli(replay, "forge/state.py", "init", "--state", state, "--reference",
                         "source photo.png", *(selection or ("--profile", "procedural-generic")),
-                        exit_code=exit_code)
+                        exit_code=exit_code, generator=generator)
 
     def search(self, replay, query=QUERY, collection="core_3d", *, exit_code=0):
         proc = self.cli(replay, SEARCH, query, "--collection", collection, "--limit", "3", "--snippet-chars",
@@ -391,6 +391,64 @@ class BundledLookup(unittest.TestCase):
         self.assess(replay, "fixture", output="no-collection.json")
         bundle = self.assessment_bundle(replay, "no-collection.json")
         self.assertEqual((bundle["collection"], bundle["matches"][0]["record_id"]), ("core_3d", AXIAL))
+
+    def test_blank_domain_declaration_refuses_init_without_writes(self):
+        relative = "plugins/fixture/domain.json"
+        approved = {"id": "fixture", "specCollection": "fixture", "setupAnchorBefore": "image-analysis",
+                    "setupSteps": [["review-domain", "Read the fixture guide"]]}
+        replay = self.replay("blank declared domain", encode(PLUGIN), {
+            **FIXTURE_PLUGIN_FILES, relative: encode(approved),
+        })
+        run, _, home = replay
+        self.init(replay, "--domain", "fixture")
+        baseline = json.loads((run / "state.json").read_bytes())
+        self.assertEqual((baseline["profile"], baseline["currentStep"]), ("fixture", "review-domain"))
+        self.assess(replay, "fixture", query="fixture compass")
+        first = self.assessment_bundle(replay)
+        self.assertEqual((first["collection"], first["matches"][0]["file_path"]), ("fixture", "specs/guide.md"))
+        receipt = (run / "assessment.json").read_bytes()
+
+        declaration = home / relative
+        for index, blank in enumerate((" ", "\t\r\n", "\u00a0\u2003")):
+            declaration.write_bytes(encode({**approved, "id": blank}))
+            diagnostic = f"DOMAIN id {blank!r} must be nonblank"
+            with self.subTest(blank=blank, caller="init"):
+                parent = f"denied-{index}"
+                before = self.snapshot(run)
+                denied = self.init(replay, "--domain", blank, state=f"{parent}/state.json", exit_code=None)
+                self.assertFalse((run / parent).exists(), f"exit {denied.returncode}: {denied.stdout or denied.stderr}")
+                self.assertEqual(self.snapshot(run), before)
+                self.assertEqual(denied.returncode, 2, denied.stderr or denied.stdout)
+                self.assertEqual(denied.stdout, "")
+                self.assertIn(f"state error: {str(declaration)!r}: {diagnostic}", denied.stderr)
+            for domain, expected in ((blank, "--domain is blank"), ("fixture", diagnostic)):
+                with self.subTest(blank=blank, caller="assessment", domain=domain):
+                    before = self.snapshot(run)
+                    denied = self.assess(replay, domain, query="fixture compass", force=True, exit_code=2)
+                    self.assertEqual(denied.stdout, "")
+                    self.assertIn(expected, denied.stderr)
+                    if domain == "fixture":
+                        self.assertIn("cannot resolve assessment domain 'fixture'", denied.stderr)
+                        self.assertIn(str(declaration), denied.stderr)
+                    self.assertEqual((run / "assessment.json").read_bytes(), receipt)
+                    self.assertEqual(self.snapshot(run), before)
+
+        self.init(replay, "--profile", "procedural-generic", state="generic.json", generator="tripo")
+        generic = json.loads((run / "generic.json").read_bytes())
+        self.assertEqual((generic["profile"], generic["currentStep"]), ("generic", "image-analysis"))
+        self.assertFalse({"review-domain", "generate"} & {row["id"] for row in generic["checklist"]})
+        self.assess(replay, output="generic-assessment.json")
+        bundled = self.assessment_bundle(replay, "generic-assessment.json")
+        self.assertEqual((bundled["collection"], bundled["matches"][0]["record_id"]), ("core_3d", AXIAL))
+
+        declaration.write_bytes(encode(approved))
+        self.init(replay, "--domain", "fixture", state="restored.json")
+        restored = json.loads((run / "restored.json").read_bytes())
+        self.assertEqual((restored["profile"], restored["checklist"]), (baseline["profile"], baseline["checklist"]))
+        self.assess(replay, "fixture", query="fixture compass", force=True)
+        repaired = self.assessment_bundle(replay)
+        self.assertEqual((repaired["collection"], repaired["index"]["fingerprint"], repaired["matches"]),
+                         (first["collection"], first["index"]["fingerprint"], first["matches"]))
 
     def test_a_domain_cannot_claim_a_core_profile_id(self):
         replay = self.replay("reserved profile ids", encode({"plugins": [{"id": "pointer"}]}), {

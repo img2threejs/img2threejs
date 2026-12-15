@@ -636,9 +636,12 @@ class StandaloneGuidance(unittest.TestCase):
         body = " ".join(section(self.MECHANICS, "Hinge travel").split())
         self.assertIn("`--allow` omits both directions.", body)
 
+    def assert_fastener_card_limits_the_check_to_registration(self, cards: list[dict]) -> None:
+        card = next(c for c in cards if c["record_id"] == "core.procedural.fastener-seat")
+        self.assertIn("Registration only: matching centres and axes do not show that the parts fit.", flat(card["content"]))
+
     def test_fastener_card_limits_the_check_to_registration(self):
-        card = next(c for c in load_cards() if c["record_id"] == "core.procedural.fastener-seat")
-        self.assertIn("Registration only: matching centres and axes do not show that the parts fit.", card["content"])
+        self.assert_fastener_card_limits_the_check_to_registration(load_cards())
 
     def test_thin_solid_keeps_whole_view_verdict_and_requires_part_evidence(self):
         body = " ".join(section(self.EVIDENCE, "Thin solids").split())
@@ -802,6 +805,214 @@ class StandaloneGuidance(unittest.TestCase):
                     angle, = report["angles"]
                     self.assertAlmostEqual(angle["ratio"], width / 160)
                     self.assertEqual(angle["degenerate"], bool(expected))
+
+
+AXIAL_ID = "core.procedural.axial-fit"
+FASTENER_ID = "core.procedural.fastener-seat"
+MECHANICS = "grimoire/build/mechanical_fits.md"
+# The same one-view wording the guides are held to in StandaloneGuidance.
+ONE_VIEW_AXIS = re.compile(r"(?i)(single|one)[- ]view.{0,100}\b(?:cannot|does not)\b.{0,70}\b(?:coaxial|axis)\b")
+FASTENER_DISCLAIMER = "Registration only: matching centres and axes do not show that the parts fit."
+FIT_CLAIM = "Matching centres and axes show that the parts fit."
+# Bounded to the card's own registration subject, not a general reading of English. A fit claim
+# must be denied right after its own subject; a later occurrence starts a separate claim.
+REGISTRATION_SUBJECT = re.compile(r"(?i)\bcent(?:re|er)s and axes\b")
+REGISTRATION_DENIAL = re.compile(r"(?i)\s+(?:alone\s+)?(?:(?:do|does|can|could|will|would)\s+not|"
+                                 r"cannot|never|(?:are|is)\s+not)\b")
+FIT_WORD = re.compile(r"(?i)\bfits?\b")
+
+
+def flat(text: str) -> str:
+    return " ".join(text.split())
+
+
+def read_cards(path: Path) -> list[dict]:
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def corpus_copy(directory: Path, record_id: str, change) -> Path:
+    """A copy of the shipped corpus with one row passed through `change`; every other row keeps its bytes."""
+    lines = (ROOT / VOCAB).read_text(encoding="utf-8").splitlines(keepends=True)
+    hits = [i for i, line in enumerate(lines) if json.loads(line)["record_id"] == record_id]
+    assert len(hits) == 1, record_id
+    row = json.loads(lines[hits[0]])
+    change(row)
+    lines[hits[0]] = json.dumps(row, ensure_ascii=False, separators=(",", ":")) + "\n"
+    path = directory / Path(VOCAB).name
+    path.write_text("".join(lines), encoding="utf-8")
+    return path
+
+
+def fastener_contract_breaks(cards: list[dict]) -> list[str]:
+    """Why the loaded fastener record no longer limits its check to registration; empty when it does."""
+    card = next(c for c in cards if c["record_id"] == FASTENER_ID)
+    text = flat(" ".join([card["content"], *card["constraints"]]))
+    breaks = [] if FASTENER_DISCLAIMER in text else ["disclaimer missing"]
+    for sentence in re.split(r"(?<=[.!?;])\s+", text):
+        subjects = REGISTRATION_SUBJECT.finditer(sentence)
+        subject = next(subjects, None)
+        while subject is not None:
+            following = next(subjects, None)
+            start = subject.end()
+            end = following.start() if following is not None else len(sentence)
+            if not REGISTRATION_DENIAL.match(sentence, start, end) and FIT_WORD.search(sentence, start, end):
+                breaks.append(sentence)
+                break
+            subject = following
+    return breaks
+
+
+class AxialOneViewLimits(unittest.TestCase):
+    """The axial card asks only what one photograph can give, and says what happens when it cannot."""
+
+    def setUp(self):
+        self.card = next(c for c in load_cards() if c["record_id"] == AXIAL_ID)
+        self.rules = {c.split(":", 1)[0]: flat(c) for c in self.card["constraints"] if ":" in c}
+        cited = [r["heading"] for r in self.card["source_refs"] if r["path"] == MECHANICS and "heading" in r]
+        self.assertEqual(cited, ["Axial length of a revolved part", "Weak versus perspective projection",
+                                 "Reserved points and bare coaxial parts"])
+        self.guide = {heading: flat(section(ROOT / MECHANICS, heading)) for heading in cited}
+
+    def test_proof_of_a_shared_axis_and_an_extra_view_are_no_longer_demanded(self):
+        text = " ".join(self.rules.values())
+        self.assertNotIn("unproven coaxial or circular rims", text.casefold())
+        self.assertNotIn("request another view only if the part is essential", text.casefold())
+        self.assertNotRegex(text, r"(?i)\brequest\w*\s+(?:another|a second|more|an? (?:extra|additional|new))\s+views?\b")
+        self.assertRegex(self.rules["Fallback"], r"(?i)\bsingle-image lane\b.{0,30}\bno (?:extra|additional|other) view\b")
+        # The single-image entry it serves asks the user only about permissions, cost or a missing essential fact.
+        entry = flat((ROOT / "docs/design/single-image-reconstruction.md").read_text(encoding="utf-8"))
+        self.assertRegex(entry, r"Ask only about permissions, cost or a missing essential fact")
+
+    def test_supported_hypothesis_control_yields_only_a_conditional_inference(self):
+        guide = self.guide["Axial length of a revolved part"]
+        # The cited guide and the card both say one view cannot establish the shared axis.
+        self.assertRegex(guide, ONE_VIEW_AXIS)
+        conditional = [rule for rule in self.rules.values() if ONE_VIEW_AXIS.search(rule)]
+        self.assertEqual(len(conditional), 1, self.rules)
+        rule, = conditional
+        self.assertRegex(rule, r"(?i)\bsupported but unproved\b.{0,40}\bcircular, coaxial\b")
+        self.assertRegex(rule, r"(?i)\bonly a conditional, inferred\b.{0,40}\bratio or interval\b")
+        self.assertRegex(rule, r"(?i)\bnever an automatic\b")
+        self.assertRegex(guide, r"(?i)a fitted ratio never authorizes automatic application")
+        self.assertRegex(self.guide["Reserved points and bare coaxial parts"], r"(?i)conditional on the declared bounds")
+        self.assertRegex(guide, r"(?i)no bundled axial interval estimator")
+        # A supported model is not contraindicated merely for lacking proof.
+        self.assertNotRegex(self.rules["Contraindicated"], r"(?i)\b(?:unproven|unproved|proof|proven)\b")
+
+    def test_unsupported_hypothesis_or_short_arc_control_abstains_and_keeps_the_prior(self):
+        guide = self.guide["Axial length of a revolved part"]
+        self.assertIn("one rim or a short arc only", self.rules["Contraindicated"])
+        self.assertIn("an unsupported circular or coaxial hypothesis", self.rules["Contraindicated"])
+        self.assertRegex(guide, r"(?i)only one rim or a short arc is visible, the model's premises lack support")
+        fallback = self.rules["Fallback"]
+        self.assertRegex(fallback, r"(?i)\bunsupported hypothesis or an arc below the limits\b")
+        self.assertRegex(fallback, r"(?i)\babstain, keep the prior profile and mark the axial length unknown\b")
+        self.assertRegex(fallback, r"(?i)\bif the part is essential, report that blocker\b")
+        self.assertRegex(guide, r"(?i)abstain and keep the prior if a limit fails, "
+                                r"an assumption or independent check is\s+unsupported")
+        self.assertRegex(guide, r"(?i)leave unsupported axial length `unknown`")
+        limits = {m["name"]: m["value"] for m in self.card["measurements"]}
+        self.assertEqual((limits["minimum supported arc per rim"], limits["minimum samples per rim"]), ("120", "6"))
+
+
+class FastenerRegistrationOnly(unittest.TestCase):
+    """The shipped fastener record must not assert fit alongside its registration-only disclaimer."""
+
+    ADDITIONS = {
+        "negated": "Matching centres and axes never show that the parts fit.",
+        "pose-only": "Matching centres and axes show only that the two poses agree.",
+        "wrapped": "Matching centres and axes\n   alone do not prove\n  a fit.",
+        "independent": "Agreement of bore and fastener axes is a registration result, not a seating result.",
+    }
+    WRAPPED_DISCLAIMER = "Registration only: matching centres and axes\n  do not show that\n  the parts fit."
+
+    def mutate(self, change) -> list[dict]:
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        path = corpus_copy(Path(scratch.name), FASTENER_ID, change)
+        shipped = (ROOT / VOCAB).read_text(encoding="utf-8").splitlines()
+        mutated = path.read_text(encoding="utf-8").splitlines()
+        self.assertEqual([i for i, (a, b) in enumerate(zip(shipped, mutated)) if a != b],
+                         [CARD_IDS.index(FASTENER_ID)], "only the fastener row may differ")
+        return read_cards(path)
+
+    def test_real_card_keeps_the_disclaimer_and_asserts_no_fit(self):
+        self.assertEqual(fastener_contract_breaks(load_cards()), [])
+
+    def test_appended_fit_claim_is_rejected_although_the_disclaimer_stays(self):
+        def append(row):
+            row["content"] += " " + FIT_CLAIM
+        cards = self.mutate(append)
+        card = next(c for c in cards if c["record_id"] == FASTENER_ID)
+        self.assertIn(FASTENER_DISCLAIMER, flat(card["content"]))
+        self.assertEqual(fastener_contract_breaks(cards), [FIT_CLAIM])
+
+    def test_mixed_fit_claims_are_rejected_in_either_order(self):
+        for wrapped in (False, True):
+            for spelling in ("centres", "centers"):
+                denial = self.ADDITIONS["negated"].replace("centres", spelling).removesuffix(".")
+                claim = FIT_CLAIM.replace("centres", spelling).removesuffix(".")
+                for first, second in ((denial, claim), (claim, denial)):
+                    with self.subTest(wrapped=wrapped, spelling=spelling, first=first):
+                        addition = f"{first}, but {second.lower()}."
+
+                        def append(row):
+                            if wrapped:
+                                row["content"] = flat(row["content"]).replace(FASTENER_DISCLAIMER,
+                                                                              self.WRAPPED_DISCLAIMER)
+                            row["content"] += " " + addition
+
+                        cards = self.mutate(append)
+                        StandaloneGuidance().assert_fastener_card_limits_the_check_to_registration(cards)
+                        self.assertEqual(fastener_contract_breaks(cards), [addition])
+
+    def test_replacing_the_disclaimer_is_still_rejected(self):
+        def replace(row):
+            self.assertIn(FASTENER_DISCLAIMER, flat(row["content"]))
+            row["content"] = flat(row["content"]).replace(FASTENER_DISCLAIMER, "Registration: " + FIT_CLAIM.lower())
+        breaks = fastener_contract_breaks(self.mutate(replace))
+        self.assertIn("disclaimer missing", breaks)
+        self.assertIn("Registration: " + FIT_CLAIM.lower(), breaks)
+
+    def test_wrapped_primary_disclaimer_passes_the_inherited_check_and_this_one(self):
+        def wrap(row):
+            content = flat(row["content"])
+            self.assertEqual(content.count(FASTENER_DISCLAIMER), 1)
+            row["content"] = content.replace(FASTENER_DISCLAIMER, self.WRAPPED_DISCLAIMER)
+        # Not self.mutate: a shipped card already wrapped this way would leave no row to differ.
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        cards = read_cards(corpus_copy(Path(scratch.name), FASTENER_ID, wrap))
+        self.assertEqual([c for c in cards if c["record_id"] != FASTENER_ID],
+                         [c for c in load_cards() if c["record_id"] != FASTENER_ID])
+        content = next(c for c in cards if c["record_id"] == FASTENER_ID)["content"]
+        self.assertNotIn(FASTENER_DISCLAIMER, content)
+        self.assertEqual(flat(content).count(FASTENER_DISCLAIMER), 1)
+        # The same assertion StandaloneGuidance runs on the shipped card, then the stricter checker.
+        StandaloneGuidance().assert_fastener_card_limits_the_check_to_registration(cards)
+        self.assertEqual(fastener_contract_breaks(cards), [])
+
+    def test_negated_pose_only_wrapped_and_independent_additions_are_accepted(self):
+        for label, addition in self.ADDITIONS.items():
+            with self.subTest(label):
+                def append(row, addition=addition):
+                    row["content"] += " " + addition
+                self.assertEqual(fastener_contract_breaks(self.mutate(append)), [])
+
+    def test_honest_registration_clauses_do_not_inherit_another_claim(self):
+        denial = self.ADDITIONS["negated"].removesuffix(".")
+        pose = self.ADDITIONS["pose-only"].removesuffix(".")
+        additions = {
+            "pose before denial": f"{pose}, and {denial.lower()}.",
+            "pose after denial": f"{denial}, and {pose.lower()}.",
+            "two denials": f"{denial}, and matching centers and axes do not prove a fit.",
+            "fit in a separate sentence": f"{pose}! Do the parts fit?",
+        }
+        for label, addition in additions.items():
+            with self.subTest(label):
+                def append(row):
+                    row["content"] += " " + addition
+                self.assertEqual(fastener_contract_breaks(self.mutate(append)), [])
 
 
 if __name__ == "__main__":

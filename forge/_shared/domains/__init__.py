@@ -9,7 +9,7 @@ moves out to a plugin, its module leaves this directory and the harness supplies
 instead -- the base pipeline does not change either way, which is the property being bought here.
 
 Required keys:
-    id                  the declared profile identifier; must not claim a core profile or
+    id                  a nonblank profile identifier; must not claim a core profile or
                         another domain's procedural selector
 Optional keys, each defaulting to "contributes nothing":
     setupSteps          ((step_id, command), ...) spliced into the setup phase
@@ -73,12 +73,15 @@ def _validate(entry: Any, source: str) -> str:
     for key in _REQUIRED:
         if not entry.get(key):
             raise DomainRegistryError(f"{source}: DOMAIN is missing required key {key!r}")
-    if not isinstance(entry["id"], str):
+    domain_id = entry["id"]
+    if not isinstance(domain_id, str):
         # The id becomes a --profile choice and a dict key; a container or number is neither.
-        raise DomainRegistryError(f"{source}: DOMAIN id must be a string, not {type(entry['id']).__name__}")
-    normalized_id = normalize_profile(entry["id"])
+        raise DomainRegistryError(f"{source}: DOMAIN id must be a string, not {type(domain_id).__name__}")
+    if domain_id.isspace():
+        raise DomainRegistryError(f"{source}: DOMAIN id {domain_id!r} must be nonblank")
+    normalized_id = normalize_profile(domain_id)
     if normalized_id in BASE_PROFILES:
-        raise DomainRegistryError(f"{source}: DOMAIN id {entry['id']!r} is reserved for the core profile")
+        raise DomainRegistryError(f"{source}: DOMAIN id {domain_id!r} is reserved for the core profile")
     unknown = sorted(set(entry) - _ALLOWED)
     if unknown:
         # Refused rather than ignored: a typo'd key would otherwise silently contribute nothing.

@@ -15,24 +15,47 @@ from forge.tests.test_part_collision_morphs_lod import box
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def first_unreleased_entry():
-    text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+def shipped(name):
+    return (ROOT / name).read_text(encoding="utf-8")
+
+
+def first_unreleased_entry(text=None):
+    text = shipped("CHANGELOG.md") if text is None else text
     unreleased = text.split("## [Unreleased]\n", 1)[1].split("\n## ", 1)[0]
     return " ".join(re.split(r"(?m)^- ", unreleased, maxsplit=2)[1].split())
 
 
-def readme_entry():
-    text = (ROOT / "README.md").read_text(encoding="utf-8")
+def readme_entry(text=None):
+    text = shipped("README.md") if text is None else text
     return " ".join(text.split("A request for an editable", 1)[1].split("For a plugin workflow", 1)[0].split())
 
 
 FIT_SUBJECTS = r"(?:fastener fit|continuous clearance)"
 RECIPE_LIMIT = r"\buse manual checks and static samples, not verified fastener fit or continuous clearance\b"
+CHANGELOG_LAST_LINE = "no live agent choice or reconstruction quality is claimed.\n"
+SECOND_BULLET_LINE = "choose only among passing candidates or stop without delivery.\n"
+README_LAST_LINE = "Report unavailable checks as not measured.\n"
+README_BEFORE_ENTRY_LINE = "skill with that image.\n"
+README_AFTER_ENTRY_LINE = "For a plugin workflow, name the profile explicitly, for example:\n"
+FIT_CLAIM = "The recipes verify fastener fit and continuous clearance."
+FIT_DENIAL = "The recipes do not verify fastener fit or continuous clearance."
+PAST_FIT_CLAIM = "Fastener fit was verified by the recipes."
+PERFECT_CLEARANCE_CLAIM = "Continuous clearance has been verified by the recipes."
+VERIFIED_FIT = (
+    rf"(?i)(?<!\bnot )\bverified {FIT_SUBJECTS}\b"
+    rf"|\b{FIT_SUBJECTS} (?:is|are|was|were|(?:has|have|had) been) verified\b"
+)
+FIT_MESSAGE = "Manual checks and static samples do not verify fit or continuous clearance."
+
+
+def plain_words(text):
+    """Collapse wrapping and drop visible Markdown emphasis delimiters, keeping in-word underscores."""
+    return re.sub(r"(?<!\w)[*_]+|[*_]+(?!\w)", "", " ".join(text.split()))
 
 
 def fit_or_clearance_verified(text):
     """Return verify/verifies/verified claims about fit or clearance that no explicit denial precedes."""
-    text = " ".join(text.split())
+    text = plain_words(text)
     return [match.group(0) for match in re.finditer(rf"(?i)\bverif(?:y|ies|ied) {FIT_SUBJECTS}\b", text)
             if not re.search(r"(?i)(?:\b(?:not|never|no|cannot)|n't)$", text[:match.start()].rstrip())]
 
@@ -54,7 +77,9 @@ class ReleaseNotes(unittest.TestCase):
                 self.assertTrue(re.search(pattern, entry, re.I), f"Missing release boundary: {claim}")
 
     def test_changelog_does_not_sell_manual_recipes_as_verifiers(self):
-        entry = first_unreleased_entry()
+        self.assert_changelog_boundaries(first_unreleased_entry())
+
+    def assert_changelog_boundaries(self, entry):
         self.assert_claims(entry, {
             "manual fastener registration, not measured fit": r"manual fastener registration.*independent datum.*not .*fit",
             "no registration or sweep verifier": r"no (?:bundled )?registration or sweep verifier",
@@ -76,16 +101,17 @@ class ReleaseNotes(unittest.TestCase):
             "bundled generic default vs explicit search collection": r"generic lookup uses bundled `core_3d`.*explicit `--collection`.*only the search corpus",
         })
 
+    def assert_no_verified_fit_claim(self, entry):
+        self.assertNotRegex(plain_words(entry), VERIFIED_FIT, FIT_MESSAGE)
+        self.assertEqual(fit_or_clearance_verified(entry), [], FIT_MESSAGE)
+
     def test_readme_does_not_claim_verified_fit_or_clearance(self):
         entry = readme_entry()
         self.assert_claims(entry, {"manual recipes are not verified fit or clearance": RECIPE_LIMIT})
-        self.assertNotRegex(
-            entry,
-            rf"(?i)(?<!\bnot )\bverified {FIT_SUBJECTS}\b|\b{FIT_SUBJECTS} (?:is|are) verified\b",
-            "Manual checks and static samples do not verify fit or continuous clearance.",
-        )
-        self.assertEqual(fit_or_clearance_verified(entry), [],
-                         "Manual checks and static samples do not verify fit or continuous clearance.")
+        self.assert_no_verified_fit_claim(entry)
+
+    def test_changelog_does_not_claim_verified_fit_or_clearance(self):
+        self.assert_no_verified_fit_claim(first_unreleased_entry())
 
     def test_fit_or_clearance_guard_separates_denials_from_claims(self):
         entry = readme_entry()
@@ -104,9 +130,91 @@ class ReleaseNotes(unittest.TestCase):
                 self.assertEqual(fit_or_clearance_verified(appended), [f"{verb} fastener fit"])
 
     def test_readme_reports_unavailable_checks_as_not_measured(self):
-        self.assert_claims(readme_entry(), {
+        self.assert_readme_boundaries(readme_entry())
+
+    def assert_readme_boundaries(self, entry):
+        self.assert_claims(entry, {"manual recipes are not verified fit or clearance": RECIPE_LIMIT})
+        self.assert_claims(entry, {
             "unavailable checks are reported as not measured": r"\breport unavailable checks as `?not measured\b",
         })
+
+    def mutated_entry(self, name, anchor, addition, indent=""):
+        """Insert wrapped lines after one anchor line of a shipped document, in memory only."""
+        text = shipped(name)
+        self.assertEqual(text.count(anchor), 1, anchor)
+        lines = "".join(f"{indent}{line}\n" for line in addition.splitlines())
+        mutated = text.replace(anchor, anchor + lines)
+        return (first_unreleased_entry if name == "CHANGELOG.md" else readme_entry)(mutated)
+
+    def shipped_entries(self, addition):
+        """The addition inside the first changelog bullet and inside the README entry."""
+        return {
+            "CHANGELOG.md": (self.mutated_entry("CHANGELOG.md", CHANGELOG_LAST_LINE, addition, "  "),
+                             self.assert_changelog_boundaries),
+            "README.md": (self.mutated_entry("README.md", README_LAST_LINE, addition),
+                          self.assert_readme_boundaries),
+        }
+
+    def test_fit_claims_fail_only_the_fit_assertion_on_both_shipped_entries(self):
+        claims = [FIT_CLAIM, *(FIT_CLAIM.replace("verify", verb) for verb in ("verifies", "verified")),
+                  "The recipes\nverify fastener\nfit and continuous clearance.",
+                  "The recipes **verify** fastener fit and continuous clearance.",
+                  "The recipes *verifies* _fastener fit_ and continuous clearance.",
+                  "**The recipes verified\nfastener fit and continuous clearance.**",
+                  "The recipes __verified__ continuous clearance.",
+                  "Fastener fit is **verified** by the recipes."]
+        for claim in claims:
+            for name, (entry, boundaries) in self.shipped_entries(claim).items():
+                with self.subTest(document=name, claim=claim):
+                    boundaries(entry)
+                    with self.assertRaises(AssertionError):
+                        self.assert_no_verified_fit_claim(entry)
+
+    def test_passive_fit_claims_fail_on_both_shipped_entries(self):
+        claims = (
+            "Fastener fit and continuous clearance are verified by the recipes.",
+            PAST_FIT_CLAIM,
+            PERFECT_CLEARANCE_CLAIM,
+            "**Fastener\nfit** was _verified_ by the recipes.",
+            "_Continuous clearance_ has\n**been verified** by the recipes.",
+            "Fastener fit and continuous clearance were verified by the recipes.",
+            "Fastener fit and continuous clearance have been verified by the recipes.",
+            "Continuous clearance had been verified by the recipes.",
+        )
+        for claim in claims:
+            for name, (entry, boundaries) in self.shipped_entries(claim).items():
+                with self.subTest(document=name, claim=claim):
+                    boundaries(entry)
+                    with self.assertRaisesRegex(AssertionError, re.escape(FIT_MESSAGE)):
+                        self.assert_no_verified_fit_claim(entry)
+
+    def test_honest_fit_limits_pass_on_both_shipped_entries(self):
+        denials = [FIT_DENIAL, "The recipes do not\nverify fastener\nfit or continuous clearance.",
+                   "The recipes do **not** verify _fastener fit_ or continuous clearance.",
+                   "Recipes use manual checks and static samples, not verified fastener fit or continuous clearance.",
+                   "Fastener fit was not verified by the recipes.",
+                   "Continuous clearance has not been verified by the recipes.",
+                   "Continuous clearance has never been verified.",
+                   "**Fastener fit** was\n_not_ verified by the recipes.",
+                   "_Continuous clearance_ has\n**not been verified** by the recipes."]
+        for denial in denials:
+            for name, (entry, boundaries) in self.shipped_entries(denial).items():
+                with self.subTest(document=name, denial=denial):
+                    self.assertIn(" ".join(denial.split()), entry)
+                    boundaries(entry)
+                    self.assert_no_verified_fit_claim(entry)
+
+    def test_fit_check_reads_only_the_entry_it_scopes(self):
+        self.assertTrue(first_unreleased_entry().startswith("Add the single-image procedural entry:"))
+        outside = {"CHANGELOG.md": [(SECOND_BULLET_LINE, "  ")],
+                   "README.md": [(README_BEFORE_ENTRY_LINE, ""), (README_AFTER_ENTRY_LINE, "")]}
+        claims = "\n".join((FIT_CLAIM, PAST_FIT_CLAIM, PERFECT_CLEARANCE_CLAIM))
+        for name, placements in outside.items():
+            for anchor, indent in placements:
+                with self.subTest(document=name, anchor=anchor):
+                    entry = self.mutated_entry(name, anchor, claims, indent)
+                    self.assertNotIn("recipes verify", entry)
+                    self.assert_no_verified_fit_claim(entry)
 
 
 class StaticDiagnostics(unittest.TestCase):

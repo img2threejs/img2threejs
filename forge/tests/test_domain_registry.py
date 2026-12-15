@@ -10,6 +10,7 @@ import contextlib
 import errno
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -36,6 +37,13 @@ from forge._shared import domains as package_domains  # noqa: E402
 
 
 class Registry(unittest.TestCase):
+    def setUp(self) -> None:
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        environment = mock.patch.dict(os.environ, IMG2_HOME=home.name)
+        environment.start()
+        self.addCleanup(environment.stop)
+
     def test_the_base_pipeline_names_no_domain(self) -> None:
         # The whole point of the change: grep the base state machine for domain names.
         for name in ("workflow_state.py", "state.py"):
@@ -111,6 +119,39 @@ class Registry(unittest.TestCase):
                 )
         self.assertIn("declared twice", str(ctx.exception))
 
+    def test_temp_domain_never_writes_to_the_package(self) -> None:
+        original_root = domains._PACKAGE_DIR
+        original_open = Path.open
+        contents = b"# preexisting module\nDOMAIN = {'id': 'sentinel'}\n"
+        for body in ('DOMAIN = {"id": "colltest"}', 'DOMAIN = {"id": "colltest", "specCollection": []}'):
+            with self.subTest(body=body), self._temp_img2_home({}) as home:
+                package = (home / "fake-package").resolve()
+                package.mkdir()
+                shutil.copyfile(original_root / "character.py", package / "character.py")
+                sentinel = package / "zz_colltest.py"
+                sentinel.write_bytes(contents)
+                writes = []
+
+                def watched_open(path, mode="r", *args, **kwargs):
+                    if any(flag in mode for flag in "wax+"):
+                        if path.is_relative_to(original_root):
+                            self.fail(f"temporary domain wrote inside the installed package: {path}")
+                        if path.is_relative_to(package):
+                            writes.append(path)
+                    return original_open(path, mode, *args, **kwargs)
+
+                with mock.patch.object(domains, "__file__", str(package / "__init__.py")), \
+                        mock.patch.object(domains, "_PACKAGE_DIR", package), \
+                        mock.patch.object(Path, "open", watched_open):
+                    if "specCollection" in body:
+                        with self.assertRaisesRegex(DomainRegistryError, "specCollection"):
+                            self._with_temp_domain("colltest", body, registered_domains)
+                    else:
+                        found = self._with_temp_domain("colltest", body, registered_domains)
+                        self.assertEqual(sorted(found), ["character", "colltest"])
+                self.assertEqual(sentinel.read_bytes() if sentinel.is_file() else None, contents)
+                self.assertEqual(writes, [])
+
     def test_a_broken_registry_degrades_the_state_cli_instead_of_killing_it(self) -> None:
         """extract-animated-character D8: state.py builds its --profile choices from
         registered_domains() at argparse-construction time, which every subcommand runs. A registry
@@ -155,14 +196,15 @@ class Registry(unittest.TestCase):
                 else:
                     os.environ["IMG2_HOME"] = prior
 
-    def _with_temp_domain(self, stem: str, body: str, action):
-        """Drop a domain module into the package for one assertion, then remove it."""
-        path = Path(domains.__file__).resolve().parent / f"zz_{stem}.py"
-        path.write_text(textwrap.dedent(body) + "\n")
-        try:
-            return action()
-        finally:
-            path.unlink()
+    @staticmethod
+    def _with_temp_domain(stem: str, body: str, action):
+        """Run the in-repo loader against a disposable module directory."""
+        with tempfile.TemporaryDirectory() as tmp:
+            package = Path(tmp)
+            shutil.copyfile(domains._PACKAGE_DIR / "character.py", package / "character.py")
+            (package / f"zz_{stem}.py").write_text(textwrap.dedent(body) + "\n", encoding="utf-8")
+            with mock.patch.object(domains, "_PACKAGE_DIR", package):
+                return action()
 
 
 class UntrustedSources(unittest.TestCase):
@@ -261,7 +303,7 @@ class UntrustedSources(unittest.TestCase):
                 self.assertIsNone(domain_profile("generic"))
         with self.subTest(source="in-repo module"), self.home(None):
             message = self.refusal(lambda: Registry._with_temp_domain(
-                self, "colltest", 'DOMAIN = {"id": "colltest", "specCollection": []}', registered_domains))
+                "colltest", 'DOMAIN = {"id": "colltest", "specCollection": []}', registered_domains))
             self.assertIn("zz_colltest.py", message)
             self.assertIn("specCollection", message)
         # Absent stays valid (the bundled corpus is chosen later), and a usable name is kept verbatim.
@@ -269,6 +311,26 @@ class UntrustedSources(unittest.TestCase):
                                       "fixture"), ({"id": "fixture", "specCollection": " fix ture "}, " fix ture ")):
             with self.subTest(declaration=declaration), self.home(self.VALID, {"fixture": declaration}):
                 self.assertEqual(domain_profile("fixture").get("specCollection"), expected)
+
+    def test_blank_domain_declarations_are_refused_by_both_loaders(self) -> None:
+        where = os.path.join("plugins", "fixture", "domain.json")
+        for registry in (domains, package_domains):
+            for blank in (" ", "\t\r\n", "\u00a0\u2003"):
+                entry = {"id": blank, "specCollection": "fixture"}
+                with self.subTest(loader=registry.__name__, source="plugin", id=blank), \
+                        self.home(self.VALID, {"fixture": entry}):
+                    with self.assertRaises(registry.DomainRegistryError) as ctx:
+                        registry.registered_domains()
+                    self.assertIn(where, str(ctx.exception))
+                    self.assertIn(f"DOMAIN id {blank!r} must be nonblank", str(ctx.exception))
+                    self.assertIsNone(registry.domain_profile("generic"))
+                with self.subTest(loader=registry.__name__, source="module", id=blank), \
+                        self.home(None) as home, mock.patch.object(registry, "_PACKAGE_DIR", home):
+                    (home / "zz_blank.py").write_text(f"DOMAIN = {entry!r}\n", encoding="utf-8")
+                    with self.assertRaises(registry.DomainRegistryError) as ctx:
+                        registry.registered_domains()
+                    self.assertIn("zz_blank.py", str(ctx.exception))
+                    self.assertIn(f"DOMAIN id {blank!r} must be nonblank", str(ctx.exception))
 
     def test_core_profile_ids_are_reserved_for_the_core(self) -> None:
         from textured_profile import BASE_PROFILES
@@ -294,7 +356,7 @@ class UntrustedSources(unittest.TestCase):
                     self.assertIn("zz_reserved.py", str(ctx.exception))
                     self.assertIn(repr(reserved), str(ctx.exception))
             # Do not strip recursively or forbid a harmless procedural prefix.
-            for allowed in ("pointer", "Textured", "textured-pointer", "generic2",
+            for allowed in ("pointer", "Textured", "textured-pointer", "generic2", " fixture ",
                             "procedural-lone", "procedural-procedural-textured"):
                 with self.subTest(mode=registry.__name__, allowed=allowed), \
                         self.home(self.VALID, {"fixture": {"id": allowed}}):
