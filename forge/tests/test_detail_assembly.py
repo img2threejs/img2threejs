@@ -70,6 +70,22 @@ for (const [i, hit] of front.entries()) {
   assert.ok(hit.point.z - rear[rear.length - 1 - i].point.z > 0.5,
     `${hit.object.name}: opposed rays must hit distinct entry surfaces, not a flat disk`);
 }
+
+for (let sample = 0; sample < 8; sample++) {
+  // Rotate the sample pattern off the axes and the radial tessellation seams.
+  const angle = 0.17 + sample * Math.PI / 4;
+  const dx = Math.cos(angle), dy = Math.sin(angle);
+  for (const [side, sign] of [['front', 1], ['rear', -1]]) {
+    const ray = radius => cast(lens, radius * dx, radius * dy, 60 * sign, -sign);
+    // Stop short of the iris edge: test the clear area, not the exact leaf outline.
+    for (const radius of [1.5, 3.5, 5]) {
+      const opaque = ray(radius).filter(hit => !passesLight(material(hit)));
+      assert.deepEqual(names(opaque), [], `${side} clear pupil at radius ${radius}, sector ${sample}`);
+    }
+    assert.ok(ray(10).some(hit => hit.object.name.startsWith('Iris-leaf-') && !passesLight(material(hit))),
+      `${side} ray outside the pupil in sector ${sample} must hit an opaque iris leaf`);
+  }
+}
 """
 
 _RADIO = """
@@ -78,7 +94,7 @@ import parts from './radio-parts.mjs';
 
 const radio = createRadioModel();
 radio.updateMatrixWorld(true);
-const { counts: [columns], pitch: [px, py], bottom, faceZ, edge, backingZ } = parts.grille;
+const { counts: [columns, rows], pitch: [px, py], bottom, faceZ, edge, backingZ } = parts.grille;
 const sheet = 'Champagne sheet with round through-bores';
 const backing = 'Recessed dark woven backing';
 const depthNear = (hit, z, label) =>
@@ -89,8 +105,17 @@ const facingZ = hit => hit.face.normal.clone()
 const front = (x, y) => cast(radio, x, y, faceZ + 10, -1);
 const rear = (x, y) => cast(radio, x, y, backingZ - 0.1, 1);
 
-// Full tiles in even and staggered rows, away from the dial, knob and edge.
-for (const [column, row] of [[8, 5], [12, 24], [29, 37]]) {
+// Keep the original spot checks first. Walk across the field every two rows
+// to sample the width in both stagger phases without raycasting every tile.
+const sites = [[8, 5], [12, 24], [29, 37]];
+const across = [4, 42, 16, 61, 29];
+for (let row = 0; row < rows; row++) {
+  const column = across[Math.floor(row / 2) % across.length];
+  const y = bottom + (row + 0.5) * py;
+  // Use the far-right lane past the tuner only below the dial.
+  sites.push([column === 61 && y >= 0 ? 42 : column, row]);
+}
+for (const [column, row] of sites) {
   const x = (column + 0.5 + (row % 2) / 2 - columns / 2) * px;
   const y = bottom + (row + 0.5) * py;
   const label = `speaker bore at column ${column}, row ${row}`;

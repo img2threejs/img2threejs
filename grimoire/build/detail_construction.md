@@ -32,11 +32,18 @@ admissible input through the existing gates. A manual trace never overrules a re
    follow the sag; a revolved profile would erase it. Sweep piping along the folded edge, leaving
    the buckle and cloth layers distinct. The same choice applies to a plant: sweep the tapering stalk
    but loft a thin blade with asymmetrical curl where it turns away. Don't stamp rigid repeats over it.
+   If a soft subject comes out as thin panels, rebuild it from a local datum: place section loops,
+   e.g. at local y = 0, 0.5 and 1, give each a depth, and let volume and sag change coherently where
+   the image supports it. Keep a fold, seam or contact as a boundary between volumes, not an empty
+   sheet; a truly flat object may stay flat. Show material response by section and finish, not a
+   repeated ripple.
 3. **Join at the interface.** Put each contact and axis in the shell's named frame; carry the child
    pivot, seat depth and clearance into its local frame. Check both sides against the shell datum
    independently, so two parts shifted together still fail. Keep intentional air gaps; rotate joints,
    not unrelated geometry. Use observed stops or state conservative inferred travel, then check at
-   rest, through the move and at both limits (sample more closely where clearance shrinks).
+   rest, through the move and at both limits (sample more closely where clearance shrinks). A joint
+   attached in the locked view can float: confirm contact from a second view or measure the gap in
+   the shell frame. Build a missing rear support only as labelled inference, or report the gap.
 4. **Finish by light and depth.** If an edge breaks the outline, occludes the next part or separates
    under parallax, build it. Use a local bevel or rounded surface to produce a moving edge highlight.
    Match textile and plastic with different roughness and fine normal response, not displaced noise.
@@ -114,7 +121,13 @@ grip = radial_grip(id="timer-dial-grip", parent="timer-dial", material="grip-rub
   advancing toward −Z about +Y. Register the index and detents to that datum. One named cluster has
   no per-tooth joint nodes; all-realized `elementComponentIds` make a repeat descriptive, not new mesh.
 - `stepped_sleeve` takes `bore` as the inner **radius**, like each band's outer radius: halve an
-  inner diameter, so a diameter of 20 gives `bore=10` as here.
+  inner diameter, so a diameter of 20 gives `bore=10` as here. That radius sits at the ring's
+  vertices, with flat facets between. A straight, unobstructed regular n-sided bore passes a
+  centered round gauge only up to diameter `2*bore*cos(pi/n)` before float rounding: 12 segments →
+  19.32 and 64 segments → 19.98, not 20. A 20-unit gauge needs `bore` of about 10.013 at 64 segments;
+  then measure the actual world clearance on the emitted assembly, including seats, offsets and
+  realistic motion. Don't enlarge a part blindly or call it a physical fit. This is for that case,
+  not for arbitrary holes, bevels or scale.
 - Bound the bevel on both rims and at each step. Keep the bore above the emitter clamp; keep valid
   spans, clearances, material webs and grip gaps. The helpers use a minimum feature size of
   `max(1e-4, 0.001 * greatest local physical extent)` in spec units, independent of translation.
@@ -253,6 +266,10 @@ if __name__ == "__main__":
   Keep printed indices flat in albedo (e.g. an original UV-aligned stencil in editable TypeScript).
   Check stroke and gap widths at 1:1 texel scale, then registration and legibility at the render
   footprint. Move the key at fixed intensity: the highlight should move, the print should not.
+  Crop one recognizable fine feature, such as an engraved line, beside the reference at the same
+  display scale, then relight: relief changes shading, while reflectance or a stamped highlight
+  stays put. If it vanishes, cut it as relief or keep it as deliberate print. Preserve high
+  contrast where the input shows it.
 - Link each authored feature back to an intake crop (or mark it inferred/designed) and its real spec or
   source realization. Use the existing strict validator, authorized build pass and review commands;
   never mark a pass from the authoring data. Where a local Three project already exists, preview the
@@ -280,7 +297,8 @@ if __name__ == "__main__":
 - A shoulder that reads too flat in clay and in side view points to section depth, not roughness.
   Change one local station depth in the authoring source; rebuild, measure that section and
   recapture without changing camera, scale or exposure. Adjacent seat bounds, material and joint
-  IDs should stay put. If only the grazing highlight is wrong, adjust the finish instead.
+  IDs should stay put. If only the grazing highlight is wrong, adjust the finish instead. If tuning
+  a detail shifts the locked-view projection or breaks a verified connection, revert it.
   Deliver the editable spec and TS refinements with a rebuild command and the evidence you read
   back. Label inferred depth, rear and pose; don't promise unmeasured motion or performance.
   If essential evidence is missing or the correction limit is reached, report the limit rather

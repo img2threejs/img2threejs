@@ -328,6 +328,58 @@ class DetailGuidanceTest(unittest.TestCase):
         chamfer = self.example_arguments()["stepped_sleeve"]["chamfer"]
         self.assertGreater(spacing, chamfer / 100, "The example offset must visibly distort the chamfer")
 
+    def test_faceted_bore_clearance_is_checked_against_the_sleeve_ring(self) -> None:
+        timer = self.guide_section("Author a kitchen timer")
+        self.assertIn("`2*bore*cos(pi/n)`", timer, "State the centered-gauge limit of an n-sided bore")
+        for term in ("vertices", "emitted assembly", "seats", "offsets", "motion", "blindly",
+                     "physical fit", "float rounding", "not for arbitrary holes, bevels or scale"):
+            with self.subTest(term=term):
+                self.assertIn(term, timer)
+        section = self.example_arguments()["stepped_sleeve"]
+
+        def gauge_diameter(bore: float, segments: int) -> float:
+            # Revolve the sleeve's own narrowest points as a lathe does, then take the nearest
+            # midpoint of each adjacent vertex pair: the widest centered circle that clears every flat.
+            ring = stepped_sleeve(**{**section, "bore": bore, "segments": segments})
+            inner = min(radius for radius, _ in ring["points"])
+            angles = [2 * math.pi * i / ring["segments"] for i in range(ring["segments"] + 1)]
+            vertices = [(inner * math.sin(a), inner * math.cos(a)) for a in angles]
+            return 2 * min(math.hypot((ax + bx) / 2, (az + bz) / 2)
+                           for (ax, az), (bx, bz) in zip(vertices, vertices[1:]))
+
+        cases = re.findall(r"(\d+) segments (?:→|->) (\d+(?:\.\d+)?)", timer)
+        self.assertEqual({int(n) for n, _ in cases}, {12, 64}, "Work 12 versus 64 segments")
+        for segments, stated in cases:
+            measured = gauge_diameter(section["bore"], int(segments))
+            with self.subTest(segments=segments):
+                self.assertAlmostEqual(float(stated), measured, delta=0.005)
+                self.assertLess(measured, 2 * section["bore"], "Facets clear less than the nominal diameter")
+        fix = re.search(r"needs `bore` of about (\d+(?:\.\d+)?) at 64 segments", timer)
+        self.assertIsNotNone(fix, "Size the bore for the gauge rather than enlarging it blindly")
+        self.assertGreaterEqual(gauge_diameter(float(fix[1]), 64), 2 * section["bore"])
+        self.assertLess(float(fix[1]) - section["bore"], 0.02, "Enlarge by the facet loss, not a guess")
+
+    def test_one_view_repairs_use_a_local_section_another_view_a_crop_and_relight(self) -> None:
+        sections = self.guide_section("Design the sections")
+        volume = sections.split("2. **Build the simplest section", 1)[1].split("3. **Join", 1)[0]
+        for term in ("thin panels", "local datum", "section loops", "sag", "fold", "seam", "contact",
+                     "not an empty sheet", "flat object", "material response", "repeated ripple"):
+            with self.subTest(term=term):
+                self.assertIn(term, volume)
+        stations = re.search(r"local y = ([\d.]+), ([\d.]+) and ([\d.]+)", volume)
+        self.assertIsNotNone(stations, "Give the section loops concrete local coordinates")
+        heights = [float(h) for h in stations.groups()]
+        self.assertEqual(heights, sorted(set(heights)))
+        join = sections.split("3. **Join", 1)[1].split("4. **Finish", 1)[0]
+        for term in ("locked view", "second view", "gap", "shell frame", "rear support", "inference"):
+            with self.subTest(term=term):
+                self.assertIn(term, join)
+        finish = self.guide_section("Build the finish")
+        for term in ("fine feature", "same display scale", "relief", "reflectance", "stamped",
+                     "high contrast", "revert", "locked-view projection", "verified connection"):
+            with self.subTest(term=term):
+                self.assertIn(term, finish)
+
     def test_eos_m6_mention_links_optional_pinned_provenance(self) -> None:
         paragraph = next((p for p in GUIDE.read_text(encoding="utf-8").split("\n\n") if "EOS M6" in p), "")
         link = re.search(r"\]\((https://github\.com/img2threejs/img2threejs-showcase/blob/([0-9a-f]+)"
