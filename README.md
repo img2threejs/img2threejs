@@ -42,8 +42,8 @@ Ask your agent for editable, procedural Three.js and it builds a code-only model
 
 > **Textured path.** Requires a Tripo MCP account (paid per generation), a bpy runtime from
 > `img2 provision` (`IMG2_CHARACTER_BPY_PYTHON` / `IMG2_BLENDER_PYTHON`), and user attestation for
-> review by the named host model (`model:<id>`, not Jev). See [docs/TEXTURED.md](docs/TEXTURED.md). The gallery below shows
-> reference images reconstructed in code as animation-ready Three.js models, running live in the browser.
+> review by the named host model (`model:<id>`, not Jev). See [docs/TEXTURED.md](docs/TEXTURED.md).
+> The gallery includes Three.js models reconstructed in code and other demos that use imported assets.
 
 ### [→ Open the Live Demo Gallery](https://img2threejs.io/) · [Playground](https://playground.img2threejs.io/) <sub>(sign-in required)</sub>
 
@@ -206,9 +206,9 @@ The agent validates the image, writes an assessment and spec, generates the fact
 
 ### 5. Audit and maintain the installation
 
-The skill's `doctor` report shows each agent's link, and the harness audit checks registered plugins. Neither proves visual likeness or animation quality, which require the reconstruction's render and domain gates. A plugin update check exits 1 when an update is pending, not only on errors, and local `--link` checkouts are live and are not fetched by update. The commands are in [`docs/INSTALL.md` §4](docs/INSTALL.md#4-update-an-existing-install).
+The [base skill’s `doctor` report](docs/INSTALL.md#4-update-an-existing-install) shows which agents link to the skill. The [harness checks](https://github.com/img2threejs/img2#troubleshooting) cover registered plugins and their runtimes. Assess visual likeness and animation quality with rendered comparisons and the relevant domain checks.
 
-Symptoms and fixes are in [`docs/INSTALL.md` §6](docs/INSTALL.md#6-when-something-is-off). For plugin audit exit codes and replacement behaviour, see the [img2 README](https://github.com/img2threejs/img2#refs-replacement-and-common-refusals).
+A [plugin update check](docs/INSTALL.md#4-update-an-existing-install) can exit 1 when an update is pending. Local `--link` checkouts are live and update leaves them in place. See [installation troubleshooting](docs/INSTALL.md#6-when-something-is-off) and [plugin replacement rules](https://github.com/img2threejs/img2#refs-replacement-and-common-refusals).
 
 ### Driving it harder
 
@@ -265,7 +265,7 @@ The executable reference for every script flag is [`grimoire/scripts.md`](grimoi
 Most image-to-3D agent loops burn tokens by asking the model to do mechanical work — re-reading the whole model every pass, scoring pixels, validating JSON by hand, re-running steps it already did. img2threejs pushes all of that into deterministic scripts and spends model tokens only where judgment is actually required.
 
 - **Scripts enforce, the model judges.** The Python scripts handle validation, gating, spec authoring, PBR extraction, comparison-sheet packaging, and pipeline state. They never score visuals. The model's tokens go to one thing: looking at a single side-by-side sheet and deciding pass or fail.
-- **Zero dependencies, zero install churn.** Every script is pure Python 3.10+ standard library. No pip, no PIL, no numpy, no Playwright. PNG read/write is done with `struct` and `zlib`. Nothing to install means nothing to debug in-context.
+- **Standard-library validation.** The core Python validation helpers use the Python 3.10+ standard library. The installer, rendering tools and optional workflows have their own [requirements](docs/INSTALL.md).
 - **Pass-gated generation.** The code generator emits only the currently unlocked build pass. The model does not regenerate or re-read the entire model on every iteration — each step is small and scoped.
 - **Fail fast, before codegen.** A strict-quality gate blocks shallow specs before a single line of Three.js is generated, so you never spend tokens rendering a model that was underspecified from the start.
 - **One image per review.** Each pass is judged from exactly one packaged comparison sheet (reference beside render), not a scattering of screenshots.
