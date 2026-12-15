@@ -52,21 +52,17 @@ A plain request keeps the existing default. That is a textured GLB when an image
 
 **What you can change on your own object**
 
-- Choose how each part is built, such as a turned profile, a cut outline, a repeat or a loft.
-- See real holes and joins under Clay or a moving light, so painted-on detail shows itself.
-- Change one parameter and recheck the result from other views.
-- Measure a tricky section in your own local Blender and carry it into Three.js with the [optional Blender step](grimoire/build/detail_construction.md#optional-blender-shape-bench-evaluate-and-transfer-a-section). Sides the photo cannot show stay labelled inferred.
+- Give each part its own profile and cut. Check real openings under changing light.
+- Change one value and recheck other views. A tricky section can use the [optional local Blender step](grimoire/build/detail_construction.md#optional-blender-shape-bench-evaluate-and-transfer-a-section).
 
 **Worked examples you can run now**
 
-The [construction studies](grimoire/build/studies/README.md) are authored lens and radio models, not automated reconstructions. They run from a disposable local copy.
+The [construction studies](grimoire/build/studies/README.md) are authored models, not automated reconstructions. Run them from a disposable local copy.
 
-- Regenerate the lens grip from 48 to 72 ribs with `--grip-count 72`. Only the ribs change, so a design tweak is one number.
-- Regenerate the radio knob from 40 to 28 flutes with `--flutes 28`. The cabinet and grille stay put.
-- Turn the tuner and its pointer moves with it, so you can check a part moves on its own origin.
-- Inspect the grille's 2,268 modeled openings with a moving light, then settle any doubt with the [ray probe](grimoire/build/detail_construction.md#when-a-real-opening-looks-filled).
+- `--grip-count 72` takes the lens grip from 48 to 72 ribs.
+- `--flutes 28` takes the radio tuner knob from 40 to 28 flutes.
 
-One photo still cannot show the back or the inside, so the agent reports those as inferred. The Blender step needs a Blender you already trust and is optional.
+Each script uses its count for that one repeated feature only, so other parts keep their numbers. Turn the tuner and its pointer follows. Inspect the 2,268 modeled grille openings in Clay under a moving light, then settle doubts with the [ray probe](grimoire/build/detail_construction.md#when-a-real-opening-looks-filled).
 
 ## Try it with one photo
 
@@ -145,12 +141,11 @@ One photo cannot show the back or the inside. Treat those as inferred or unknown
 
 > **Textured path.** Requires a Tripo MCP account (paid per generation), a bpy runtime from
 > `img2 provision` (`IMG2_CHARACTER_BPY_PYTHON` / `IMG2_BLENDER_PYTHON`), and user attestation for
-> review by the named host model (`model:<id>`, not Jev). See [docs/TEXTURED.md](docs/TEXTURED.md). The gallery below shows
-> **procedural** opt-in: reference images reconstructed in code as animation-ready Three.js models, running live in the browser.
+> review by the named host model (`model:<id>`, not Jev). See [docs/TEXTURED.md](docs/TEXTURED.md).
 
 ### [→ Open the Live Demo Gallery](https://img2threejs.io/)
 
-Every model in this gallery is generated code running in your browser. Each demo links its source, so you can check what else it loads.
+The gallery runs Three.js projects live in your browser. Each demo links its source, so you can check how it was built and what it loads.
 
 > Rebuild this kitchen timer in editable procedural Three.js, no mesh providers. Make the dial
 > turn in its seat; model the real openings, rim bevels and grip, and keep the index printed flat.
@@ -163,7 +158,7 @@ and the [construction studies](grimoire/build/studies/README.md) for runnable ex
 
 ## Live demos
 
-Reconstructions built entirely from primitives, procedural shaders, and generated geometry. Open any model to orbit it, inspect its reference, and read the generated source.
+These projects use different techniques and may also load assets. Open a model to orbit it, inspect any reference it shows, and read its source.
 
 <!-- showcase:start -->
 | Demo | Subject | Built with | View | Source |
@@ -229,7 +224,11 @@ npx --yes img2threejs@latest install   # links the skill into every agent it fin
 npx --yes img2threejs@latest doctor    # one line per agent: "managed" means installed
 ```
 
-`@latest` installs the latest GitHub release. If that is not a stable three-part `vX.Y.Z` tag, or it lacks a change you need, add `--ref` with a confirmed `vX.Y.Z` tag or the full 40-character SHA that carries the change. Branches and short SHAs are refused.
+`@latest` only selects which npm CLI runs. Without `--ref`, `install` and `update` follow GitHub's latest release redirect and reject a tag that is not a three-part `vX.Y.Z`. They do not search older tags for a stable one.
+
+If you see `latest release lookup returned HTTP`, or the release lacks a change you need, confirm a `vX.Y.Z` tag or full 40-character lowercase commit SHA that contains the change. Run `npx --yes img2threejs@latest install --ref <tag-or-sha>`. To pin just one agent, add `--host <agent>`. Without `--host`, `install` and `update` change every detected agent. Branches and short SHAs are refused.
+
+`doctor` is read-only. Run it before pinning, because `install --ref` can move an agent back to an older version (`update --ref` refuses that). Run it again afterwards to confirm the result.
 
 **Hermes users**, also link the skill into your profile (the installer only writes `~/.hermes/skills/`):
 
