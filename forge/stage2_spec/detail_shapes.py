@@ -78,9 +78,15 @@ def stepped_sleeve(
 ) -> dict[str, Any]:
     """Return a closed +Y lathe section with chamfered rims and shoulders.
 
-    Each of 1–24 bands is (axial length, outer radius). Use 12–128 segments,
-    keep the bore above 0.0001, and leave straight wall after both edge trims.
+    Each of 1–24 bands is (axial length, outer radius). The bore is a radius
+    in local spec units: use half the measured inner diameter (for example,
+    an inner diameter of 4.5 means bore=2.25). Use 12–128 segments, keep the
+    bore above 0.0001, and leave straight wall after both edge trims.
     The repeated section endpoint lies on a straight outer wall.
+
+    Author the section near local zero and translate the part for placement
+    so a large axial offset does not round away small features in float32
+    vertex coordinates.
     """
     start = _number(y0, "y0")
     bore = _positive(bore, "bore")

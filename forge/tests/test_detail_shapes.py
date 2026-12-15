@@ -51,6 +51,25 @@ class DetailShapesTest(unittest.TestCase):
         self.assertEqual(at_height(reversed_step["points"], 2 - 0.0625), [2, 4.9375])
         self.assertEqual(at_height(reversed_step["points"], 2 + 0.0625), [2, 4.0625])
 
+    def test_sleeve_measured_inner_diameter_preserves_outer_stations(self) -> None:
+        for diameter in (3.0, 4.5):
+            with self.subTest(diameter=diameter):
+                points = stepped_sleeve(
+                    y0=-3, bands=[(3, 6), (4, 7)], bore=diameter / 2, chamfer=0.25,
+                )["points"]
+                for height, outer_radius in ((-1, 6), (2, 7)):
+                    inner, outer = at_height(points, height)
+                    self.assertEqual(2 * inner, diameter)
+                    self.assertEqual(outer, outer_radius)
+
+    def test_sleeve_near_local_zero_preserves_small_bevels_in_float32(self) -> None:
+        points = stepped_sleeve(y0=0, bands=[(2, 4)], bore=2, chamfer=0.01)["points"]
+        point32 = struct.Struct("ff")
+        rounded = [point32.unpack(point32.pack(*point)) for point in points]
+        inner, outer = at_height(rounded, 0.005)
+        self.assertAlmostEqual(inner, 2.005, places=6)
+        self.assertAlmostEqual(outer, 3.995, places=6)
+
     def test_sleeve_rejects_bad_edges_tiny_webs_and_erased_bevels(self):
         args = dict(y0=0, bands=[(2, 4), (3, 5)], bore=2, chamfer=0.125)
         self.assert_invalid(stepped_sleeve, args, [
