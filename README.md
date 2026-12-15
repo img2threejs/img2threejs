@@ -106,7 +106,7 @@ for path in (home, pathlib.Path(os.environ.get("IMG2_HARNESS_DIR") or home / "ha
 PY
 ```
 
-Anything else stops the run until you report it: invalid selectors, an existing damaged, partial, ambiguous or unreadable setup, a dangling link, a relative path, or any other error. Do not repair, install or authorize anything to get past it. A domain you ask for by name, such as `--profile procedural-cs2`, is refused until its plugin is installed; do not swap in generic.
+Anything else stops the run until you report it: invalid selectors, an existing damaged, partial, ambiguous or unreadable setup, a dangling link, a relative path, or any other error. Do not repair, install or authorize anything to get past it. The static character profile `procedural-character` is built-in and needs no plugin. A plugin domain such as `procedural-animated-character` or `--profile procedural-cs2` is refused until its plugin is installed. Do not swap in generic.
 
 Start the run:
 

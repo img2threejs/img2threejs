@@ -24,10 +24,12 @@ if __package__:
     from . import test_detail_construction_runtime as runtime
     from . import test_detail_search as search_tests
     from .showcase_test_support import showcase_root
+    from .test_detail_entry import tiny_png
 else:
     import test_detail_construction_runtime as runtime
     import test_detail_search as search_tests
     from showcase_test_support import showcase_root
+    from test_detail_entry import tiny_png
 
 FENCE = re.compile(r"^```(?:sh|bash)\n(.*?)^```$", re.MULTILINE | re.DOTALL)
 PREFLIGHT = "python3 forge/preflight.py\n```\n"
@@ -366,6 +368,39 @@ class EntryGuidanceTest(unittest.TestCase):
         for term in ("exit 3", "real stop", "report"):
             with self.subTest(term=term):
                 self.assertIn(term, stop[0])
+
+    def test_readme_names_the_built_in_character_apart_from_plugin_domains_the_cli_refuses(self) -> None:
+        start = re.search(r"^## Try it with one photo\n(.*?)(?=^## )", (ROOT / "README.md").read_text(encoding="utf-8"),
+                          re.MULTILINE | re.DOTALL)[1]
+
+        def named(word: str) -> set[str]:
+            return {name for s in sentences(start) if word in s
+                    for name in re.findall(r"`(?:--profile )?(procedural-[\w-]+)`", s)}
+
+        built_in, refused = named("built-in"), named("refused")
+        self.assertIn("procedural-character", built_in)
+        self.assertLessEqual({"procedural-animated-character", "procedural-cs2"}, refused)
+        self.assertFalse(built_in & refused, "one profile cannot be both")
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        home = Home(Path(scratch.name).resolve(), home_env=True, harness_env=True)
+        pinned_empty_selection(home, [])  # no plugin installed or selected
+        self.assertEqual(home.preflight().returncode, 0)
+        image = tiny_png(home.root / "photo.png")
+        for profile in sorted(built_in | refused):
+            with self.subTest(profile=profile):
+                state = home.root / profile / "state.json"
+                result = home.run(sys.executable, "-B", ROOT / "forge" / "state.py", "init", "--reference", image,
+                                  "--profile", profile, "--state", state)
+                if profile in refused:
+                    self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                    self.assertFalse(state.parent.exists(), "a refused profile writes no state")
+                    continue
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                stored = json.loads(state.read_text(encoding="utf-8"))
+                self.assertEqual(stored["profile"], profile.removeprefix("procedural-"))
+                self.assertLessEqual({"character-contract-read", "character-landmarks"},
+                                     {row["id"] for row in stored["checklist"]})
 
     def test_the_one_photo_changelog_entry_tells_new_scripts_from_unchanged_ones(self) -> None:
         changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
