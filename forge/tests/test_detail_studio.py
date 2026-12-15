@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import subprocess
 import tempfile
 import unittest
+from html.parser import HTMLParser
 from pathlib import Path
 
 if __package__:
@@ -16,6 +18,33 @@ else:
 
 STUDIES = Path(__file__).resolve().parents[2] / "grimoire/build/studies"
 ADAPTER = STUDIES / "geometry.mjs"
+# Startup failures are written to #status, which renders inside these containers.
+STATUS_PATH = ("main", "#stage", "#status")
+HIDDEN = re.compile(r"display\s*:\s*none|visibility\s*:\s*hidden")
+
+
+class StartupMarkup(HTMLParser):
+    """Collect the viewer's load-failure handler and the page stylesheet."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.viewer_onerror = ""
+        self.style = ""
+        self._in_style = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        found = dict(attrs)
+        if tag == "script" and found.get("src") == "./viewer.mjs":
+            self.viewer_onerror = found.get("onerror") or ""
+        self._in_style = tag == "style"
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "style":
+            self._in_style = False
+
+    def handle_data(self, data: str) -> None:
+        if self._in_style:
+            self.style += data
 
 
 def ellipse(cx: float, cy: float, rx: float, ry: float) -> list[list[float]]:
@@ -208,6 +237,10 @@ const roll = () => {
 };
 const near = (actual, expected) => actual.forEach((value, i) => assert.ok(
   Math.abs(value - expected[i]) < 1e-6, `element ${i}: ${value} != ${expected[i]}`));
+test('a successful start hides the status line', () => {
+  assert.equal(element('#status').hidden, true);
+});
+
 const parts = () => Object.fromEntries(viewer.model.children.map(part => [part.name, part]));
 const looks = () => Object.fromEntries(Object.entries(parts()).map(([name, part]) => [name, part.material]));
 
@@ -314,3 +347,13 @@ class DetailStudioTest(unittest.TestCase):
             "radio.mjs": STAND_IN,
             "probe.mjs": VIEWER_PROBE,
         })
+
+    def test_clean_capture_keeps_startup_failures_visible(self) -> None:
+        page = StartupMarkup()
+        page.feed((STUDIES / "index.html").read_text(encoding="utf-8"))
+        self.assertRegex(page.viewer_onerror, r"querySelector\('#status'\)\.textContent\s*=\s*'[^']+'")
+        for selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", page.style):
+            for selector in selectors.split(","):
+                words = selector.split()
+                if words[:1] == [".clean"] and words[-1] in STATUS_PATH:
+                    self.assertNotRegex(body, HIDDEN, f"{selector.strip()} hides startup failures in clean captures")
