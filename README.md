@@ -4,9 +4,11 @@
 
 # img2threejs
 
-**Turn a reference image into an editable procedural Three.js model, or a textured GLB.**
+**Turn one photo into a Three.js model you can edit part by part.**
 
-Ask for procedural or editable code and your agent builds the object part by part from one image, with no mesh provider: [try it with one photo](#try-it-with-one-photo). A plain request keeps the existing default: textured when an image-to-3D generator is configured (the generator makes the mesh and PBR textures, Blender cleans and renders it, the host model reviews likeness), procedural code otherwise. A configured generator is not permission for a paid call. Jev is optional; choose a path explicitly with `--profile`.
+Ask for procedural or editable code and your agent builds the object from one photo with local tools and no mesh provider. It shows real close-ups and labels what it inferred. Jev is optional, and `--profile` picks the path explicitly. [Try it with one photo](#try-it-with-one-photo).
+
+A plain request keeps the existing default. That is a textured GLB when an image-to-3D generator is configured (the generator makes the mesh and PBR textures, Blender cleans and renders it, the host model reviews likeness), and procedural code otherwise. A configured generator is not permission for a paid call.
 
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Version](https://img.shields.io/badge/version-2.0.1-green.svg)](CHANGELOG.md)
@@ -39,6 +41,32 @@ Ask for procedural or editable code and your agent builds the object part by par
 </table>
 
 </div>
+
+<p align="center">
+  <a href="https://github.com/img2threejs/img2threejs-showcase/blob/8f79d4fe6bfe1af02e44bff94e25b62f629b6111/src/eos-m6-lens-studio/README.md"><img src="https://raw.githubusercontent.com/img2threejs/img2threejs-showcase/8f79d4fe6bfe1af02e44bff94e25b62f629b6111/public/references/eos-m6-lens-studio.webp" width="600" alt="Studio render of an EOS M6 camera body and lens, built in Three.js from measured surfaces and procedural parts"></a>
+</p>
+
+<p align="center">
+  <em>The EOS M6 lens studio is a hand-built benchmark that combines measured surfaces with procedural parts. It shows the craft the <a href="grimoire/build/detail_construction.md">construction guide</a> teaches. It is not a one-photo automatic result, and nothing here depends on the gallery at run time.</em>
+</p>
+
+**What you can change on your own object**
+
+- Choose how each part is built, such as a turned profile, a cut outline, a repeat or a loft.
+- See real holes and joins under Clay or a moving light, so painted-on detail shows itself.
+- Change one parameter and recheck the result from other views.
+- Measure a tricky section in your own local Blender and carry it into Three.js with the [optional Blender step](grimoire/build/detail_construction.md#optional-blender-shape-bench-evaluate-and-transfer-a-section). Sides the photo cannot show stay labelled inferred.
+
+**Worked examples you can run now**
+
+The [construction studies](grimoire/build/studies/README.md) are authored lens and radio models, not automated reconstructions. They run from a disposable local copy.
+
+- Regenerate the lens grip from 48 to 72 ribs with `--grip-count 72`. Only the ribs change, so a design tweak is one number.
+- Regenerate the radio knob from 40 to 28 flutes with `--flutes 28`. The cabinet and grille stay put.
+- Turn the tuner and its pointer moves with it, so you can check a part moves on its own origin.
+- Inspect the grille's 2,268 modeled openings with a moving light, then settle any doubt with the [ray probe](grimoire/build/detail_construction.md#when-a-real-opening-looks-filled).
+
+One photo still cannot show the back or the inside, so the agent reports those as inferred. The Blender step needs a Blender you already trust and is optional.
 
 ## Try it with one photo
 
@@ -122,17 +150,14 @@ One photo cannot show the back or the inside. Treat those as inferred or unknown
 
 ### [→ Open the Live Demo Gallery](https://img2threejs.io/)
 
-Every model in this gallery is procedural: generated code, running in your browser, no mesh files.
+Every model in this gallery is generated code running in your browser. Each demo links its source, so you can check what else it loads.
 
 > Rebuild this kitchen timer in editable procedural Three.js, no mesh providers. Make the dial
 > turn in its seat; model the real openings, rim bevels and grip, and keep the index printed flat.
 > Show close-ups and tell me which details were inferred.
 
-See [close-up detail construction](grimoire/build/detail_construction.md) for the authoring methods.
-To try them on something runnable first, open the
-[construction studies](grimoire/build/studies/README.md): a lens and a pocket radio in editable
-Three.js, with a part count to change, a moving part and a movable key light. They are authored
-worked examples, not automated reconstructions or photo matches.
+See [close-up detail construction](grimoire/build/detail_construction.md) for the authoring methods
+and the [construction studies](grimoire/build/studies/README.md) for runnable examples.
 
 ---
 
@@ -203,6 +228,8 @@ Needs **Node.js ≥ 18, Git and Python ≥ 3.10**, and one of Claude Code, Codex
 npx --yes img2threejs@latest install   # links the skill into every agent it finds
 npx --yes img2threejs@latest doctor    # one line per agent: "managed" means installed
 ```
+
+`@latest` installs the latest GitHub release. If that is not a stable three-part `vX.Y.Z` tag, or it lacks a change you need, add `--ref` with a confirmed `vX.Y.Z` tag or the full 40-character SHA that carries the change. Branches and short SHAs are refused.
 
 **Hermes users**, also link the skill into your profile (the installer only writes `~/.hermes/skills/`):
 
