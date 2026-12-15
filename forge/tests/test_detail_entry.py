@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import re
@@ -39,6 +40,14 @@ ALLOWED_COMMANDS = (
 
 def prose(text: str) -> str:
     return " ".join(text.split())
+
+
+def skill_words() -> int:
+    """Count SKILL.md exactly as the CI budget script does."""
+    spec = importlib.util.spec_from_file_location("skill_budget", ROOT / "scripts" / "ci" / "skill_budget.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.word_count(str(SKILL))
 
 
 def readme_section(heading: str) -> str:
@@ -84,6 +93,21 @@ class EntryLeadTest(unittest.TestCase):
         self.assertLess(description.index("procedural"), description.index("textured"))
         title = re.search(r"^# .+$", self.entry(), re.MULTILINE)[0]
         self.assertIn("procedural", title.lower())
+
+    def test_first_paragraph_is_safe_when_read_alone(self) -> None:
+        lead = prose(self.lead_paragraph()).lower()
+        for term in ("resume", "existing", "new standalone", "authorized image"):
+            with self.subTest(term=term):
+                self.assertIn(term, lead)
+        before_init, init, _ = lead.partition("state.py init")
+        if init:  # a lead that runs setup itself must rule out a restart and look first
+            for term in ("resume", "look at the image"):
+                with self.subTest(before_init=term):
+                    self.assertIn(term, before_init)
+
+    def test_router_stays_within_the_pre_entry_word_budget(self) -> None:
+        # 4,445 words was the router's size before this entry work; the CI ceiling is looser.
+        self.assertLessEqual(skill_words(), 4445)
 
     def test_construction_is_chosen_per_part_without_waiting_for_jargon(self) -> None:
         paragraph = self.construction_paragraph()
