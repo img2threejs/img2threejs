@@ -6,7 +6,7 @@
 
 **Turn one photo into a Three.js model you can edit part by part.**
 
-Ask for procedural or editable code and your agent builds the object from one photo with local tools and no mesh provider. It shows real close-ups and labels what it inferred. Jev is optional, and `--profile` picks the path explicitly. [Try it with one photo](#try-it-with-one-photo).
+Ask for procedural or editable code and your agent builds the object from one photo with local tools and no mesh provider. It checks how the visible parts join, how fine detail responds to changing light and which parts the photo leaves uncertain. It shows real close-ups and labels what it inferred, and a run may end with open questions instead of a finished model. Jev is optional, and `--profile` picks the path explicitly. [Try it with one photo](#try-it-with-one-photo).
 
 A plain request keeps the existing default. That is a textured GLB when an image-to-3D generator is configured (the generator makes the mesh and PBR textures, Blender cleans and renders it, the host model reviews likeness), and procedural code otherwise. A configured generator is not permission for a paid call.
 
@@ -62,7 +62,7 @@ The [construction studies](grimoire/build/studies/README.md) are authored models
 - `--grip-count 72` takes the lens grip from 48 to 72 ribs.
 - `--flutes 28` takes the radio tuner knob from 40 to 28 flutes.
 
-Each script uses its count for that one repeated feature only, so other parts keep their numbers. Turn the tuner and its pointer follows. Inspect the 2,268 modeled grille openings in Clay under a moving light, then settle doubts with the [ray probe](grimoire/build/detail_construction.md#when-a-real-opening-looks-filled).
+The grip edit changes the ribs on the lens grip and nothing else. The flute edit rebuilds the tuner knob's wall and face surfaces to match the new count, along with its flute inserts, while the cabinet, grille and dial stay as they were. Turn the tuner and its pointer follows. The grille's punched metal sheet has 2,268 modeled bores, and installed trim covers some of them. Inspect the openings you can see in Clay under a moving light, then settle doubts with the [ray probe](grimoire/build/detail_construction.md#when-a-real-opening-looks-filled).
 
 ## Try it with one photo
 

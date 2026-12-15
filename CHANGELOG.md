@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Guide explicit procedural object requests through [close-up detail construction](grimoire/build/detail_construction.md):
   stepped hollow rims, asymmetric plates with real cutouts, and phased radial details in editable code.
   Document how to check fit, print and material response without changing existing gates.
+  Let local search find a stepped sleeve, a plate with cutouts or radial grip details from English
+  or Vietnamese questions.
 - Read that guide during the detail inventory when the object itself shows a turned shoulder,
   aperture, parting gap, changing bevel or repeated grip, not only when close-ups are requested.
   Explain in the [construction studies](grimoire/build/studies/README.md) what to change and what
