@@ -51,7 +51,7 @@ An agent is found when its folder exists: `~/.claude`, `~/.codex`, `~/.config/op
 
 If `install` exits non-zero, for instance when it cannot resolve the latest release, `doctor` does
 not run. Stop there, do not assume `managed`, and add no profile link. The
-[README Quick start](../README.md#quick-start) shows the explicit pinned install.
+[pinned release steps](#install-a-pinned-release) show the explicit pinned install.
 
 **Hermes profiles.** The built-in default profile is `~/.hermes` itself. Once `doctor` shows
 `managed` for `hermes`, it already uses the shared `~/.hermes/skills/img2threejs`. Add nothing and
@@ -83,6 +83,28 @@ put a stray link *inside* the skill checkout. `doctor` checks only the shared li
 a profile link. Without the link a named profile reports "Unknown skill". The paths assume the
 standard `~/.hermes` layout.
 
+### Install a pinned release
+
+The latest release may predate the one-photo procedural path, so pin a tag or commit that contains it. To pin an unreleased feature, check that the commit includes it. Replace the placeholder on the first line, and replace `codex` with your agent (`claude`, `codex`, `opencode` or `hermes`) in the install command.
+
+```sh
+REF="REPLACE-WITH-A-TAG-OR-40-CHARACTER-SHA" &&
+npx --yes img2threejs@latest doctor &&
+npx --yes img2threejs@latest install --host codex --ref "$REF" &&
+npx --yes img2threejs@latest doctor
+```
+
+- `@latest` only picks which installer runs. Without `--ref`, install and update follow GitHub's latest release, which must be a plain `vX.Y.Z` tag.
+- `--ref` takes a release or prerelease tag (`vX.Y.Z` or `vX.Y.Z-beta.N`) or a full 40-character lowercase commit SHA. Branches and short SHAs are refused.
+- Without `--host`, install and update change every detected agent.
+- `doctor` only reads. Run it before and after, since `install --ref` can move an agent to an older version. `update --ref` refuses a lower skill version but accepts an older commit at the same version.
+
+Stop if installation fails. Check that `doctor` shows `managed` for the agent you selected.
+
+For Hermes, the default profile already uses the shared link once `doctor` shows `managed`, so it needs nothing more. An existing named profile also needs [the extra link from the Hermes step](#1-install-the-skill), made with its actual ID before you restart. `doctor` checks only the shared location, so it does not report that link. The linked command already double-quotes its `$HOME/` paths.
+
+Then restart your agent. The rest of this guide covers plugins, troubleshooting and the [update procedure](#4-update-an-existing-install).
+
 ## 2. Restart your agent and try it
 
 Restart the agent (or start a new session) so it loads the skill. Then, with an image in your
@@ -94,6 +116,78 @@ project:
 | Codex, OpenCode, Hermes | `Use the img2threejs skill to rebuild the object in ./reference.png as a procedural Three.js model.` |
 
 A base-skill link is not the default complete installation. Complete §3 before routing.
+
+### Run the first steps yourself
+
+The [one-prompt start](../README.md#try-it-with-one-photo) is enough for most readers. A standalone, explicit generic run can work without plugins, while the full installation and any plugin domain you request remain separate, as [§3](#3-required-plugins-and-runtime-preflight) describes.
+
+The example uses Claude Code's installed path. For a ZIP or checkout, replace the value of `SKILL` below with the full path to the folder containing `SKILL.md`.
+
+The agent runs these steps for you. To take the first ones yourself, set three full paths:
+
+```sh
+export SKILL="$HOME/.claude/skills/img2threejs"       # your pinned img2threejs checkout
+export REFERENCE_IMAGE="$HOME/Pictures/red block.png" # the photo
+export RUN_DIR="$HOME/red block run"                  # a new folder outside the checkout
+```
+
+Check optional plugin readiness, which is separate from this run, and note its exit code:
+
+```sh
+python3 -B "$SKILL/forge/preflight.py"
+```
+
+Exit 0 covers only the plugin domains you selected. With none selected it prints the same rows even over a corrupt unused registry, so it never means a healthy installation or permission for an unselected domain, and an empty selection alone is not an error. Even on 0, stop and report known or signaled damage, a partial or ambiguous setup or any other error. Otherwise carry on, because a new, explicit standalone `procedural-generic` request works with an empty selection.
+
+Exit 1 is what you get without plugins. It lists `blocked` rows, but a damaged setup prints the same rows, so exit 1 alone settles nothing. It does not stop a new generic procedural run, which can go on without repair only if this read-only check exits 0 because neither `$IMG2_HOME` (default `~/.img2`) nor `$IMG2_HARNESS_DIR` (default `$IMG2_HOME/harness`) exists:
+
+```sh
+python3 - <<'PY'
+import os, pathlib
+home = pathlib.Path(os.environ.get("IMG2_HOME") or pathlib.Path.home() / ".img2")
+for path in (home, pathlib.Path(os.environ.get("IMG2_HARNESS_DIR") or home / "harness")):
+    if not path.is_absolute():
+        raise SystemExit(path)
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        if path.parent != home:
+            path.parent.resolve(strict=True)
+    else:
+        raise SystemExit(f"{path} exists")
+PY
+```
+
+Anything else stops the run until you report it. That includes invalid selectors, an existing damaged, partial, ambiguous or unreadable setup, a dangling link, a relative path and any other error. Do not repair, install or authorize anything to get past it. The static character profile `procedural-character` is built-in and needs no plugin. A plugin domain such as `procedural-animated-character` or `--profile procedural-cs2` is refused until its plugin is installed. Do not swap in generic.
+
+Start the run:
+
+```sh
+ls "$SKILL/forge/state.py" "$REFERENCE_IMAGE" &&
+mkdir "$RUN_DIR" &&
+cd "$RUN_DIR" &&
+python3 -B "$SKILL/forge/state.py" init --state .img2threejs/state.json --reference "$REFERENCE_IMAGE" \
+  --profile procedural-generic --spec object-sculpt-spec.json &&
+python3 -B "$SKILL/forge/next.py" --state .img2threejs/state.json
+```
+
+It writes only `.img2threejs/state.json` in the new folder, and `next.py` exits 0 at `step=image-analysis`, which is a normal handoff and not a stop. You or your model must look at the photo before anything is analysed. Do not mark a step you have not done. The `forge/` and `grimoire/` paths it prints are inside `$SKILL`.
+
+Later, resume without initializing again:
+
+```sh
+cd "$RUN_DIR" &&
+python3 -B "$SKILL/forge/next.py" --state .img2threejs/state.json
+```
+
+If you are stuck:
+
+- If `mkdir` says the folder exists, resume it or pick a new name. Never delete or re-initialize to get past a stop.
+- A `STOP:` line or exit 3 is a real stop, so report the reason and give the input it asks for.
+- If `spec-authoring` asks for a missing augmentation file (release 2.0.1, generic only), [follow this note](../grimoire/build/detail_construction.md#if-the-generic-spec-authoring-command-stops).
+- If the skill does not load or link, see [installation troubleshooting](#6-when-something-is-off).
+
+One photo cannot show the back or the inside. Treat those as inferred or unknown, never as captured.
 
 ## 3. Required plugins and runtime preflight
 
@@ -316,7 +410,7 @@ branch; the CLI pins a release.
 | `img2threejs` starts something else (e.g. Hermes) | another program owns that name on your `PATH` | use the `npx` form; check `which img2threejs` |
 | An agent is missing from the `install` plan | its folder does not exist yet | run that agent once, or pass `--host <name>` |
 | `error (2): refusing to replace an unmanaged skill at <path>` | a manual install or other link is already there (a dangling link is replaced automatically) | keep it (for a git checkout: `git -C <path> pull --ff-only`), or move that path away and re-run |
-| `error (1): cannot resolve the latest release` / `latest release lookup returned HTTP …` | no access to github.com, an HTTP(S) proxy, or an unexpected latest release tag (not plain `vX.Y.Z`) | pass `--ref` with a supported release tag or a full commit SHA (see [README Quick start](../README.md#quick-start)) |
+| `error (1): cannot resolve the latest release` / `latest release lookup returned HTTP …` | no access to github.com, an HTTP(S) proxy, or an unexpected latest release tag (not plain `vX.Y.Z`) | pass `--ref` with a supported release tag or a full commit SHA (see [Install a pinned release](#install-a-pinned-release)) |
 | `error (2): ref must be a vX.Y.Z tag or 40-char SHA` | `--ref` got a branch or short SHA | pass a tag or the full SHA |
 | Slash command or skill not found after install | the agent was not restarted | restart it / open a new session |
 | Hermes says "Unknown skill" on a named profile | that named profile has no link in its own `skills/` folder | the named-profile block in [§1](#1-install-the-skill), with its real ID, then restart |

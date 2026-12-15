@@ -24,12 +24,12 @@ if __package__:
     from . import test_detail_construction_runtime as runtime
     from . import test_detail_search as search_tests
     from .showcase_test_support import showcase_root
-    from .test_detail_entry import tiny_png
+    from .test_detail_entry import manual_section, tiny_png
 else:
     import test_detail_construction_runtime as runtime
     import test_detail_search as search_tests
     from showcase_test_support import showcase_root
-    from test_detail_entry import tiny_png
+    from test_detail_entry import manual_section, tiny_png
 
 FENCE = re.compile(r"^```(?:sh|bash)\n(.*?)^```$", re.MULTILINE | re.DOTALL)
 PREFLIGHT = "python3 forge/preflight.py\n```\n"
@@ -61,11 +61,9 @@ def staged_search(case: unittest.TestCase) -> search_tests.DetailSearchTest:
 def decision_docs() -> dict[str, str]:
     """The text each first reader sees from the preflight command down to the next action."""
     skill = (ROOT / "SKILL.md").read_text(encoding="utf-8")
-    readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    start = re.search(r"^## Try it with one photo\n(.*?)(?=^## )", readme, re.MULTILINE | re.DOTALL)
     first = re.search(r"^## Profile preflight[^\n]*\n(.*?)(?=^## )", skill, re.MULTILINE | re.DOTALL)
     return {"SKILL.md": first[1].partition(PREFLIGHT)[2] if first else "",
-            "README.md": start[1].partition("forge/preflight.py\"\n```\n")[2] if start else ""}
+            "docs/INSTALL.md": manual_section().partition("forge/preflight.py\"\n```\n")[2]}
 
 
 def exit_zero_branch(text: str) -> str:
@@ -181,12 +179,13 @@ class PreflightDecisionTest(unittest.TestCase):
             with self.subTest(document=name):
                 block = absence_check(text)
                 self.assertTrue(block, f"{name}: one read-only check of both locations, before the start")
-                self.assertLess(text.index(block), text.index("mkdir" if name == "README.md" else "It checks domains"))
+                first_step = "mkdir" if name == "docs/INSTALL.md" else "It checks domains"
+                self.assertLess(text.index(block), text.index(first_step))
         skill = prose((ROOT / "SKILL.md").read_text(encoding="utf-8"))
         self.assertNotIn("only a plugin missing upstream", skill)
         self.assertNotRegex(skill, r"whose only `blocked` rows are unrelated plugins does not stop")
-        readme = prose(decision_docs()["README.md"])
-        self.assertNotIn("That does not stop a generic procedural run, and you do not need", readme)
+        manual = prose(decision_docs()["docs/INSTALL.md"])
+        self.assertNotIn("That does not stop a generic procedural run, and you do not need", manual)
 
     def test_exit_zero_with_nothing_selected_prints_the_same_over_a_corrupt_unused_registry(self) -> None:
         for mode in MODES:
@@ -240,7 +239,7 @@ class PreflightDecisionTest(unittest.TestCase):
                 go_on = re.search(r"\botherwise\b[^.]*new, explicit standalone `procedural-generic` request", lower)
                 self.assertTrue(go_on and go_on.start() > stop, "go on only after the stop, for a new explicit request")
                 self.assertNotRegex(lower, r"\b(detects?|catch(es)?|finds?|reports?) (every|all|any)\b")
-        for name in ("SKILL.md", "README.md"):
+        for name in ("SKILL.md", "README.md", "docs/INSTALL.md"):
             with self.subTest(unconditional=name):
                 self.assertNotRegex(prose((ROOT / name).read_text(encoding="utf-8")),
                                     r"(?i)exit(s)? 0[:,]? *(then )?(continue|carry on|go on)\b")
@@ -355,8 +354,7 @@ class EntryGuidanceTest(unittest.TestCase):
                 self.assertNotIn(recipe, section)
 
     def test_readme_tells_the_image_analysis_handoff_from_a_real_stop(self) -> None:
-        start = re.search(r"^## Try it with one photo\n(.*?)(?=^## )", (ROOT / "README.md").read_text(encoding="utf-8"),
-                          re.MULTILINE | re.DOTALL)[1]
+        start = manual_section()
         said = sentences(start)
         handoff = [s for s in said if "step=image-analysis" in s]
         self.assertEqual(len(handoff), 1)
@@ -370,8 +368,7 @@ class EntryGuidanceTest(unittest.TestCase):
                 self.assertIn(term, stop[0])
 
     def test_readme_names_the_built_in_character_apart_from_plugin_domains_the_cli_refuses(self) -> None:
-        start = re.search(r"^## Try it with one photo\n(.*?)(?=^## )", (ROOT / "README.md").read_text(encoding="utf-8"),
-                          re.MULTILINE | re.DOTALL)[1]
+        start = manual_section()
 
         def named(word: str) -> set[str]:
             return {name for s in sentences(start) if word in s

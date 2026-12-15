@@ -21,11 +21,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 SKILL = ROOT / "SKILL.md"
 README = ROOT / "README.md"
+INSTALL = ROOT / "docs" / "INSTALL.md"
 GUIDE = ROOT / "grimoire" / "build" / "detail_construction.md"
 START_HEADING = "Try it with one photo"
 START_ANCHOR = "#try-it-with-one-photo"
+MANUAL_HEADING = "Run the first steps yourself"  # the README keeps the prompt, the install guide keeps these steps
 MARKDOWN_LINK = re.compile(r"\[[^\]\n]+\]\(([^\s)]+)\)")
 SH_FENCE = re.compile(r"^```sh\n(.*?)^```$", re.MULTILINE | re.DOTALL)
+# A command fence, or a command line inside any fence. The README holds prompts, never commands.
+COMMAND_FENCE = re.compile(r"^```(?:sh|bash|shell|zsh|console|python3?|py)\b|^(?:python3|npx) ", re.MULTILINE)
 # Only these shapes may be executed from the documentation. A new shape fails the test first.
 ALLOWED_COMMANDS = (
     r'ls "\$SKILL/forge/state\.py" "\$REFERENCE_IMAGE"',
@@ -53,6 +57,13 @@ def skill_words() -> int:
 def readme_section(heading: str) -> str:
     text = README.read_text(encoding="utf-8")
     match = re.search(rf"^## {re.escape(heading)}\n(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
+    return match[1] if match else ""
+
+
+def manual_section() -> str:
+    """The first steps a reader can take without an agent: a `###` part of the install guide."""
+    text = INSTALL.read_text(encoding="utf-8")
+    match = re.search(rf"^### {re.escape(MANUAL_HEADING)}\n(.*?)(?=^#{{1,6}} |\Z)", text, re.MULTILINE | re.DOTALL)
     return match[1] if match else ""
 
 
@@ -140,6 +151,30 @@ class EntryLeadTest(unittest.TestCase):
         self.assertIn(f"\n## {START_HEADING}\n", early)
 
 
+class AgentFirstDocsTest(unittest.TestCase):
+    """The README gives the agent one short prompt and links the manual, which lives in the install guide."""
+
+    def test_the_start_is_one_quoted_prompt_and_links_the_manual_and_the_pinned_install(self) -> None:
+        section = readme_section(START_HEADING)
+        self.assertEqual(len(re.findall(r"(?:^>.*\n?)+", section, re.MULTILINE)), 1, "Give the agent one prompt")
+        self.assertIn("SKILL.md", section)
+        guide = INSTALL.read_text(encoding="utf-8")
+        self.assertIn("docs/INSTALL.md#run-the-first-steps-yourself", MARKDOWN_LINK.findall(section))
+        self.assertIn("docs/INSTALL.md#install-a-pinned-release",
+                      MARKDOWN_LINK.findall(README.read_text(encoding="utf-8")))
+        for heading in (MANUAL_HEADING, "Install a pinned release"):
+            with self.subTest(heading=heading):
+                self.assertIn(f"\n### {heading}\n", guide, "The link needs a heading in the install guide")
+
+    def test_the_readme_has_no_scripts_heading_and_no_command_fence(self) -> None:
+        text = README.read_text(encoding="utf-8")
+        self.assertIsNone(re.search(r"^#{1,6} Scripts?\b", text, re.MULTILINE), "Link the script reference instead")
+        self.assertIsNone(COMMAND_FENCE.search(text), "Commands belong in the install guide")
+
+    def test_the_manual_leads_back_to_the_one_prompt_start(self) -> None:
+        self.assertIn(f"../README.md{START_ANCHOR}", MARKDOWN_LINK.findall(manual_section()))
+
+
 class PreflightDecisionTest(unittest.TestCase):
     """A reader of the preflight section alone must know what its exit 1 means for a generic run."""
 
@@ -177,7 +212,7 @@ class PreflightDecisionTest(unittest.TestCase):
         for term in ("&&", "set -e"):
             with self.subTest(term=term):
                 self.assertIn(term, decision)
-        for text in (SKILL.read_text(encoding="utf-8"), readme_section(START_HEADING)):
+        for text in (SKILL.read_text(encoding="utf-8"), manual_section()):
             self.assertIsNone(re.search(r"preflight\.py\"?[^\n]*&&", text))
 
 
@@ -240,8 +275,8 @@ class OnePhotoStartTest(unittest.TestCase):
 
     def block(self, containing: str) -> list[str]:
         """One documented shell block, joined into commands and checked against the allowed shapes."""
-        section = readme_section(START_HEADING)
-        self.assertTrue(section, f"README needs a '{START_HEADING}' section")
+        section = manual_section()
+        self.assertTrue(section, f"docs/INSTALL.md needs a '{MANUAL_HEADING}' section")
         found = [body for body in SH_FENCE.findall(section) if containing in body]
         self.assertEqual(len(found), 1, f"Expected exactly one shell block with {containing!r}")
         joined = re.sub(r"\\\n\s*", " ", found[0])
@@ -264,7 +299,7 @@ class OnePhotoStartTest(unittest.TestCase):
         return {str(path.relative_to(self.checkout)) for path in self.checkout.rglob("*")}
 
     def test_the_settings_block_only_names_the_three_paths(self) -> None:
-        blocks = [body for body in SH_FENCE.findall(readme_section(START_HEADING)) if "export " in body]
+        blocks = [body for body in SH_FENCE.findall(manual_section()) if "export " in body]
         self.assertEqual(len(blocks), 1, "Name the three paths in one block of their own")
         names = []
         for line in blocks[0].splitlines():
@@ -294,7 +329,7 @@ class OnePhotoStartTest(unittest.TestCase):
                          {"reference": str(self.image), "spec": "object-sculpt-spec.json"})
         self.assertEqual({row["status"] for row in state["checklist"]}, {"pending"}, "Nothing is marked for you")
         self.assertIn("LOCAL_STATE status=active step=image-analysis", result.stdout)
-        claimed = re.findall(r"\bstep=([a-z-]+)", readme_section(START_HEADING))
+        claimed = re.findall(r"\bstep=([a-z-]+)", manual_section())
         self.assertEqual(claimed, ["image-analysis"], "The documented first stop must be the real one")
         self.assertEqual(self.checkout_files(), before, "Nothing may be written into the checkout")
         self.assertEqual(list(self.elsewhere.iterdir()), [], "Nothing may be written where the reader started")
@@ -328,18 +363,20 @@ class OnePhotoStartTest(unittest.TestCase):
             cwd=self.elsewhere, env=self.env, text=True, capture_output=True, timeout=120, check=False)
         self.assertNotEqual(requested.returncode, 0)
         self.assertEqual(list(self.elsewhere.iterdir()), [])
-        section = prose(readme_section(START_HEADING))
+        section = prose(manual_section())
         for term in ("exit", "blocked", "does not stop", "procedural-cs2", "refused"):
             with self.subTest(term=term):
                 self.assertIn(term, section)
 
     def test_the_start_says_what_to_do_when_the_run_is_stuck(self) -> None:
-        section = readme_section(START_HEADING)
+        section = manual_section()
         links = MARKDOWN_LINK.findall(section)
-        for target in ("docs/INSTALL.md#6-when-something-is-off",
-                       "grimoire/build/detail_construction.md#if-the-generic-spec-authoring-command-stops"):
+        # Written relative to docs/INSTALL.md, so each one must also point at a real file.
+        for target in ("#6-when-something-is-off",
+                       "../grimoire/build/detail_construction.md#if-the-generic-spec-authoring-command-stops"):
             with self.subTest(target=target):
                 self.assertIn(target, links)
+                self.assertTrue((INSTALL.parent / target.partition("#")[0]).exists(), f"No file for {target}")
         self.assertNotIn("state.py\" mark", section)
         self.assertNotIn("state.py mark", section)
 
