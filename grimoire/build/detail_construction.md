@@ -94,7 +94,10 @@ Original design dimensions, not photo measurements: 1 mm per spec unit. The face
 mixed corner radii, an off-center dial aperture and a separate indicator slot. The sleeve leaves
 its center clear for a separately seated hub. From the skill checkout root, run
 `PYTHONPATH="$PWD/forge/stage2_spec" python3 -B` and paste this into the Python prompt. The
-constructors return spec data in memory; this example writes no files.
+constructors return spec data in memory; this example writes no files. `shoulder_plate` cuts the
+circular dial aperture as a regular polygon: with the default `hole_steps=16`, its centered clear
+radius is `19 * cos(π/16) ≈ 18.635` before float32 rounding (a regular circular hole only, not the
+elliptical slot). Check the emitted clearance; don't oversize blindly.
 
 ```python
 from detail_shapes import radial_grip, shoulder_plate, stepped_sleeve

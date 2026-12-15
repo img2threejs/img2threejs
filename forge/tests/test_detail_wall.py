@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+import ast
+import json
+import math
 import os
 import re
+import struct
 import subprocess
+import sys
 import unittest
 from itertools import takewhile
 from pathlib import Path
+from typing import Any
 
 if __package__:
     from .showcase_test_support import showcase_root
@@ -17,6 +23,9 @@ else:
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = ROOT / "grimoire" / "build"
 HEADING = "### Continuous relief on a turned wall\n"
+TIMER = "## Author a kitchen timer in local units\n"
+sys.path.insert(0, str(ROOT / "forge" / "stage2_spec"))
+from detail_shapes import stepped_sleeve  # noqa: E402
 
 
 def wall_recipe() -> str:
@@ -27,6 +36,114 @@ def wall_recipe() -> str:
     if len(blocks) != 1:
         raise AssertionError("The early turned-wall method must supply one copyable JS block")
     return blocks[0]
+
+
+def wall_prose() -> str:
+    """The turned-wall section's explanatory text, without its code fence."""
+    text = (BUILD / "geometry_patterns.md").read_text(encoding="utf-8")
+    section = text.partition(HEADING)[2].partition("\n## ")[0]
+    return re.sub(r"^```js\n.*?^```$", "", section, flags=re.MULTILINE | re.DOTALL)
+
+
+def timer_example() -> tuple[str, dict[str, Any], dict[str, dict[str, Any]]]:
+    """Return the timer prose before its fence, the parts it builds and each call's literal keywords."""
+    section = (BUILD / "detail_construction.md").read_text(encoding="utf-8").partition(TIMER)[2]
+    prose, _, rest = section.partition("```python\n")
+    code = rest.partition("```")[0]
+    namespace: dict[str, Any] = {}
+    exec(code, namespace)  # The guide's own copyable example.
+    calls = {node.func.id: {kw.arg: ast.literal_eval(kw.value) for kw in node.keywords}
+             for node in ast.walk(ast.parse(code))
+             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)}
+    return prose, namespace, calls
+
+
+def run_with_three(probe: str) -> subprocess.CompletedProcess[str]:
+    local_three = ROOT / "node_modules" / "three" / "package.json"
+    root = (ROOT if not os.environ.get("IMG2THREEJS_SHOWCASE_ROOT") and local_three.is_file()
+            else showcase_root())
+    return subprocess.run(
+        ["node", "--input-type=module", "-"], cwd=root, text=True, capture_output=True, timeout=15,
+        input="import assert from 'node:assert/strict';\nimport * as THREE from 'three';\n"
+        + wall_recipe() + "\n" + probe,
+    )
+
+
+def circular_gap(a: float, b: float, period: float) -> float:
+    gap = (a - b) % period
+    return min(gap, period - gap)
+
+
+def clear_radius(loop: list[tuple[float, float]], center: tuple[float, float]) -> float:
+    """Distance from the center to the nearest edge of a closed polygon."""
+    def to_segment(a: tuple[float, float], b: tuple[float, float]) -> float:
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        t = max(0.0, min(1.0, ((center[0] - a[0]) * dx + (center[1] - a[1]) * dy) / (dx * dx + dy * dy)))
+        return math.hypot(a[0] + t * dx - center[0], a[1] + t * dy - center[1])
+    return min(to_segment(a, b) for a, b in zip(loop, loop[1:] + loop[:1]))
+
+
+def float32(loop: list[list[float]]) -> list[tuple[float, float]]:
+    return [struct.unpack("<2f", struct.pack("<2f", x, y)) for x, y in loop]
+
+
+_SAMPLING_PROBE = """
+const SLEEVE = SLEEVE_POINTS;
+const band = { start: 0.6, end: 4, fade: 0.5 };
+const FULL = 3; // Ring at start + fade: the first full-depth ring.
+const ring = (mesh, sectors, row) => Array.from({ length: sectors }, (_, i) =>
+  new THREE.Vector3().fromBufferAttribute(mesh.getAttribute('position'), row * (sectors + 1) + i));
+const radial = v => Math.hypot(v.x, v.z);
+const out = {};
+
+// A front +Z orthographic view of a real wall: +X maps to image right, uniform scale.
+{
+  const radius = 2, count = 5, depth = 0.25, scale = 75, xc = 320;
+  const wall = flutedWall({ radius, height: 5, count, depth, phaseDeg: 9, band, maxTriangles: 2000 });
+  const front = ring(wall, count * 8, FULL)
+    .filter(v => v.z > 0 && Math.abs(v.x) > 0.1 * radius && Math.abs(v.x) < 0.8 * radius);
+  const by = sign => front.reduce((a, b) => sign * (radial(b) - radial(a)) > 1e-6 ? b : a);
+  const crest = by(1), floor = by(-1);
+  out.front = { count, xc, truth: 9, crestX: xc + scale * crest.x, floorX: xc + scale * floor.x,
+                crestRpx: scale * radial(crest), floorRpx: scale * radial(floor), outerRpx: scale * radius };
+}
+
+// Emitted relief range on the full-depth ring, aligned and half a sample off grid.
+{
+  const relief = (segmentsPerFlute, offGrid) => {
+    const radii = ring(flutedWall({ radius: 2, height: 5, count: 8, depth: 0.25, segmentsPerFlute, band,
+      phaseDeg: offGrid ? 180 / (8 * segmentsPerFlute) : 0, maxTriangles: 4000 }), 8 * segmentsPerFlute, FULL)
+      .map(radial);
+    return (Math.max(...radii) - Math.min(...radii)) / 0.25;
+  };
+  out.relief = { aligned: relief(8, false), halfSample: relief(8, true), denserHalfSample: relief(16, true) };
+}
+
+// Wall seat ring (y = 0, no relief) against a full, unrotated LatheGeometry of the sleeve section.
+{
+  const R = 17;
+  const lathe = N => {
+    const geometry = new THREE.LatheGeometry(SLEEVE.map(([r, y]) => new THREE.Vector2(r, y)), N);
+    const p = geometry.getAttribute('position'), k = SLEEVE.findIndex(([r]) => r === R);
+    return Array.from({ length: N }, (_, j) =>
+      new THREE.Vector3().fromBufferAttribute(p, j * SLEEVE.length + k));
+  };
+  const seat = (count, segmentsPerFlute) => ring(flutedWall({ radius: R, height: 5, count, depth: 0.5,
+    phaseDeg: 0, segmentsPerFlute, band, maxTriangles: 4000 }), count * segmentsPerFlute, 0);
+  const error = (a, b, shift) => Math.max(...a.map((v, j) => {
+    const w = b[(j - shift + b.length) % b.length];
+    return Math.hypot(v.x - w.x, v.z - w.z);
+  }));
+  const a = lathe(64), b = seat(8, 8);
+  const c = lathe(70), d = seat(7, 10);
+  out.seat = {
+    R, N: 64, reindexed: error(a, b, 16), unshifted: error(a, b, 0), oppositeShift: error(a, b, -16),
+    sagitta: R - Math.min(...a.map((v, j) => radial(v.clone().add(a[(j + 1) % 64]).multiplyScalar(0.5)))),
+    indivisibleN: 70, indivisibleBest: Math.min(...c.map((_, shift) => error(c, d, shift))),
+  };
+}
+console.log(JSON.stringify(out));
+"""
 
 
 _PROBE = """
@@ -142,16 +259,82 @@ class DetailWallTest(unittest.TestCase):
         self.assertIn("function flutedWall(", wall_recipe())
 
     def test_literal_wall_is_indexed_with_inward_relief_and_outward_faces(self) -> None:
-        recipe = wall_recipe()
-        local_three = ROOT / "node_modules" / "three" / "package.json"
-        root = (ROOT if not os.environ.get("IMG2THREEJS_SHOWCASE_ROOT") and local_three.is_file()
-                else showcase_root())
-        result = subprocess.run(
-            ["node", "--input-type=module", "-"], cwd=root, text=True, capture_output=True, timeout=15,
-            input="import assert from 'node:assert/strict';\nimport * as THREE from 'three';\n"
-            + recipe + "\n" + _PROBE,
-        )
+        result = run_with_three(_PROBE)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_faceted_dial_aperture_clearance_is_measured_from_the_plate_points(self) -> None:
+        prose, parts, calls = timer_example()
+        holes = calls["shoulder_plate"]["holes"]
+        steps = calls["shoulder_plate"].get("hole_steps", 16)
+        (index, (cx, cy, radius, _)), = [(i, h) for i, h in enumerate(holes) if h[2] == h[3]]
+        loop = parts["plate"]["holes"][index]
+        self.assertEqual(len(loop), steps)
+        clear = clear_radius([tuple(p) for p in loop], (cx, cy))
+        self.assertAlmostEqual(clear_radius(float32(loop), (cx, cy)), clear, delta=1e-5)
+        self.assertLess(clear, radius - 0.3, "A 16-step circle clears less than its authored radius")
+
+        stated = re.search(r"cos\(π\s*/\s*(\d+)\)\s*≈\s*(\d+\.\d+)", prose)
+        self.assertIsNotNone(stated, "State the faceted aperture's clear radius before the example")
+        self.assertEqual(int(stated[1]), steps)
+        self.assertAlmostEqual(float(stated[2]), clear, delta=5e-4)
+
+        grip, sleeve = parts["grip"], parts["sleeve"]
+        reach = math.hypot(grip["placement"]["radius"] / 2 + grip["instanceScale"][0] / 2,
+                           grip["instanceScale"][2] / 2)
+        self.assertLess(max(r for r, _ in sleeve["points"]), clear)
+        self.assertLess(reach, clear, "The dial grip must clear the emitted aperture, not the authored circle")
+
+    def test_front_view_phase_sampling_and_lathe_seat_follow_the_emitted_wall(self) -> None:
+        prose = " ".join(wall_prose().split())
+        for formula in ("phaseDeg = alphaDeg − 90", "alphaDeg − 90 − 180 / count", "360 / count",
+                        "R * (1 − cos(π / N))", "lathe index − N/4"):
+            with self.subTest(formula=formula):
+                self.assertIn(formula, prose)
+        _, parts, calls = timer_example()
+        probe = _SAMPLING_PROBE.replace("SLEEVE_POINTS", json.dumps(parts["sleeve"]["points"]))
+        result = run_with_three(probe)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        out = json.loads(result.stdout)
+
+        front = out["front"]
+        period = 360 / front["count"]
+
+        def phase(x: float, rpx: float, crest: bool) -> float:
+            alpha = math.degrees(math.asin((x - front["xc"]) / rpx))
+            return (alpha - 90 - (180 / front["count"] if crest else 0)) % period
+
+        for name, x, rpx, crest in (("crest", front["crestX"], front["crestRpx"], True),
+                                    ("floor", front["floorX"], front["floorRpx"], False)):
+            with self.subTest(landmark=name):
+                self.assertGreater(abs(x - front["xc"]), 0.1 * rpx, "Use a noncentral landmark")
+                self.assertLess(circular_gap(phase(x, rpx, crest), front["truth"], period), 1e-3)
+                mirrored = 2 * front["xc"] - x
+                self.assertGreater(circular_gap(phase(mirrored, rpx, crest), front["truth"], period), 5)
+        outer = phase(front["floorX"], front["outerRpx"], False)
+        self.assertGreater(circular_gap(outer, front["truth"], period), 1,
+                           "A recessed floor divided by the outer radius gives a biased angle")
+
+        relief = out["relief"]
+        self.assertAlmostEqual(relief["aligned"], 1, delta=1e-5)
+        self.assertAlmostEqual(relief["halfSample"], math.cos(math.pi / 8), delta=1e-5)
+        self.assertGreater(relief["denserHalfSample"], relief["halfSample"])
+        stated = re.search(r"(\d+\.\d)%", prose)
+        self.assertIsNotNone(stated, "State the off-grid relief range")
+        self.assertAlmostEqual(float(stated[1]) / 100, relief["halfSample"], delta=5e-4)
+
+        seat = out["seat"]
+        self.assertEqual(calls["stepped_sleeve"]["segments"], seat["N"])
+        self.assertLess(seat["reindexed"], 1e-4, "Reindexing by N/4 must land on the lathe ring")
+        self.assertAlmostEqual(seat["unshifted"], seat["R"] * math.sqrt(2), delta=1e-4)
+        self.assertAlmostEqual(seat["oppositeShift"], 2 * seat["R"], delta=1e-4)
+        self.assertAlmostEqual(seat["sagitta"], seat["R"] * (1 - math.cos(math.pi / seat["N"])), delta=1e-5)
+        half_step = 2 * seat["R"] * math.sin(math.pi / (2 * seat["indivisibleN"]))
+        self.assertAlmostEqual(seat["indivisibleBest"], half_step, delta=1e-4,
+                               msg="With N not divisible by 4, no reindex meets the lathe")
+        self.assertIn("128", prose)
+        stepped_sleeve(**{**calls["stepped_sleeve"], "segments": 128})
+        with self.assertRaisesRegex(ValueError, "12..128"):
+            stepped_sleeve(**{**calls["stepped_sleeve"], "segments": 129})
 
 
 if __name__ == "__main__":

@@ -53,6 +53,13 @@ angle from the front meridian, not the angle of a line in the image. Estimate th
 `2π / median angular pitch` (radians); use pitch spread and uncertainty in `xc` and `Rpx` to give a
 plausible count range. Don't double the visible marks or claim unobserved count, depth or phase.
 
+For phase, use a rectified, level +Z view (local +X to image right, +Y up, centered, unmirrored)
+and the `Rpx` of the landmark's own circle (the crest circle for crests), not the outer silhouette
+for a recessed floor. With `alphaDeg = asin((x − xc) / Rpx)` in degrees, a floor gives
+`phaseDeg = alphaDeg − 90`; a crest center gives `alphaDeg − 90 − 180 / count`, modulo
+`360 / count`. Prefer crests if the recess radius is unknown. Add any independently known rotation,
+keep uncertainty and infer no hidden depth.
+
 Use this editable local Three.js wall only as a product-source refinement of a valid representation
 in the relevant unlocked pass. Keep the assembly datums, pivot, part IDs, materials and feature
 links; don't bypass a strict stop. The recipe is an open outer wall, not a standalone spec, closed
@@ -148,6 +155,16 @@ from physical arc length versus height (roughly `2πR / height` for shallow flut
 uniform arc length through deep grooves. Use whole U repeats of tileable samples with matching
 edges, not a stretched unique print or one wrapped photo patch. Inspect checker density and seam,
 key-only highlights and neutral clay relief before judging the finish.
+
+The formula is the continuous target; vertices can miss off-grid extrema. At 8 samples per groove
+with a half-sample phase offset, emitted radii span about 92.4% of `depth`: check the section,
+then align phase or raise the even `segmentsPerFlute` within budget. Seats are N-gons,
+`N = count * segmentsPerFlute`; allow the sagitta `R * (1 − cos(π / N))`, large at low counts. To
+meet a full, unrotated Three lathe at the same height and radius, match N and absorb its +Z start
+versus the wall's +X: with N divisible by 4, wall index = lathe index − N/4 (mod N). Otherwise
+orient the parts or explicitly resample a transition; divisibility alone doesn't cover other
+transforms. `stepped_sleeve` caps segments at 128. Never mask a mismatch with a ripped, stacked or
+sealed join.
 
 ## Material Recipes
 
