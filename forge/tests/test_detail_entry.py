@@ -1,0 +1,253 @@
+#!/usr/bin/env python3
+"""The first read and the one-photo start must teach the procedural path the scripts really take."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shlex
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+import zlib
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[2]
+SKILL = ROOT / "SKILL.md"
+README = ROOT / "README.md"
+GUIDE = ROOT / "grimoire" / "build" / "detail_construction.md"
+START_HEADING = "Try it with one photo"
+START_ANCHOR = "#try-it-with-one-photo"
+MARKDOWN_LINK = re.compile(r"\[[^\]\n]+\]\(([^\s)]+)\)")
+SH_FENCE = re.compile(r"^```sh\n(.*?)^```$", re.MULTILINE | re.DOTALL)
+# Only these shapes may be executed from the documentation. A new shape fails the test first.
+ALLOWED_COMMANDS = (
+    r'ls "\$SKILL/forge/state\.py" "\$REFERENCE_IMAGE"',
+    r'mkdir "\$RUN_DIR"',
+    r'cd "\$RUN_DIR"',
+    r'python3 -B "\$SKILL/forge/preflight\.py"',
+    r'python3 -B "\$SKILL/forge/state\.py" init --state \.img2threejs/state\.json --reference "\$REFERENCE_IMAGE"'
+    r' --profile procedural-generic --spec object-sculpt-spec\.json',
+    r'python3 -B "\$SKILL/forge/next\.py" --state \.img2threejs/state\.json',
+)
+
+
+def prose(text: str) -> str:
+    return " ".join(text.split())
+
+
+def readme_section(heading: str) -> str:
+    text = README.read_text(encoding="utf-8")
+    match = re.search(rf"^## {re.escape(heading)}\n(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
+    return match[1] if match else ""
+
+
+def tiny_png(path: Path) -> Path:
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
+
+    pixels = (b"\x00" + bytes((200, 30, 30)) * 8) * 8
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 8, 8, 8, 2, 0, 0, 0))
+                     + chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b""))
+    return path
+
+
+class EntryLeadTest(unittest.TestCase):
+    def entry(self) -> str:
+        return SKILL.read_text(encoding="utf-8").split("\n## When To Use\n", 1)[0]
+
+    def lead_paragraph(self) -> str:
+        after_title = re.split(r"^# .*$", self.entry(), maxsplit=1, flags=re.MULTILINE)[1]
+        return after_title.strip().split("\n\n", 1)[0]
+
+    def construction_paragraph(self) -> str:
+        found = [p for p in self.entry().split("\n\n")
+                 if str(GUIDE.relative_to(ROOT)) in MARKDOWN_LINK.findall(p)]
+        self.assertEqual(len(found), 1, "Link the one construction guide once, before setup")
+        return prose(found[0])
+
+    def test_first_read_offers_the_procedural_path_before_any_generator_requirement(self) -> None:
+        lead = prose(self.lead_paragraph())
+        for term in ("authorized image", "procedural-generic"):
+            with self.subTest(term=term):
+                self.assertIn(term, lead)
+        self.assertTrue("forge/next.py" in lead or "](#" in lead, "Give the reader a next action")
+        self.assertNotIn("Tripo", lead)
+        self.assertNotIn("not code-built", prose(self.entry()))
+        frontmatter = SKILL.read_text(encoding="utf-8").split("---", 2)[1]
+        description = re.search(r"^description: (.+)$", frontmatter, re.MULTILINE)[1]
+        self.assertLess(description.index("procedural"), description.index("textured"))
+        title = re.search(r"^# .+$", self.entry(), re.MULTILINE)[0]
+        self.assertIn("procedural", title.lower())
+
+    def test_construction_is_chosen_per_part_without_waiting_for_jargon(self) -> None:
+        paragraph = self.construction_paragraph()
+        for term in ("each part", "from the image", "before authoring", "need not", "locked view",
+                     "editable", "unknowns", "Blender", "never"):
+            with self.subTest(term=term):
+                self.assertIn(term, paragraph)
+
+    def test_inventory_cues_cover_changing_sections_and_joined_hard_and_soft_forms(self) -> None:
+        inventory = SKILL.read_text(encoding="utf-8").split("2b. **Detail inventory**", 1)[1]
+        cues = prose(inventory.partition("Each detail MUST map")[0])
+        for cue in ("cross-section", "hard and soft"):
+            with self.subTest(cue=cue):
+                self.assertIn(cue, cues)
+
+    def test_readme_opens_with_the_procedural_choice_and_keeps_its_limits_honest(self) -> None:
+        text = README.read_text(encoding="utf-8")
+        opening = prose(text.split("[![License", 1)[0])
+        self.assertLess(opening.index("procedural"), opening.index("generator"))
+        self.assertIn(START_ANCHOR, MARKDOWN_LINK.findall(opening))
+        limits = prose(readme_section("Honesty about limits"))
+        self.assertNotIn("by mirroring visible ones", limits)
+        for term in ("symmetr", "inferred"):
+            with self.subTest(term=term):
+                self.assertIn(term, limits)
+
+    def test_start_is_reachable_early_from_both_entries(self) -> None:
+        self.assertIn(f"README.md{START_ANCHOR}", MARKDOWN_LINK.findall(self.entry()))
+        early = README.read_text(encoding="utf-8").split("<!-- showcase:start -->", 1)[0]
+        self.assertIn(f"\n## {START_HEADING}\n", early)
+
+
+class OnePhotoStartTest(unittest.TestCase):
+    """Run the documented blocks with a configured but inert generator and an isolated home."""
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.checkout = self.root / "pinned checkout"
+        for part in ("forge", "grimoire"):
+            shutil.copytree(ROOT / part, self.checkout / part,
+                            ignore=shutil.ignore_patterns("__pycache__", "tests"))
+        self.home = self.root / "home"
+        (self.home / ".omp" / "agent").mkdir(parents=True)
+        self.config = self.home / ".omp" / "agent" / "mcp.json"
+        self.config.write_text(json.dumps({"mcpServers": {"tripo": {"command": "false"}}}), encoding="utf-8")
+        (self.root / "my photos").mkdir()
+        self.image = tiny_png(self.root / "my photos" / "red block.png")
+        self.run_dir = self.root / "red block run"
+        self.elsewhere = self.root / "elsewhere"
+        self.elsewhere.mkdir()
+        shim = self.root / "bin"
+        shim.mkdir()
+        (shim / "python3").symlink_to(sys.executable)
+        self.env = {"PATH": f"{shim}{os.pathsep}{os.environ['PATH']}", "HOME": str(self.home),
+                    "IMG2_HOME": str(self.home / "img2"), "SKILL": str(self.checkout),
+                    "REFERENCE_IMAGE": str(self.image), "RUN_DIR": str(self.run_dir)}
+
+    def block(self, containing: str) -> list[str]:
+        """One documented shell block, joined into commands and checked against the allowed shapes."""
+        section = readme_section(START_HEADING)
+        self.assertTrue(section, f"README needs a '{START_HEADING}' section")
+        found = [body for body in SH_FENCE.findall(section) if containing in body]
+        self.assertEqual(len(found), 1, f"Expected exactly one shell block with {containing!r}")
+        joined = re.sub(r"\\\n\s*", " ", found[0])
+        commands = [prose(part) for line in joined.splitlines() for part in line.split("&&") if part.strip()]
+        for command in commands:
+            with self.subTest(command=command):
+                self.assertTrue(any(re.fullmatch(shape, command) for shape in ALLOWED_COMMANDS),
+                                f"Unreviewed command shape: {command}")
+        return commands
+
+    def run_block(self, containing: str) -> subprocess.CompletedProcess[str]:
+        script = " &&\n".join(self.block(containing))
+        return subprocess.run(["sh", "-c", script], cwd=self.elsewhere, env=self.env, text=True,
+                              capture_output=True, timeout=120, check=False)
+
+    def state(self) -> dict:
+        return json.loads((self.run_dir / ".img2threejs" / "state.json").read_text(encoding="utf-8"))
+
+    def checkout_files(self) -> set[str]:
+        return {str(path.relative_to(self.checkout)) for path in self.checkout.rglob("*")}
+
+    def test_the_settings_block_only_names_the_three_paths(self) -> None:
+        blocks = [body for body in SH_FENCE.findall(readme_section(START_HEADING)) if "export " in body]
+        self.assertEqual(len(blocks), 1, "Name the three paths in one block of their own")
+        names = []
+        for line in blocks[0].splitlines():
+            words = shlex.split(line, comments=True)
+            if words:
+                self.assertEqual(words[0], "export", line)
+                names += [word.split("=", 1)[0] for word in words[1:]]
+        self.assertEqual(names, ["SKILL", "REFERENCE_IMAGE", "RUN_DIR"])
+
+    def test_documented_start_picks_the_procedural_profile_and_stops_to_look_at_the_photo(self) -> None:
+        # Control: without the explicit profile this same home would start the textured path.
+        control = subprocess.run(
+            [sys.executable, "-B", str(self.checkout / "forge" / "state.py"), "init", "--state", "control.json",
+             "--reference", str(self.image)],
+            cwd=self.elsewhere, env=self.env, text=True, capture_output=True, timeout=120, check=False)
+        self.assertEqual(control.returncode, 0, control.stderr)
+        self.assertEqual(json.loads((self.elsewhere / "control.json").read_text())["profile"], "textured")
+        (self.elsewhere / "control.json").unlink()
+        before = self.checkout_files()
+
+        result = self.run_block("mkdir")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        state = self.state()
+        self.assertEqual((state["profile"], state["currentStep"]), ("generic", "image-analysis"))
+        self.assertEqual(state["artifacts"],
+                         {"reference": str(self.image), "spec": "object-sculpt-spec.json"})
+        self.assertEqual({row["status"] for row in state["checklist"]}, {"pending"}, "Nothing is marked for you")
+        self.assertIn("LOCAL_STATE status=active step=image-analysis", result.stdout)
+        claimed = re.findall(r"\bstep=([a-z-]+)", readme_section(START_HEADING))
+        self.assertEqual(claimed, ["image-analysis"], "The documented first stop must be the real one")
+        self.assertEqual(self.checkout_files(), before, "Nothing may be written into the checkout")
+        self.assertEqual(list(self.elsewhere.iterdir()), [], "Nothing may be written where the reader started")
+        self.assertEqual([path.name for path in self.run_dir.iterdir()], [".img2threejs"])
+
+    def test_documented_start_leaves_an_existing_run_folder_alone(self) -> None:
+        self.run_dir.mkdir()
+        (self.run_dir / "notes.txt").write_text("mine\n", encoding="utf-8")
+        refused = self.run_block("mkdir")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertEqual([path.name for path in self.run_dir.iterdir()], ["notes.txt"])
+        self.assertEqual((self.run_dir / "notes.txt").read_text(encoding="utf-8"), "mine\n")
+
+    def test_documented_resume_reads_the_same_state_and_a_second_start_is_refused(self) -> None:
+        self.assertEqual(self.run_block("mkdir").returncode, 0)
+        recorded = (self.run_dir / ".img2threejs" / "state.json").read_bytes()
+        self.assertNotEqual(self.run_block("mkdir").returncode, 0)
+        resume = self.run_block('cd "$RUN_DIR" &&\npython3 -B "$SKILL/forge/next.py"')
+        self.assertEqual(resume.returncode, 0, resume.stderr)
+        self.assertIn("step=image-analysis", resume.stdout)
+        self.assertEqual((self.run_dir / ".img2threejs" / "state.json").read_bytes(), recorded)
+
+    def test_missing_optional_plugins_do_not_block_generic_but_a_requested_domain_is_refused(self) -> None:
+        preflight = self.run_block("preflight.py")
+        self.assertEqual(preflight.returncode, 1, preflight.stdout + preflight.stderr)
+        self.assertIn("blocked", preflight.stdout)
+        self.assertEqual(self.run_block("mkdir").returncode, 0)
+        requested = subprocess.run(
+            [sys.executable, "-B", str(self.checkout / "forge" / "state.py"), "init", "--state", "cs2.json",
+             "--reference", str(self.image), "--profile", "procedural-cs2"],
+            cwd=self.elsewhere, env=self.env, text=True, capture_output=True, timeout=120, check=False)
+        self.assertNotEqual(requested.returncode, 0)
+        self.assertEqual(list(self.elsewhere.iterdir()), [])
+        section = prose(readme_section(START_HEADING))
+        for term in ("exit", "blocked", "does not stop", "procedural-cs2", "refused"):
+            with self.subTest(term=term):
+                self.assertIn(term, section)
+
+    def test_the_start_says_what_to_do_when_the_run_is_stuck(self) -> None:
+        section = readme_section(START_HEADING)
+        links = MARKDOWN_LINK.findall(section)
+        for target in ("docs/INSTALL.md#6-when-something-is-off",
+                       "grimoire/build/detail_construction.md#if-the-generic-spec-authoring-command-stops"):
+            with self.subTest(target=target):
+                self.assertIn(target, links)
+        self.assertNotIn("state.py\" mark", section)
+        self.assertNotIn("state.py mark", section)
+
+
+if __name__ == "__main__":
+    unittest.main()

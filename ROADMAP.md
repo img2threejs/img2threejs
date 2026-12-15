@@ -27,6 +27,14 @@ Future lifecycle release gates include independently reviewed production policie
 integration and visual evidence. Separately track final release pins, bundled installer/repair and
 clean-home install/routing acceptance. Offline checks and a pending child do not prove delivery.
 
+### Close-up procedural object authoring (unreleased)
+
+[Construction guidance](grimoire/build/detail_construction.md) covers hollow sleeves, filleted
+plates and radial grips using existing spec fields, with separate checks for emitted geometry,
+fit and surface appearance. It is an authoring method, not automatic detailing or a likeness claim.
+The skill entry and a [one-photo start](README.md#try-it-with-one-photo) now put this path first.
+That is instruction and discoverability; no improvement in reconstruction quality has been measured.
+
 ## Shipped
 
 | Version | Theme | Date | Highlights |

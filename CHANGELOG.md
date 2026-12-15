@@ -10,6 +10,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   logging in to Jev. User attestation is required even when a Jev key exists. At the generation cap,
   choose only among passing candidates or stop without delivery.
 - Use the generator-based profile default for `state.py init --domain D`, and print the chosen path.
+- Guide explicit procedural object requests through [close-up detail construction](grimoire/build/detail_construction.md):
+  stepped hollow rims, asymmetric plates with real cutouts, and phased radial details in editable code.
+  Document how to check fit, print and material response without changing existing gates.
+- Read that guide during the detail inventory when the object itself shows a turned shoulder,
+  aperture, parting gap, changing bevel or repeated grip, not only when close-ups are requested.
+  Explain in the [construction studies](grimoire/build/studies/README.md) what to change and what
+  should stay fixed, how to carry the method to other objects, and when a soft form needs another one.
+  Record that release 2.0.1's generic `spec-authoring` command can request an absent augmentation file.
+- Lead `SKILL.md` and the README with the one-image procedural path: choose each part's construction
+  from the photo before authoring, without needing construction jargon, then deliver editable source
+  and the unknowns. Changing cross-sections and joined hard and soft forms also trigger the guide.
+  Add a copyable [one-photo start](README.md#try-it-with-one-photo) that works from a new folder outside
+  the checkout and stops at image analysis, and stop saying unseen faces are simply mirrored. No
+  default, resolver, gate or script changed.
 - Limit the integration release to deciding routes and creating pending children (`--create-children`).
   Refuse integrated build, consultation and completion (`routing-only`, exit 3) before work,
   disclosure or policy loading, including with explicit Jev and through direct core entrypoints.

@@ -4,9 +4,9 @@
 
 # img2threejs
 
-**Turn a reference image into a textured, realistic 3D model (GLB).**
+**Turn a reference image into an editable procedural Three.js model, or a textured GLB.**
 
-An image-to-3D generator makes the mesh and PBR textures, Blender cleans and renders it, and the host model reviews likeness to your reference. Jev is optional. Without a configured generator, the default is procedural, code-only Three.js; select it explicitly with `--profile procedural-*`.
+Ask for procedural or editable code and your agent builds the object part by part from one image, with no mesh provider: [try it with one photo](#try-it-with-one-photo). A plain request keeps the existing default: textured when an image-to-3D generator is configured (the generator makes the mesh and PBR textures, Blender cleans and renders it, the host model reviews likeness), procedural code otherwise. A configured generator is not permission for a paid call. Jev is optional; choose a path explicitly with `--profile`.
 
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Version](https://img.shields.io/badge/version-2.0.1-green.svg)](CHANGELOG.md)
@@ -40,6 +40,60 @@ An image-to-3D generator makes the mesh and PBR textures, Blender cleans and ren
 
 </div>
 
+## Try it with one photo
+
+Install the skill first ([Quick start](#quick-start)). With a photo you are allowed to use, ask your agent:
+
+> Use img2threejs on this photo. Rebuild the object as editable procedural Three.js with no mesh
+> providers, in a new folder. Show real captures and tell me what you inferred or could not see.
+
+The agent runs these steps for you. To take the first ones yourself, set three full paths:
+
+```sh
+export SKILL="$HOME/.claude/skills/img2threejs"       # your pinned img2threejs checkout
+export REFERENCE_IMAGE="$HOME/Pictures/red block.png" # the photo
+export RUN_DIR="$HOME/red block run"                  # a new folder outside the checkout
+```
+
+Check optional plugin readiness, which is separate from this run:
+
+```sh
+python3 -B "$SKILL/forge/preflight.py"
+```
+
+Without plugins it lists `blocked` rows and exits 1. That does not stop a generic procedural run, and you do not need the suggested repair for one. A domain you ask for by name, such as `--profile procedural-cs2`, is refused until its plugin is installed; do not swap in generic.
+
+Start the run:
+
+```sh
+ls "$SKILL/forge/state.py" "$REFERENCE_IMAGE" &&
+mkdir "$RUN_DIR" &&
+cd "$RUN_DIR" &&
+python3 -B "$SKILL/forge/state.py" init --state .img2threejs/state.json --reference "$REFERENCE_IMAGE" \
+  --profile procedural-generic --spec object-sculpt-spec.json &&
+python3 -B "$SKILL/forge/next.py" --state .img2threejs/state.json
+```
+
+It writes only `.img2threejs/state.json` in the new folder and stops at `step=image-analysis`: you or your model must look at the photo before anything is analysed. Do not mark a step you have not done. The `forge/` and `grimoire/` paths it prints are inside `$SKILL`.
+
+Later, resume without initializing again:
+
+```sh
+cd "$RUN_DIR" &&
+python3 -B "$SKILL/forge/next.py" --state .img2threejs/state.json
+```
+
+If you are stuck:
+
+- `mkdir` says the folder exists: resume it or pick a new name. Never delete or re-initialize to get past a stop.
+- A `STOP:` line or exit 3: report the reason and give the input it asks for.
+- `spec-authoring` asks for a missing augmentation file (release 2.0.1, generic only): [follow this note](grimoire/build/detail_construction.md#if-the-generic-spec-authoring-command-stops).
+- The skill does not load or link: [installation troubleshooting](docs/INSTALL.md#6-when-something-is-off).
+
+One photo cannot show the back or the inside. Treat those as inferred or unknown, never as captured.
+
+---
+
 > **Textured path.** Requires a Tripo MCP account (paid per generation), a bpy runtime from
 > `img2 provision` (`IMG2_CHARACTER_BPY_PYTHON` / `IMG2_BLENDER_PYTHON`), and user attestation for
 > review by the named host model (`model:<id>`, not Jev). See [docs/TEXTURED.md](docs/TEXTURED.md). The gallery below shows
@@ -48,6 +102,16 @@ An image-to-3D generator makes the mesh and PBR textures, Blender cleans and ren
 ### [→ Open the Live Demo Gallery](https://img2threejs.io/)
 
 Every model in this gallery is procedural: generated code, running in your browser, no mesh files.
+
+> Rebuild this kitchen timer in editable procedural Three.js, no mesh providers. Make the dial
+> turn in its seat; model the real openings, rim bevels and grip, and keep the index printed flat.
+> Show close-ups and tell me which details were inferred.
+
+See [close-up detail construction](grimoire/build/detail_construction.md) for the authoring methods.
+To try them on something runnable first, open the
+[construction studies](grimoire/build/studies/README.md): a lens and a pocket radio in editable
+Three.js, with a part count to change, a moving part and a movable key light. They are authored
+worked examples, not automated reconstructions or photo matches.
 
 ---
 
@@ -526,7 +590,7 @@ The arc: assets (v1.4–v1.5) → the plugin ecosystem (v2.0–v2.1) → worlds 
 
 ## Honesty about limits
 
-A single image cannot reveal hidden sides or guarantee exact geometry. The skill states plainly when output is approximate, stylized, or low-poly, and infers unseen faces by mirroring visible ones rather than faking confidence. It is strong for hard-surface objects; characters are stylized reconstructions, not photoreal likeness. "This cannot reach the requested fidelity from this image" is a valid, expected result.
+A single image cannot reveal hidden sides or guarantee exact geometry. The skill states plainly when output is approximate, stylized, or low-poly. Unseen faces are labelled inferred or unknown, never observed; a visible side is mirrored only where the visible form supports that symmetry. It is strong for hard-surface objects; characters are stylized reconstructions, not photoreal likeness. "This cannot reach the requested fidelity from this image" is a valid, expected result.
 
 ---
 

@@ -1,6 +1,8 @@
 # Procedural Three.js Object Patterns
 
-Use this reference only when implementing a model.
+Use this reference when choosing how to construct a model. Before writing the spec, use
+[detail construction](detail_construction.md) to choose and join parts from one image, including
+close-up details, changing sections and mixed hard/soft forms.
 
 ## Geometry Choices
 
@@ -12,15 +14,30 @@ Use this reference only when implementing a model.
 - lathe: vases, bottles, bowls, lamps, wheels
 - tube along curve: cables, roots, branches, straps, hoses — constant radius, so never for anything
   that must come to a point
-- tapered-sweep: hair locks, horns, tails, claws, blade tips — anything with a curved spine that
-  narrows to a real point. `rx`/`rz` vary per station and framing uses parallel transport, because
-  `extrudePath`'s Frenet frames flip 180° at an inflection. Prefer this over `tube` whenever the
-  cross-section changes: a lock that does not taper reads as a noodle, and the validator warns when
-  authored stations do not actually taper.
+- tapered-sweep: a genuinely tapering volume, such as a horn, stalk or hair lock. `rx`/`rz` vary per
+  elliptical station and the framing uses parallel transport; a tube has a constant circular
+  section. The sweep need not end at a point, but strict validation rejects barely tapered stations.
 - instanced mesh: screws, rivets, leaves, needles, scales, pebbles, repeated ornaments
-- plane cards: thin leaves, feathers, labels, cloth strips, decals — needs an alpha texture to read
-  as anything but an opaque rectangle, and this pipeline emits no textures. Rejected outright for
-  hair.
+- plane cards: thin leaves, feathers, labels, cloth strips, decals — use actual alpha where the cut
+  outline matters; a description of a texture does not make a cutout. Rejected outright for hair.
+
+## Pick the construction by the cue
+
+- **Turned shoulders or open rims:** draw a radial cross-section first. `latheProfile` takes
+  `[radius, y]`; for a hollow sleeve trace the outer wall toward +Y, cross the far rim to the bore,
+  return on the inner wall and cross the near rim. Repeat the start point to close the profile;
+  the emitter does not cap it for you and clamps radii below `0.0001`.
+- **Asymmetric plate or aperture:** keep the observed offsets. Use `profile2D.points` and `holes`
+  for shape and through-cut, extruded from local Z=0 to `depth`. Different planar corner radii shape
+  the outline, not the front and back rims (`bevelEnabled: false`). Model the liner or pocket floor
+  at its real seat depth; darkness alone is not a reveal.
+- **Housing that changes section, or whose opening turns a corner:** use `tapered-sweep` with
+  `geometryDescriptor.taperedSweep.stations` for a genuinely tapering elliptical loft. For a
+  barely tapered or non-elliptical section, keep the real contour in TypeScript instead of forcing
+  the taper; see the [section lesson and strict stops](detail_construction.md#native-choices-and-when-to-change-method).
+  A blind or off-axis cavity is not an XY through-hole. Use an authored
+  [SDF subtraction](implicit_sdf_modeling.md) where the geometry fits, or a real wall and seat.
+  Keep the attachment and evidence mapping when refining the surface.
 
 ## Material Recipes
 
@@ -47,6 +64,8 @@ For each material, prefer a layered description:
 - `localOverrides`: named regions where color/roughness/bump differs from the base.
 
 Local overrides should answer: where, what changes, how strong, and which image evidence supports it.
+They describe the intended finish; check the emitter and the actual bound material before crediting
+any field as a rendered effect. `component.material` names the existing `materials[].id`.
 
 ## Local Feature Types
 
@@ -72,18 +91,19 @@ Each feature should include placement, approximate size, orientation, material e
 Concrete Three.js material/geometry approach per `detailInventory` kind. Cross-reference
 `grimoire/intake/detail_inventory.md` for the full taxonomy and the evidence/mapping rule.
 
-- gloss: `MeshPhysicalMaterial` with a low-`roughness` localOverride (0.05-0.2) sized to the
-  hotspot region; use `clearcoat`/`clearcoatRoughness` for a lacquer layer over a rougher
-  base, `anisotropy`/`anisotropyRotation` for brushed/streaked highlights.
-- bevel: real geometry, not a normal map - `edgeTreatment.type = chamfer`, `bevelRadius`
-  object-relative (0.02-0.08), `segments` 2-4 for a soft catch-light rim, 1 for a hard edge.
-- fastener: `InstancedMesh` for the repeated part; `count` + spacing pattern (linear, radial,
-  grid) + head shape (hemisphere/flat/hex) + recess (raised vs countersunk); low-roughness
-  metal material on the head crown.
-- linework: pick engraved groove (real recessed geometry along a path, catches shadow),
-  painted line/decal (canvas-texture localOverride, color contrast only, no relief), or
-  panel-line (thin dark AO/roughness localOverride along a seam, no depth) - match whichever
-  the reference evidence shows; do not default to decal for something that casts a shadow.
+- gloss: bind a lower-roughness material to the actual region. Use `clearcoat` and `clearcoatRoughness`
+  for lacquer over a rougher base, or `anisotropy` and `anisotropyRotation` for brushed highlights.
+  Keep highlights in the lighting response, not in the base color.
+- bevel: cut an actual facet or shape a rounded rim. Bound its width by local wall thickness and
+  neighboring edges. `edgeTreatment.bevelRadius` does not bevel a spec extrude; don't add unsupported
+  descriptor keys to emitted TypeScript literals.
+- fastener: model the crown, recess, seat and material separately from the grip. Use radial instances
+  only for radial patterns. For a line or grid, use named, explicitly placed components or author a
+  separate Three.js refinement; a `placement.mode` label does not change the emitter's radial loop.
+- linework: use recessed geometry for an engraving or seam that breaks a highlight; use albedo for
+  ink. `localOverrides` text does not draw glyphs. For an original mark, keep an editable stencil or
+  sRGB `CanvasTexture` in product TypeScript and bind it to the actual UV-aligned surface with no
+  bump. Use a color/AO seam without depth only if that is all the evidence supports.
 - stain: `material.localOverrides` region with `dirtAmount`, `cavityBias` (concentrate in
   crevices), `streak` (directional, usually gravity-down), `patinaColor` for oxidation hue
   shift, or a `fadedMask` (lighter, desaturated) for sun-bleaching - the inverse of dirt.
@@ -124,7 +144,7 @@ A procedural object is usually failing when:
 - every edge is perfectly sharp or perfectly smooth
 - material has one flat color and no roughness variation
 - lighting hides the form instead of explaining it
-- repeated details are too evenly spaced
+- repeated details drift off the part's datum, or their visible spacing disagrees with the evidence
 - close-up details add triangles but not recognizability
 
 ---
@@ -135,7 +155,11 @@ A procedural object is usually failing when:
 
 **Blockout must contain every silhouette-defining macro part.** A bike blockout with the frame but no wheels does not read as a bike, and coarse silhouette-IoU won't catch the omission. Put wheels/blade/major masses in at `level: macro`.
 
-**Root/container `transform.scale` MUST be `[1,1,1]`.** Children parent to the root node and inherit its transform — a `0.02` "hide" scale shrinks the whole model to a speck. Hide the container with a transparent material (`opacity:0`), never with scale.
+**Keep dimensions separate from pivot transforms.** The factory bakes shape scale into vertices;
+children inherit parent-local position and rotation, not the parent's baked vertex scale. Set
+`transform.scale` to `[1,1,1]` for a descriptor already in finished spec units; it takes precedence
+over `dimensions` for mesh scaling. A non-rendering container uses a transparent material, not a
+tiny visibility scale.
 
 **Cloned components inherit `actionProfile.animationRole` — reset it.** Cloning a seeded root carries `animationRole:"root"`, and `root` ∈ ATTACHMENT_ROLES, so every part trips the structural attachment gate. Set a sensible per-part `animationRole` (e.g. `"static-part"`); keep roles like `handle` off non-appendage parts.
 

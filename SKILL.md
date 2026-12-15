@@ -1,18 +1,21 @@
 ---
 name: img2threejs
-description: Turn reference images into textured GLBs with a generator, Blender cleanup and host-model likeness review. Jev is optional. Also reconstruct in code as procedural, animation-ready Three.js models.
+description: Reconstruct an editable procedural Three.js model from one image with the single-image procedural entry. Also generate textured GLBs with Blender cleanup and host-model likeness review; Jev is optional.
 license: Apache-2.0
 version: 2.0.1
 ---
 
-# img2threejs — Image to textured 3D model
+# img2threejs — Editable procedural models and textured GLBs
 
-img2threejs turns a reference image into a **textured, realistic 3D model (GLB)**: an image-to-3D
-generator makes the mesh and PBR textures, Blender (bpy) inspects, normalizes and renders it, and
-the host model reviews likeness against the reference. The model is generated, not code-built.
-**Procedural** reconstruction uses a sculpt spec and Three.js: choose `--profile procedural-<domain>`
-or start without a configured generator. An emission target (`--target <kind>`) only transforms an
-already-built model.
+**Single-image procedural entry.** For a generic object requested as editable code from one
+authorized image, use no mesh provider: select `procedural-generic`, run `forge/state.py init`, then
+follow `forge/next.py`: observe, choose each part's construction, write a sculpt spec, build pass by
+pass and compare real captures.
+
+A plain request keeps the default: textured with a configured generator (generated mesh and PBR
+textures, Blender inspection and renders, host-model likeness review), procedural otherwise.
+Configuration is not permission for a paid call. `--target <kind>` only transforms an already-built
+model.
 
 Requirements (the textured path fails closed without them, it never fakes a model):
 - a Tripo MCP tool in the host (`mcp__tripo_make`) with an account and credits — paid, per generation;
@@ -30,12 +33,22 @@ Use one checkout, symlinked into Hermes, Claude Code, Codex and OpenCode.
 `npx --yes img2threejs@latest install` links detected hosts and refuses unmanaged links (exit 2).
 For Hermes profile links, manual setup and troubleshooting, see [`docs/INSTALL.md`](docs/INSTALL.md).
 
+For a new standalone generic object request specifying procedural construction, editable code or
+no mesh providers, pass `--profile procedural-generic` even with a configured generator. Do not
+use Tripo, Hyper3D, Meshy, cloud fallback or imported GLB geometry; Jev is not required. Preserve
+explicit profiles and domains, existing state/resume, pending children and stops.
+
+Choose each part's construction, contacts and material from the image before authoring; the user
+need not say lathe or bevel ([detail construction](grimoire/build/detail_construction.md)). At the
+locked view, revise features still reading wrong, then deliver editable source and the unknowns.
+Installed Blender may aid local shaping and inspection, never the factory or a gate. By hand:
+[one-photo start](README.md#try-it-with-one-photo).
+
 ## When To Use
 
-The user attaches/points to an object image and wants a 3D model of it (textured GLB by default).
-Under an explicit `procedural-*` profile: a procedural Three.js model, a reconstruction/animation/
-destruction plan, a sculpt spec, or code; material studies, action-ready props, game objects,
-botanical/mechanical parts, and stylized reconstructions.
+For object images: textured GLB on the default textured route; on `procedural-*`, Three.js
+models, reconstruction/animation/destruction plans, sculpt specs, code or material studies.
+Examples include action-ready props, game objects, botanical/mechanical parts and stylized models.
 
 ## Route decisions (mandatory for every routed workflow)
 
@@ -189,6 +202,10 @@ Full flags: `grimoire/scripts.md`. Never let a script *score* visuals — that i
 2b. **Detail inventory** (do not skip for detailed subjects) — scan zones and enumerate every
    identity-defining small detail (gloss, bevel, fasteners, linework, contours, stains):
    `forge/stage1_intake/build_detail_inventory.py <image> --mode grid-3x3 --out-dir <dir> --out di.json`.
+   When the object itself shows a turned shoulder, aperture, visible parting gap, changing bevel
+   or cross-section, joined hard and soft forms or repeated grip, or a close-up is requested, read
+   [detail construction](grimoire/build/detail_construction.md) before authoring, even if the user
+   only asked for an editable procedural model.
    Each detail MUST map to a `component.localFeatures` or `material.localOverrides` entry — never
    prose only. Taxonomy + 3D-term recipes: `grimoire/intake/detail_inventory.md`.
 2c. **Projection-first fidelity** (characters AND reference-matched surfaces — painted skins,

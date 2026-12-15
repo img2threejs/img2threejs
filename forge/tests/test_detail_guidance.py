@@ -1,0 +1,290 @@
+#!/usr/bin/env python3
+"""Guard discovery and copyability of the procedural detail authoring guidance."""
+
+from __future__ import annotations
+
+import ast
+import json
+import math
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from typing import Any
+
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "forge" / "stage2_spec"))
+from detail_shapes import radial_grip, shoulder_plate, stepped_sleeve  # noqa: E402
+
+SKILL = ROOT / "SKILL.md"
+BUILD = ROOT / "grimoire" / "build"
+GUIDE = BUILD / "detail_construction.md"
+PATTERNS = BUILD / "geometry_patterns.md"
+STUDIES = BUILD / "studies" / "README.md"
+SOFT_FORMS = BUILD / "implicit_sdf_modeling.md"
+PYTHON_FENCE = re.compile(r"^```python\n(.*?)^```$", re.MULTILINE | re.DOTALL)
+SH_FENCE = re.compile(r"^```sh\n(.*?)^```$", re.MULTILINE | re.DOTALL)
+CONSTRUCTORS = ("stepped_sleeve", "shoulder_plate", "radial_grip")
+
+
+class DetailGuidanceTest(unittest.TestCase):
+    def assert_links_to(self, source: Path, text: str, target: Path) -> None:
+        links = re.findall(r"\[[^\]\n]+\]\(([^\s)#]+)(?:#[^\s)]+)?\)", text)
+        self.assertIn(target, [(source.parent / link).resolve() for link in links])
+        self.assertTrue(target.is_file(), f"Missing linked guidance: {target.relative_to(ROOT)}")
+
+    def test_explicit_procedural_prompt_overrides_generator_only_for_new_generic_work(self) -> None:
+        entry = SKILL.read_text(encoding="utf-8").split("\n## When To Use\n", 1)[0]
+        # A flag in the state command's list of options would not resolve the user's prompt.
+        directive = next((p for p in entry.split("\n\n") if "`--profile procedural-generic`" in p), "")
+        self.assertTrue(directive, "State the explicit opt-out at the skill entry, before setup")
+        for term in ("new", "standalone generic", "procedural", "editable code", "no mesh providers",
+                     "configured", "Tripo", "Hyper3D", "Meshy", "cloud", "GLB", "Jev",
+                     "explicit profiles", "domains", "pending children", "stops"):
+            with self.subTest(term=term):
+                self.assertIn(term, " ".join(directive.split()))
+
+    def test_construction_is_discoverable_before_authoring_and_from_the_gallery(self) -> None:
+        text = SKILL.read_text(encoding="utf-8")
+        inventory = text.split("2b. **Detail inventory**", 1)[1].split("\n2c.", 1)[0]
+        self.assert_links_to(SKILL, inventory, GUIDE)
+        self.assert_links_to(PATTERNS, PATTERNS.read_text(encoding="utf-8"), GUIDE)
+        self.assert_links_to(GUIDE, GUIDE.read_text(encoding="utf-8"), PATTERNS)
+        readme = ROOT / "README.md"
+        gallery_intro = readme.read_text(encoding="utf-8").split("<!-- showcase:start -->", 1)[0]
+        self.assert_links_to(readme, gallery_intro, GUIDE)
+
+    def test_copyable_example_uses_all_three_constructors_with_a_repeat_budget(self) -> None:
+        self.assertTrue(GUIDE.is_file(), "Supply the copyable authoring example in the detail guide")
+        text = GUIDE.read_text(encoding="utf-8")
+        self.assertRegex(text, r"PYTHONPATH=[^`\n]*forge/stage2_spec[^`\n]* python3 -B\b")
+        block = PYTHON_FENCE.search(text)
+        self.assertIsNotNone(block, "Troubleshooting prose is not a copyable Python example")
+        tree = ast.parse(block[1])
+        imports = {
+            name.name for node in tree.body
+            if isinstance(node, ast.ImportFrom) and node.module == "detail_shapes" and node.level == 0
+            for name in node.names
+        }
+        for constructor, keywords in {
+            "stepped_sleeve": {"y0", "bands", "bore", "chamfer"},
+            "shoulder_plate": {"corners", "radii", "depth", "holes"},
+            "radial_grip": {"id", "parent", "material", "level", "count", "pitch_radius", "radial_depth",
+                            "axial_length", "tangential_width", "phase_deg", "box_segments", "max_triangles"},
+        }.items():
+            with self.subTest(constructor=constructor):
+                self.assertIn(constructor, imports)
+                call = next((node for node in ast.walk(tree) if isinstance(node, ast.Call)
+                             and isinstance(node.func, ast.Name) and node.func.id == constructor), None)
+                self.assertIsNotNone(call, f"Call {constructor} rather than only naming it")
+                self.assertLessEqual(keywords, {kw.arg for kw in call.keywords})
+
+    def example_arguments(self) -> dict[str, dict[str, Any]]:
+        """Read the fenced example as data: one import, then three literal-keyword helper calls."""
+        header, *statements = ast.parse(PYTHON_FENCE.search(GUIDE.read_text(encoding="utf-8"))[1]).body
+        self.assertIsInstance(header, ast.ImportFrom)
+        self.assertEqual((header.module, header.level), ("detail_shapes", 0))
+        arguments: dict[str, dict[str, Any]] = {}
+        for statement in statements:
+            self.assertIsInstance(statement, ast.Assign)
+            call = statement.value
+            self.assertIsInstance(call, ast.Call)
+            self.assertIsInstance(call.func, ast.Name)
+            self.assertIn(call.func.id, CONSTRUCTORS)
+            self.assertNotIn(call.func.id, arguments)
+            self.assertEqual(call.args, [])
+            arguments[call.func.id] = {kw.arg: ast.literal_eval(kw.value) for kw in call.keywords}
+        self.assertEqual(set(arguments), set(CONSTRUCTORS))
+        return arguments
+
+    def test_copyable_example_builds_a_closed_section_apertures_and_a_budgeted_repeat(self) -> None:
+        arguments = self.example_arguments()
+        section, faceplate, ring = (arguments[name] for name in CONSTRUCTORS)
+        sleeve = stepped_sleeve(**section)
+        plate = shoulder_plate(**faceplate)
+        grip = radial_grip(**ring)
+
+        radii, heights = zip(*sleeve["points"])
+        self.assertEqual(sleeve["points"][0], sleeve["points"][-1], "The lathe section must be closed")
+        self.assertEqual(min(radii), section["bore"], "The bore must stay open")
+        self.assertEqual(max(radii), max(radius for _, radius in section["bands"]))
+        self.assertEqual(min(heights), section["y0"])
+        self.assertEqual(max(heights), section["y0"] + sum(length for length, _ in section["bands"]))
+
+        self.assertEqual(len(plate["holes"]), len(faceplate["holes"]))
+        self.assertGreater(len(plate["holes"]), 0, "The example must show a real through-cut")
+        for loop, (cx, cy, rx, ry) in zip(plate["holes"], faceplate["holes"]):
+            xs, ys = zip(*loop)
+            for measured, authored in zip((min(xs), max(xs), min(ys), max(ys)),
+                                          (cx - rx, cx + rx, cy - ry, cy + ry)):
+                self.assertAlmostEqual(measured, authored)
+
+        self.assertEqual(grip["count"], ring["count"])
+        depth, _, width = grip["instanceScale"]
+        pitch = grip["placement"]["radius"] / 2
+        self.assertLess(pitch - depth / 2, max(radii), "Grip boxes must seat into the crown")
+        self.assertGreater(pitch + depth / 2, max(radii), "Grip boxes must stand proud of the crown")
+        self.assertLess(math.hypot(pitch + depth / 2, width / 2), min(faceplate["holes"][0][2:]),
+                        "The dial and its grip must clear the first aperture")
+        triangles = ring["count"] * 12 * ring["box_segments"] ** 2
+        self.assertLessEqual(triangles, ring["max_triangles"])
+        with self.assertRaisesRegex(ValueError, "max_triangles"):
+            radial_grip(**{**ring, "max_triangles": triangles - 1})
+
+    def test_close_up_cues_in_the_object_trigger_the_guide_inside_the_inventory_step(self) -> None:
+        text = SKILL.read_text(encoding="utf-8")
+        inventory = text.split("2b. **Detail inventory**", 1)[1].split("\n2c.", 1)[0]
+        before_mapping, mapping, _ = inventory.partition("Each detail MUST map")
+        self.assertTrue(mapping, "Keep the existing mapping rule in the inventory step")
+        self.assert_links_to(SKILL, before_mapping, GUIDE)
+        reminder = " ".join(before_mapping.split())
+        for cue in ("turned shoulder", "aperture", "parting gap", "changing bevel", "repeated grip",
+                    "close-up", "editable procedural model"):
+            with self.subTest(cue=cue):
+                self.assertIn(cue, reminder)
+
+    def test_runnable_studies_are_linked_and_name_their_real_controls(self) -> None:
+        readme = ROOT / "README.md"
+        gallery_intro = readme.read_text(encoding="utf-8").split("<!-- showcase:start -->", 1)[0]
+        self.assert_links_to(readme, gallery_intro, STUDIES)
+        self.assert_links_to(GUIDE, GUIDE.read_text(encoding="utf-8"), STUDIES)
+        studies = STUDIES.read_text(encoding="utf-8")
+        self.assert_links_to(STUDIES, studies, GUIDE)
+        self.assert_links_to(STUDIES, studies, SOFT_FORMS)
+        shipped = "".join((STUDIES.parent / name).read_text(encoding="utf-8")
+                          for name in ("index.html", "viewer.mjs"))
+        for label in ("Move the key light", "Lift the cap", "Turn the tuner"):
+            with self.subTest(label=label):
+                self.assertIn(label, shipped)
+                self.assertIn(label, studies)
+        # The model sources land separately; only require that the how-to names their entry points.
+        for name in ("--grip-count", "--flutes", "lens.mjs", "radio.mjs", "parallax"):
+            with self.subTest(name=name):
+                self.assertIn(name, studies)
+
+    def sh_blocks(self, containing: str) -> list[str]:
+        found = [block for block in SH_FENCE.findall(STUDIES.read_text(encoding="utf-8")) if containing in block]
+        self.assertEqual(len(found), 1, f"Expected exactly one shell block with {containing!r}")
+        return found
+
+    def run_sh(self, script: str, cwd: Path, **env: str) -> subprocess.CompletedProcess[str]:
+        # A scrubbed environment, so only what the documentation tells the reader to set is available.
+        base = {key: os.environ[key] for key in ("PATH", "HOME", "LANG") if key in os.environ}
+        return subprocess.run(["sh", "-c", script], cwd=cwd, env={**base, **env}, text=True,
+                              capture_output=True, timeout=60, check=False)
+
+    def test_first_run_makes_a_private_copy_and_leaves_the_current_directory_alone(self) -> None:
+        setup = self.sh_blocks("mktemp")[0]
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            project, here = root / "project", root / "here"
+            three = project / "node_modules" / "three" / "build"
+            three.mkdir(parents=True)
+            (three / "three.module.js").write_text("export {};\n", encoding="utf-8")
+            here.mkdir()
+            env = {"IMG2THREEJS_ROOT": str(ROOT)}
+            bad = self.run_sh(setup, here, **env, THREE_PROJECT=str(root / "missing"))
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertEqual((bad.stdout, list(here.iterdir())), ("", []), "A bad path must create nothing")
+            good = self.run_sh(setup, here, **env, THREE_PROJECT=str(project))
+            self.assertEqual(good.returncode, 0, good.stderr)
+            studio = Path(good.stdout.strip().rsplit(" ", 1)[1])
+            self.addCleanup(shutil.rmtree, studio, True)
+            self.assertEqual(list(here.iterdir()), [], "Nothing may be written where the reader started")
+            self.assertNotEqual(studio.resolve(), ROOT)
+            for name in ("index.html", "viewer.mjs", "lens-parts.mjs", "radio-parts.mjs"):
+                self.assertTrue((studio / name).is_file(), name)
+            self.assertEqual((studio / "node_modules" / "three").resolve(), (project / "node_modules" / "three").resolve())
+            self.assertFalse(any(studio.glob("**/__pycache__")))
+
+    def test_study_server_binds_loopback_and_serves_only_the_copy(self) -> None:
+        command = shlex.split(self.sh_blocks("http.server")[0])
+        self.assertEqual(command[command.index("--bind") + 1], "127.0.0.1")
+        self.assertIn("studio", command[command.index("--directory") + 1], "Serve the copy, never the working directory")
+
+    def test_documented_edits_regenerate_in_the_copy_and_roll_back_on_invalid_input(self) -> None:
+        text = self.sh_blocks("--grip-count")[0]
+        self.assertEqual(text, self.sh_blocks("--flutes")[0], "Keep both edits in one block")
+        lens, radio = (command.strip() for command in text.split("\n\n"))
+        self.assertEqual(re.findall(r"--grip-count (\d+)\b", lens), ["72"])
+        self.assertEqual(re.findall(r"--flutes (\d+)\b", radio), ["28"])
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            studio, here = root / "studio", root / "here"
+            shutil.copytree(STUDIES.parent, studio)
+            here.mkdir()
+            earlier = "export default {earlier:true};\n"
+            for name in ("lens-parts.mjs", "radio-parts.mjs"):
+                (studio / name).write_text(earlier, encoding="utf-8")
+            env = {"IMG2THREEJS_ROOT": str(ROOT)}
+            for command, name in ((lens, "lens-parts.mjs"), (radio, "radio-parts.mjs")):
+                with self.subTest(name=name):
+                    invalid = re.sub(r"(--(?:grip-count|flutes)) \d+", r"\1 N", command)
+                    self.assertNotEqual(invalid, command)
+                    for failing, extra in ((invalid, {"studio": str(studio)}), (command, {})):
+                        result = self.run_sh(failing, here, **env, **extra)
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertEqual((studio / name).read_text(encoding="utf-8"), earlier,
+                                         "A failed run must leave the earlier module intact")
+                        self.assertEqual(list(here.iterdir()), [], "A failed run must not write outside the copy")
+            result = self.run_sh(text.replace("\n\n", "\n"), here, **env, studio=str(studio))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(list(here.iterdir()), [])
+            def parts(name: str) -> dict[str, Any]:
+                return json.loads((studio / name).read_text(encoding="utf-8").removeprefix("export default ")[:-2])
+            self.assertEqual(parts("lens-parts.mjs")["repeats"]["zoomRibs"]["count"], 72)
+            self.assertEqual(parts("radio-parts.mjs")["tuner"]["flutes"]["count"], 28)
+
+    def test_studies_teach_the_viewer_states_that_exist(self) -> None:
+        studies = STUDIES.read_text(encoding="utf-8")
+        index = (STUDIES.parent / "index.html").read_text(encoding="utf-8")
+        viewer = (STUDIES.parent / "viewer.mjs").read_text(encoding="utf-8")
+        for label in ("Optics", "Clay"):
+            with self.subTest(label=label):
+                self.assertIn(label, index)
+                self.assertIn(label, studies)
+        self.assertRegex(viewer, r"studies\s*=\s*\{[^;]*radio:[^;]*inspect:\s*\{\s*label:\s*'Grille'")
+        self.assertIn("Grille", studies)
+        self.assertIn("setClay", re.search(r"__IMG2THREEJS_VIEWER__\s*=\s*\{.*?\};", viewer, re.DOTALL)[0])
+        self.assertIn("setClay", studies)
+        views = set(re.findall(r"'(\w+)'", re.search(r"isView = name => \[([^\]]*)\]", viewer)[1]))
+        views |= set(re.findall(r"(\w+):\s*\d+", re.search(r"orbits = \{([^}]*)\}", viewer)[1]))
+        links = re.findall(r"\?((?:model|view|clean)=[\w=&]+)", studies)
+        self.assertTrue(links, "Show the query links the viewer accepts")
+        for query in links:
+            with self.subTest(query=query):
+                pairs = dict(pair.split("=") for pair in query.split("&"))
+                self.assertLessEqual(set(pairs), {"model", "view", "clean"})
+                self.assertIn(pairs.get("model", "lens"), {"lens", "radio"})
+                self.assertIn(pairs.get("view", "fixed"), views)
+        self.assertIn("model=radio&view=inspect", studies)
+
+    def test_filled_opening_guidance_has_a_checked_worked_example(self) -> None:
+        text = GUIDE.read_text(encoding="utf-8")
+        section = next((part for part in re.split(r"^## ", text, flags=re.MULTILINE)
+                        if part.lower().startswith(("when a real opening", "a real opening"))), "")
+        self.assertTrue(section, "Explain how a real opening can look filled, with its own heading")
+        for term in ("straight-on", "oblique", "grazing", "backing", "radius", "diameter", "ordered", "ink"):
+            with self.subTest(term=term):
+                self.assertIn(term, section)
+        radius, depth = (float(re.search(rf"\b{name} = ([\d.]+)", section)[1]) for name in ("r", "d"))
+        cases = re.findall(r"(\d+)°\s*(?:→|->)\s*([\d.]+)", section)
+        self.assertGreaterEqual(len(cases), 2, "List at least two tilt angles with their clear widths")
+        for degrees, stated in cases:
+            slope = math.tan(math.radians(float(degrees)))
+            # Independent of the closed form: slide a ray across the entry face and test both bore ends.
+            clear = [x / 1000 for x in range(-4000, 4001)
+                     if abs(x / 1000) <= radius and abs(x / 1000 + depth * slope) <= radius]
+            measured = (max(clear) - min(clear)) if clear else 0.0
+            with self.subTest(degrees=degrees):
+                self.assertAlmostEqual(float(stated), measured, delta=0.01)
+
+
+if __name__ == "__main__":
+    unittest.main()
