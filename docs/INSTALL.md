@@ -246,7 +246,7 @@ npx --yes img2threejs@latest update --host <agent>
 |---|---|
 | exit 0, `✓ <agent>: …` or `already up to date` | next agent |
 | exit 0, `… is ahead of latest stable …` | a beta install; leave it, next agent |
-| exit 1, `cannot resolve the latest release` / `lookup returned HTTP …` | no access to github.com or a proxy: stop, ask the user for a tag |
+| exit 1, `cannot resolve the latest release` / `lookup returned HTTP …` | no access to github.com, a proxy, or an unexpected latest release tag (not plain `vX.Y.Z`): stop, ask the user for a tag |
 | exit 2 (e.g. `refusing to replace …`, `host … not detected`) | stop for this agent; continue with the next |
 | any other exit code or message | stop for this agent; continue with the next |
 
@@ -316,11 +316,11 @@ branch; the CLI pins a release.
 | `img2threejs` starts something else (e.g. Hermes) | another program owns that name on your `PATH` | use the `npx` form; check `which img2threejs` |
 | An agent is missing from the `install` plan | its folder does not exist yet | run that agent once, or pass `--host <name>` |
 | `error (2): refusing to replace an unmanaged skill at <path>` | a manual install or other link is already there (a dangling link is replaced automatically) | keep it (for a git checkout: `git -C <path> pull --ff-only`), or move that path away and re-run |
-| `error (1): cannot resolve the latest release` / `latest release lookup returned HTTP …` | no access to github.com, or an HTTP(S) proxy | pass `--ref <tag>` |
+| `error (1): cannot resolve the latest release` / `latest release lookup returned HTTP …` | no access to github.com, an HTTP(S) proxy, or an unexpected latest release tag (not plain `vX.Y.Z`) | pass `--ref` with a supported release tag or a full commit SHA (see [README Quick start](../README.md#quick-start)) |
 | `error (2): ref must be a vX.Y.Z tag or 40-char SHA` | `--ref` got a branch or short SHA | pass a tag or the full SHA |
 | Slash command or skill not found after install | the agent was not restarted | restart it / open a new session |
 | Hermes says "Unknown skill" on a named profile | that named profile has no link in its own `skills/` folder | the named-profile block in [§1](#1-install-the-skill), with its real ID, then restart |
-| Hermes says "Unknown skill" on the default profile | no shared skill yet, or no restart | `doctor` must show `managed`, then restart. No profile link is needed |
+| Hermes says "Unknown skill" on the default profile | no shared skill yet, or no restart | After a CLI install, `doctor` must show `managed`. After a [§5](#5-manual-install-no-cli) manual link, `unmanaged` is expected. Check that `~/.hermes/skills/img2threejs` points to your checkout and has a readable `SKILL.md`. Restart either way. No profile link is needed |
 | `doctor` shows `hermes … (no link)` though a named profile works | `doctor` checks only the shared `~/.hermes/skills/` | link that path too, or ignore |
 | A plugin is installed but the run does not offer its profile | it is registered in a different `$IMG2_HOME` | [`PLUGINS.md`](PLUGINS.md#what-a-run-sees-depends-on-img2_home) |
 | `~/.claude/settings.json` changed after `img2 install` | `~/.claude/` exists (see §3) | expected; back the file up first if you want to restore it |
