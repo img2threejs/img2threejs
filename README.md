@@ -20,30 +20,32 @@ A skill for Claude Code, Codex, OpenCode and Hermes. [Try it with one photo](#tr
 </p>
 
 <p align="center">
-  <em>EOS M6 lens studio, a hand-built benchmark that combines measured surfaces with procedural parts. Expect a run from one photo to differ.</em>
+  <em>EOS M6 lens studio, a hand-built benchmark that combines measurements with procedural geometry.</em>
 </p>
 
 ## Quick start
 
-You need Node.js 18 or newer, Python 3.10 or newer, Git and one coding agent. The installer supports macOS and Linux.
+You need Node.js 18+, Python 3.10+, Git and a supported coding agent. The installer supports macOS and Linux.
 
-Download this revision with Code, then Download ZIP on its GitHub page, and unzip it somewhere you trust and can write to. A checkout you already trust works too. Your agent reads its `SKILL.md` and runs its scripts, as shown next in [Try it with one photo](#try-it-with-one-photo).
+For this revision, use a trusted writable checkout or choose **Code → Download ZIP** from the intended revision on GitHub.
+
+Point your agent at that revision's `SKILL.md`.
 
 <details>
 <summary>Install a pinned release instead</summary>
 
-The latest release may predate the one-photo procedural path, so pin a tag or commit that contains it. Replace the placeholder on the first line.
+The latest release may predate the one-photo procedural path, so pin a tag or commit that contains it. Replace the placeholder on the first line, and replace `codex` with your agent (`claude`, `codex`, `opencode` or `hermes`) in the install command.
 
 ```sh
 REF="REPLACE-WITH-A-TAG-OR-40-CHARACTER-SHA"
 npx --yes img2threejs@latest doctor
-npx --yes img2threejs@latest install --ref "$REF"
+npx --yes img2threejs@latest install --host codex --ref "$REF"
 npx --yes img2threejs@latest doctor
 ```
 
 - `@latest` only picks which installer runs. Without `--ref`, install and update follow GitHub's latest release, which must be a plain `vX.Y.Z` tag.
 - `--ref` takes a `vX.Y.Z` tag or a full 40-character lowercase commit SHA. Branches and short SHAs are refused.
-- Without `--host` (`claude`, `codex`, `opencode` or `hermes`), install and update change every detected agent.
+- Without `--host`, install and update change every detected agent.
 - `doctor` only reads. Run it before and after, since `install --ref` can move an agent to an older version and `update --ref` refuses a downgrade.
 
 Restart your agent afterwards. [docs/INSTALL.md](docs/INSTALL.md) covers Hermes profiles, plugins, troubleshooting and the [update procedure](docs/INSTALL.md#4-update-an-existing-install).
@@ -52,28 +54,22 @@ Restart your agent afterwards. [docs/INSTALL.md](docs/INSTALL.md) covers Hermes 
 
 ## Try it with one photo
 
-Use a photo you have the right to use. In your agent, start in a new folder outside the unzipped one and paste this prompt, replacing the path with your unzipped folder.
+Open a fresh project outside the skill folder. Attach a photo you have permission to use and replace the path in this prompt.
 
-> Read /path/to/img2threejs/SKILL.md and use it on this photo. Rebuild the object as editable procedural Three.js with no mesh providers, in a new folder. Show real captures and tell me what you inferred or could not see.
+> Read /path/to/img2threejs/SKILL.md. Rebuild the object in this photo as editable procedural Three.js without mesh providers. Show close-ups and several views. Label any details you inferred.
 
-With a release that contains this path installed, you can start with "Use img2threejs on this photo" instead. A successful run gives you four things.
+If the skill is installed, replace only the first sentence with "Use img2threejs." and keep the procedural request.
 
-- A spec, which is a JSON file that lists each part, how it is built and what the photo does not show.
-- An editable Three.js factory that returns a `THREE.Group`, built from the spec one pass at a time.
-- Real captures and checks from several views, close-ups included, compared with your photo.
-- A list of what was inferred or unknown, such as the back and the inside.
+A successful run gives you an editable JSON spec, a Three.js factory that returns a `THREE.Group`, rendered views and notes on uncertainty.
 
-A run can also end with open questions and no finished model.
-
-After the first result, pick a control you can see in your photo, such as a dial, knob or switch, and ask for one change. For a photographed dial it could read like this.
+If the object has a ribbed dial, try a second prompt.
 
 > Give the dial grip twice as many ribs. Leave every other part alone and show the close-up again.
 
-The agent edits that one part in the spec, regenerates the factory and rechecks the views. Your wording also picks the route.
+Without a stated preference, a configured generator defaults to a textured GLB. Otherwise the default is procedural.
 
-- **Plain request.** The default is a textured GLB when an image-to-3D generator is configured, and procedural code otherwise. A configured generator is not permission for a paid call.
-- **Procedural.** Ask for procedural code, editable code or no mesh providers. This route needs no mesh provider, and Jev, an optional routing adviser, is not required. Blender is optional here, for local shape measurements of a tricky section with the [Blender shape bench](grimoire/build/detail_construction.md#optional-blender-shape-bench-evaluate-and-transfer-a-section). It never builds the factory or approves a check.
-- **Textured GLB.** This route needs a Tripo account with credits, paid per generation, a Blender Python runtime and your attestation for the host model's review. See [docs/TEXTURED.md](docs/TEXTURED.md).
+- **Procedural.** Asking for editable, procedural or no-mesh output selects this local route even when a generator is configured. It needs no mesh provider or Jev, an optional routing adviser. Blender can measure a tricky section with the [Blender shape bench](grimoire/build/detail_construction.md#optional-blender-shape-bench-evaluate-and-transfer-a-section).
+- **Textured GLB.** This route needs a Tripo MCP account with credits, paid per generation, a Blender Python (`bpy`) runtime and your attestation for the host model's review. No paid call happens without your permission. See the [textured GLB guide](docs/TEXTURED.md).
 
 <details>
 <summary>Run the first steps yourself</summary>
@@ -148,22 +144,22 @@ One photo cannot show the back or the inside. Treat those as inferred or unknown
 
 </details>
 
-## See one edit change one part
+## Edit a lens or a radio
 
-The [construction studies](grimoire/build/studies/README.md) are a lens and a pocket radio, authored by hand as editable Three.js geometry. Each is a worked example of the method that you run from a disposable local copy and change one number at a time.
+The [construction studies](grimoire/build/studies/README.md) are a hand-authored lens and pocket radio in editable Three.js. Run them from a disposable local copy.
 
-- `--grip-count 72` takes the lens grip from 48 to 72 ribs and changes nothing else.
-- `--flutes 28` takes the radio tuner knob from 40 to 28 flutes. The knob's wall and face surfaces and its flute inserts are rebuilt to match, and the cabinet, grille and dial glazing stay as they were.
+- **Lens.** `--grip-count 72` changes the 48 grip ribs to 72 and nothing else.
+- **Radio.** `--flutes 28` rebuilds the 40-flute tuner knob with 28 flutes and leaves the cabinet, grille and dial untouched.
 
-In the viewer, turning the tuner turns its pointer with it and rebuilds nothing. A flag regenerates the part itself. Look through the grille's round bores in the Clay view, which shows one neutral surface, under the moving key light. They show a recessed dark backing and can close at steep angles. When an opening looks filled, use the [ray probe](grimoire/build/detail_construction.md#when-a-real-opening-looks-filled). The [construction guide](grimoire/build/detail_construction.md) shows how each part is authored.
+In the viewer, turning the tuner moves its pointer. In the Clay view, move the key light and look through the grille's round bores, which can close at steep angles. Use the [ray probe](grimoire/build/detail_construction.md#when-a-real-opening-looks-filled) when an opening looks filled. [Author your own parts](grimoire/build/detail_construction.md) the same way.
 
 ## Honesty about limits
 
-One photo cannot show hidden sides or guarantee exact geometry, so no result is guaranteed to match it. The skill labels what it could not see as inferred or unknown, and it says when output is approximate, stylized or low-poly. It mirrors a visible side only where the visible form supports that symmetry. Hard-surface objects fit best, and characters are stylized reconstructions without a promise of photographic likeness. "This cannot reach the requested fidelity from this image" is a valid and expected result.
+A single photo cannot establish depth or hidden surfaces. The skill uses symmetry only where the visible shape supports it, labels inferred details and can stop to ask for more evidence. Expect stylized characters and the best results on hard-surface objects.
 
 ## Live demos
 
-[Open the live gallery](https://img2threejs.io/) to orbit each model in your browser and read its source. The entries mix provenance. They differ in technique, skill version and how much was authored by hand, and some load assets, so read an entry's source before judging what a one-photo run produces.
+[Open the live gallery](https://img2threejs.io/) to orbit each model and inspect the source. Some demos include imported assets or hand-authored geometry.
 
 <details>
 <summary>Recent demos (generated list)</summary>
@@ -191,9 +187,7 @@ The list is generated from the gallery's [`demos.json`](https://img2threejs.io/d
 
 ## Plugins and routing
 
-The procedural path above needs no plugin. Plugins add domains such as rigged characters and CS2 skins and install through the separate `img2` harness, see [docs/INSTALL.md](docs/INSTALL.md#3-required-plugins-and-runtime-preflight) and [docs/PLUGINS.md](docs/PLUGINS.md). The base skill ships the generic and character profiles, which need no plugin. A profile whose plugin is missing fails and names what is installed. The base skill is not a plugin, so do not install this repository with `img2 add`.
-
-Routing decides which plugin could own a request and can create pending child runs. In this release it builds nothing, and `decision.py`, `terminal.py`, `cs2_evidence.py` and `route.py --complete-child` exit 3 with `routing-only`. Jev routing is optional and needs your own login and per-run consent. Details are in [grimoire/intake/routing.md](grimoire/intake/routing.md).
+Generic objects and static characters are built in. Animated characters and other plugin domains need their plugin, installed through the separate `img2` harness, and a missing domain stops the run. Routing can start a pending child run. It does not build the model. Optional Jev routing needs your own login and per-run consent. See [installation](docs/INSTALL.md#3-required-plugins-and-runtime-preflight), [plugins](docs/PLUGINS.md) and [routing](grimoire/intake/routing.md).
 
 <details>
 <summary>Plugin catalog (generated list)</summary>
@@ -208,23 +202,23 @@ Routing decides which plugin could own a request and can create pending child ru
 | [img2glb](https://github.com/img2threejs/plugin-img2glb) | Turn an image into a GLB 3D mesh via the hosted TRELLIS space | Public | `img2 add img2glb --yes` |
 <!-- plugins:end -->
 
-The table is generated from the live catalog by `scripts/ci/plugin_table.py`. `img2 plugins` lists the same catalog.
+This table is a snapshot generated by `scripts/ci/plugin_table.py`. `img2 plugins` lists the current catalog.
 
 </details>
 
 ## Documentation
 
-- **Use it.** [Install and update](docs/INSTALL.md), [standard prompts](docs/standard-prompts/README.md) for building, polishing and effects, and the [textured GLB route](docs/TEXTURED.md).
-- **How it works.** [Architecture](docs/ARCHITECTURE.md) for the pipeline and its checks, [script reference](grimoire/scripts.md) for every flag, [token cost](docs/TOKEN_COST.md) per stage and [plugins](docs/PLUGINS.md).
-- **Project.** [Roadmap](ROADMAP.md), [changelog](CHANGELOG.md), [contributing](CONTRIBUTING.md) and [license](LICENSE).
+- **Use it.** [Install and update](docs/INSTALL.md), [standard prompts](docs/standard-prompts/README.md) and the [textured GLB route](docs/TEXTURED.md).
+- **How it works.** [Architecture](docs/ARCHITECTURE.md), [script reference](grimoire/scripts.md), [token cost](docs/TOKEN_COST.md) and [plugins](docs/PLUGINS.md).
+- **Project.** [Roadmap](ROADMAP.md), [changelog](CHANGELOG.md), [contributing guide](CONTRIBUTING.md) and [Apache 2.0 license](LICENSE).
 
 ## Support the project
 
-img2threejs is free and open source. You can support it on [Ko-fi](https://ko-fi.com/O8A625YLSR) or through the [donate page](https://img2threejs.io/donate.html), which also lists VietQR, MoMo and PayPal.
+img2threejs is free and open source. Support it on [Ko-fi](https://ko-fi.com/O8A625YLSR) or the [donate page](https://img2threejs.io/donate.html), which also lists VietQR, MoMo and PayPal.
 
 ## Sponsors
 
-Five sponsors pay for the inference behind this project's check reruns, render comparisons and material fits.
+Five sponsors fund the inference behind check reruns, render comparisons and material fits.
 
 <table>
   <tr>
@@ -340,11 +334,3 @@ It answers the one question a single photograph never can — what the back look
 </details>
 
 Sponsorship pays for compute. No check, default or benchmark in this repository is weighted toward a sponsor. To add your logo, open an issue or [write to the maintainer](mailto:hoainho.work@gmail.com).
-
-## Contributing
-
-Contributions are welcome, especially procedural material recipes, new checks, host coverage and demos. See [CONTRIBUTING.md](CONTRIBUTING.md).
-
-## License
-
-Apache License 2.0. See [LICENSE](LICENSE).
