@@ -1,40 +1,42 @@
 <div align="center">
 
-<img src="assets/logo.svg" width="112" height="104" alt="img2threejs logo" />
+<img src="assets/logo.svg" width="64" alt="img2threejs logo" />
 
 # img2threejs
 
-**Turn one photo into a Three.js model you can edit part by part.**
+**Build editable Three.js models from a single photograph.**
 
-A skill for Claude Code, Codex, OpenCode and Hermes. [Try it with one photo](#try-it-with-one-photo) to build editable procedural Three.js without a mesh generator.
+A procedural modeling skill for Claude Code, Codex, OpenCode and Hermes. No mesh generator required.
+
+**[Showcase](https://img2threejs.io/)** · **[Playground](https://playground.img2threejs.io/)** <sub>(sign-in required)</sub>
+
+[Quick start](#quick-start) · [Try it with one photo](#try-it-with-one-photo) · [Documentation](#documentation) · [Sponsors](#sponsors)
 
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Version](https://img.shields.io/badge/version-2.0.1-green.svg)](CHANGELOG.md)
 
-[Showcase](https://img2threejs.io/) · [Playground](https://playground.img2threejs.io/) <sub>(sign-in required)</sub>
-
-[Quick start](#quick-start) · [Documentation](#documentation) · [Sponsors](#sponsors)
+<sub>[Trendshift · #1 daily in Python · 24 Jul 2026](#achievements)</sub>
 
 </div>
 
 <p align="center">
-  <a href="https://github.com/img2threejs/img2threejs-showcase/blob/8f79d4fe6bfe1af02e44bff94e25b62f629b6111/src/eos-m6-lens-studio/README.md"><img src="https://raw.githubusercontent.com/img2threejs/img2threejs-showcase/8f79d4fe6bfe1af02e44bff94e25b62f629b6111/public/references/eos-m6-lens-studio.webp" width="600" alt="Studio render of an EOS M6 camera body and lens, built in Three.js from measured surfaces and procedural parts"></a>
+  <a href="https://img2threejs.io/#/demo/eos-m6-lens-studio"><img src="assets/eos-m6-lens-studio.png" width="720" alt="Studio render of a Canon EOS M6 camera body and lens, built in Three.js from measurements and procedural geometry"></a>
 </p>
 
 <p align="center">
-  <em>EOS M6 lens studio, a hand-built benchmark that combines measurements with procedural geometry.</em>
+  <sub>Canon EOS M6 · Lens Studio, a hand-built benchmark from measurements and procedural geometry. <a href="https://github.com/img2threejs/img2threejs-showcase/blob/8f79d4fe6bfe1af02e44bff94e25b62f629b6111/src/eos-m6-lens-studio/README.md">Study source</a></sub>
 </p>
 
 ## Quick start
 
 You need Node.js 18+, Python 3.10+, Git and a supported coding agent. The installer supports macOS and Linux.
 
-Use a trusted, writable checkout of this revision. On GitHub you can also choose **Code → Download ZIP** for the revision you want and extract it.
-
-Point your agent at the folder's `SKILL.md`.
+1. Get a trusted, writable checkout of this revision. On GitHub you can also choose **Code → Download ZIP** and extract it.
+2. Point your agent at the folder's `SKILL.md`.
+3. Continue with [Try it with one photo](#try-it-with-one-photo).
 
 <details>
-<summary>Install a pinned release instead</summary>
+<summary>Install a pinned release</summary>
 
 The latest release may predate the one-photo procedural path, so pin a tag or commit that contains it. To pin an unreleased feature, check that the commit includes it. Replace the placeholder on the first line, and replace `codex` with your agent (`claude`, `codex`, `opencode` or `hermes`) in the install command.
 
@@ -98,9 +100,9 @@ Check optional plugin readiness, which is separate from this run, and note its e
 python3 -B "$SKILL/forge/preflight.py"
 ```
 
-Exit 0 covers only the plugin domains you selected. With none selected it prints the same rows even over a corrupt unused registry, so it never means a healthy installation or permission for an unselected domain, and an empty selection alone is not an error. Even on 0, stop and report known or signaled damage, a partial or ambiguous setup or any other error; otherwise carry on: a new, explicit standalone `procedural-generic` request works with an empty selection.
+Exit 0 covers only the plugin domains you selected. With none selected it prints the same rows even over a corrupt unused registry, so it never means a healthy installation or permission for an unselected domain, and an empty selection alone is not an error. Even on 0, stop and report known or signaled damage, a partial or ambiguous setup or any other error. Otherwise carry on, because a new, explicit standalone `procedural-generic` request works with an empty selection.
 
-Exit 1 is what you get without plugins: it lists `blocked` rows, but a damaged setup prints the same rows, so exit 1 alone settles nothing. It does not stop a new generic procedural run, and you do not need the suggested repair for one, only if this read-only check exits 0 because neither `$IMG2_HOME` (default `~/.img2`) nor `$IMG2_HARNESS_DIR` (default `$IMG2_HOME/harness`) exists:
+Exit 1 is what you get without plugins. It lists `blocked` rows, but a damaged setup prints the same rows, so exit 1 alone settles nothing. It does not stop a new generic procedural run, which can go on without repair only if this read-only check exits 0 because neither `$IMG2_HOME` (default `~/.img2`) nor `$IMG2_HARNESS_DIR` (default `$IMG2_HOME/harness`) exists:
 
 ```sh
 python3 - <<'PY'
@@ -119,7 +121,7 @@ for path in (home, pathlib.Path(os.environ.get("IMG2_HARNESS_DIR") or home / "ha
 PY
 ```
 
-Anything else stops the run until you report it: invalid selectors, an existing damaged, partial, ambiguous or unreadable setup, a dangling link, a relative path, or any other error. Do not repair, install or authorize anything to get past it. The static character profile `procedural-character` is built-in and needs no plugin. A plugin domain such as `procedural-animated-character` or `--profile procedural-cs2` is refused until its plugin is installed. Do not swap in generic.
+Anything else stops the run until you report it. That includes invalid selectors, an existing damaged, partial, ambiguous or unreadable setup, a dangling link, a relative path and any other error. Do not repair, install or authorize anything to get past it. The static character profile `procedural-character` is built-in and needs no plugin. A plugin domain such as `procedural-animated-character` or `--profile procedural-cs2` is refused until its plugin is installed. Do not swap in generic.
 
 Start the run:
 
@@ -132,7 +134,7 @@ python3 -B "$SKILL/forge/state.py" init --state .img2threejs/state.json --refere
 python3 -B "$SKILL/forge/next.py" --state .img2threejs/state.json
 ```
 
-It writes only `.img2threejs/state.json` in the new folder, and `next.py` exits 0 at `step=image-analysis`: a normal handoff, not a stop. You or your model must look at the photo before anything is analysed. Do not mark a step you have not done. The `forge/` and `grimoire/` paths it prints are inside `$SKILL`.
+It writes only `.img2threejs/state.json` in the new folder, and `next.py` exits 0 at `step=image-analysis`, which is a normal handoff and not a stop. You or your model must look at the photo before anything is analysed. Do not mark a step you have not done. The `forge/` and `grimoire/` paths it prints are inside `$SKILL`.
 
 Later, resume without initializing again:
 
@@ -143,10 +145,10 @@ python3 -B "$SKILL/forge/next.py" --state .img2threejs/state.json
 
 If you are stuck:
 
-- `mkdir` says the folder exists: resume it or pick a new name. Never delete or re-initialize to get past a stop.
-- A `STOP:` line or exit 3 is a real stop: report the reason and give the input it asks for.
-- `spec-authoring` asks for a missing augmentation file (release 2.0.1, generic only): [follow this note](grimoire/build/detail_construction.md#if-the-generic-spec-authoring-command-stops).
-- The skill does not load or link: [installation troubleshooting](docs/INSTALL.md#6-when-something-is-off).
+- If `mkdir` says the folder exists, resume it or pick a new name. Never delete or re-initialize to get past a stop.
+- A `STOP:` line or exit 3 is a real stop, so report the reason and give the input it asks for.
+- If `spec-authoring` asks for a missing augmentation file (release 2.0.1, generic only), [follow this note](grimoire/build/detail_construction.md#if-the-generic-spec-authoring-command-stops).
+- If the skill does not load or link, see [installation troubleshooting](docs/INSTALL.md#6-when-something-is-off).
 
 One photo cannot show the back or the inside. Treat those as inferred or unknown, never as captured.
 
@@ -159,7 +161,9 @@ The [construction studies](grimoire/build/studies/README.md) are a hand-authored
 - **Lens.** `--grip-count 72` changes the 48 grip ribs to 72 and nothing else.
 - **Radio.** `--flutes 28` rebuilds the 40-flute tuner knob with 28 flutes and leaves the cabinet, grille and dial untouched.
 
-In the viewer, turning the tuner moves its pointer. In the Clay view, move the key light and look through the grille's round bores, which can close at steep angles. Use the [ray probe](grimoire/build/detail_construction.md#when-a-real-opening-looks-filled) when an opening looks filled. [Author your own parts](grimoire/build/detail_construction.md) the same way.
+In the viewer, turning the tuner moves its pointer. The grille is a punched sheet with 2,268 modeled round bores, and the installed trim covers some of them. In the Clay view, move the key light and look through the bores, which can close at steep angles. Use the [ray probe](grimoire/build/detail_construction.md#when-a-real-opening-looks-filled) when an opening looks filled. [Author your own parts](grimoire/build/detail_construction.md) the same way.
+
+The [lens](forge/tests/test_detail_lens.py) and [radio](forge/tests/test_detail_radio.py) tests check the rib spacing and the bore count.
 
 ## Honesty about limits
 
@@ -189,7 +193,7 @@ A single photo cannot establish depth or hidden surfaces. The skill uses symmetr
 | ★ Talon Knife \| Doppler Ruby (Factory New) | object | `v1.4.4` | [Live](https://img2threejs.io/#/demo/talon-doppler-ruby) | [code](https://github.com/img2threejs/img2threejs-showcase/blob/main/src/demos/talon-doppler-ruby/createTalonDopplerRubyModel.ts) |
 <!-- showcase:end -->
 
-The list is generated from the gallery's [`demos.json`](https://img2threejs.io/demos.json) by `scripts/ci/showcase_table.py`. **Built with** is the version tag in each demo's own `generatedWith` record, shown as — when it names none. The gallery source is [img2threejs/img2threejs-showcase](https://github.com/img2threejs/img2threejs-showcase).
+The list is generated from the gallery's [`demos.json`](https://img2threejs.io/demos.json) by `scripts/ci/showcase_table.py`. **Built with** is the version tag in each demo's own `generatedWith` record. It shows — when the record names none. The gallery source is [img2threejs/img2threejs-showcase](https://github.com/img2threejs/img2threejs-showcase).
 
 </details>
 
@@ -219,6 +223,15 @@ This table is a snapshot generated by `scripts/ci/plugin_table.py`. `img2 plugin
 - **Use it.** [Install and update](docs/INSTALL.md), [standard prompts](docs/standard-prompts/README.md) and the [textured GLB route](docs/TEXTURED.md).
 - **How it works.** [Architecture](docs/ARCHITECTURE.md), [script reference](grimoire/scripts.md), [token cost](docs/TOKEN_COST.md) and [plugins](docs/PLUGINS.md).
 - **Project.** [Roadmap](ROADMAP.md) and [changelog](CHANGELOG.md).
+
+## Achievements
+
+[Trendshift](https://trendshift.io/repositories/83608#achievements) ranked img2threejs **[#22](https://trendshift.io/api/badge/trendshift/repositories/83608/monthly?language=Python)** among Python repositories in July 2026.
+
+| Period | Python | All languages |
+| :--- | :---: | :---: |
+| 24 Jul 2026 | **[#1](https://trendshift.io/api/badge/trendshift/repositories/83608/daily?language=Python)** | **[#4](https://trendshift.io/api/badge/trendshift/repositories/83608/daily)** |
+| Week 30, 2026 | **[#4](https://trendshift.io/api/badge/trendshift/repositories/83608/weekly?language=Python)** | **[#10](https://trendshift.io/api/badge/trendshift/repositories/83608/weekly)** |
 
 ## Star history
 
@@ -366,3 +379,7 @@ Share a procedural material recipe, add a validation check or contribute a demo.
 ## License
 
 img2threejs is released under the Apache License 2.0. See [LICENSE](LICENSE).
+
+### Image attribution
+
+The 180 mm lens in the EOS M6 render was modelled from [Lucasbosch’s photograph](https://commons.wikimedia.org/wiki/File:Canon_EF_180mm_f3.5L_Macro_USM_front_angled.jpg). The adapted lens artwork and its renderings are available under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/). These terms cover that artwork and its renderings and leave the software license unchanged. [Credits and modifications](https://github.com/img2threejs/img2threejs-showcase/blob/8f79d4fe6bfe1af02e44bff94e25b62f629b6111/src/eos-m6-lens-studio/CREDITS.md#attribution-for-the-macro-artwork).
