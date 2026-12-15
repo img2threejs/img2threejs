@@ -69,6 +69,8 @@ def build_parts(flutes: int = DEFAULT_FLUTES) -> dict[str, Any]:
         "bottom": -41.6,
         "faceZ": 19.4,
         "backingZ": 17.38,
+        # The woven backing is open around the fixed tuner axle.
+        "axleOpening": 3.2,
         "boreRadii": [0.568, 0.445],
         "punchBevel": 0.14,
     }
@@ -84,14 +86,19 @@ def build_parts(flutes: int = DEFAULT_FLUTES) -> dict[str, Any]:
         ),
         "printZ": 19.4,
         "glassZ": 20.19,
+        # The sheet is cut this far around the scale plate; the bezel seats on the face.
+        "cutawayClearance": 0.1,
     }
     tuner = {
         "center": [43, -13.7],
-        "collarZ": 18.5,
+        # The collar flange seats on the grille face; its pilot drops through
+        # the sheet cutaway with clearance. Perforations stop at openingRadius.
+        "collarZ": 19.4,
         "collar": stepped_sleeve(
-            y0=0, bands=[(0.55, 14.75), (0.94, 15.13), (0.41, 14.74)],
+            y0=-0.9, bands=[(0.9, 11.75), (0.59, 15.13), (0.41, 14.74)],
             bore=10.74, chamfer=0.12, segments=128,
         ),
+        "cutawayRadius": 12.0,
         "openingRadius": 13.2,
         "turnZ": 20.58,
         "crownDepth": 4.82,

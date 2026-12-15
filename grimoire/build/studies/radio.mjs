@@ -333,6 +333,14 @@ function perforations(spec, dial, tuner) {
   const dialCut = section(dial.bezel.points, 1.1);
   const insideDial = (x, y, margin = 0) => inProfile(dialCut, x - dc[0], y - dc[1], margin);
   const insideTuner = (x, y, margin = 0) => (x - tc[0]) ** 2 + (y - tc[1]) ** 2 <= (tuner.openingRadius + margin) ** 2;
+  // Whole tiles are cut wherever they would touch the sunken scale plate or
+  // the collar pilot; the bezel and collar flange seat over the stepped edge.
+  const plateCut = section(dial.opening.points, -dial.cutawayClearance)
+    .map(([x, y]) => [x + dc[0], y + dc[1]]);
+  const cutaway = (l, b, r, t) =>
+    Math.hypot(Math.max(l - tc[0], 0, tc[0] - r), Math.max(b - tc[1], 0, tc[1] - t)) < tuner.cutawayRadius ||
+    [[l, b], [l, t], [r, t], [r, b]].some(([x, y]) => inProfile(plateCut, x, y)) ||
+    plateCut.some(([x, y]) => x > l && x < r && y > b && y < t);
   const removed = new Uint8Array(rows * subdivisions);
   const tiles = [];
   for (let row = 0; row < rows; row++) {
@@ -340,8 +348,7 @@ function perforations(spec, dial, tuner) {
     for (let a = 0; a < subdivisions;) {
       const end = Math.min(subdivisions, a + (a === 0 && row % 2 ? 1 : 2));
       const l = x0 + a * px / 2, r = x0 + end * px / 2;
-      const corners = [[l, b], [l, t], [r, t], [r, b]];
-      if (corners.every(([x, y]) => insideDial(x, y) || insideTuner(x, y))) {
+      if (cutaway(l, b, r, t)) {
         removed.fill(1, row * subdivisions + a, row * subdivisions + end);
       } else {
         const cx = (l + r) / 2, cy = (b + t) / 2;
@@ -435,7 +442,12 @@ function grille(parent, m) {
   const field = [[-half, bottom], [half, bottom], [half, top], [-half, top]];
   const back = faceZ - edge.depth;
   const uv = geometry => projector(geometry, 134, 78, 0, -4);
-  mesh(assembly, 'Recessed dark woven backing', uv(face(section(edge.points, 0.55), spec.backingZ)), m.cloth);
+  const axleOpening = Array.from({ length: 48 }, (_, i) => {
+    const a = -i * tau / 48;
+    return [tuner.center[0] + spec.axleOpening * Math.cos(a), tuner.center[1] + spec.axleOpening * Math.sin(a)];
+  });
+  mesh(assembly, 'Recessed dark woven backing', uv(face(section(edge.points, 0.55), spec.backingZ, [axleOpening])),
+    m.cloth);
   const { geometry, opens } = perforations(spec, dial, tuner);
   const finish = m.champagne.clone();
   finish.vertexColors = true;
@@ -501,8 +513,11 @@ function dial(parent, m, travel) {
   const item = group(parent, 'Recessed analog dial', ...spec.center);
   const { bezel, opening, printZ, glassZ } = spec;
   const z0 = 19.18, z1 = z0 + bezel.depth;
+  // The return's roll is trimmed where it seats on the grille face, so the
+  // visible flank is unchanged; the reveal and plate sit in the sheet cutaway.
+  const seat = parts.grille.faceZ, foot = 0.22 * (z0 + 0.43 - seat) / 0.43;
   mesh(item, 'Oxidized brass bezel return', skin([
-    [section(bezel.points, 0.22), z0], [bezel.points, z0 + 0.43], [section(bezel.points, 0.17), z1 - 0.44],
+    [section(bezel.points, foot), seat], [bezel.points, z0 + 0.43], [section(bezel.points, 0.17), z1 - 0.44],
   ]), m.agedBrass);
   mesh(item, 'Burnished brass bezel rim', skin([
     [section(bezel.points, 0.17), z1 - 0.44], [section(bezel.points, 0.55), z1 - 0.12],

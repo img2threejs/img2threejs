@@ -6,13 +6,117 @@ import json
 import math
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
+
+if __package__:
+    from .showcase_test_support import showcase_root
+else:
+    from showcase_test_support import showcase_root
 
 
 ROOT = Path(__file__).resolve().parents[2]
 STUDY = ROOT / "grimoire/build/studies/radio_parts.py"
+
+# Count triangle pairs where an edge of one passes through the other's open
+# interior; touching seats and shared edges are not crossings.
+PROBE = r"""
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { Box3, Matrix4, Ray, Vector3 } from 'three';
+
+const noop = () => {};
+const context = new Proxy({
+  measureText: () => ({ width: 1 }),
+  createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+}, { get: (target, key) => target[key] ?? noop });
+globalThis.document = { createElement: () => ({ getContext: () => context }) };
+const { createRadioModel } = await import('./radio.mjs');
+
+function triangles(mesh) {
+  const p = mesh.geometry.getAttribute('position'), index = mesh.geometry.index?.array, out = [];
+  const matrix = new Matrix4();
+  for (let k = 0; k < (mesh.isInstancedMesh ? mesh.count : 1); k++) {
+    if (mesh.isInstancedMesh) {
+      mesh.getMatrixAt(k, matrix);
+      matrix.premultiply(mesh.matrixWorld);
+    } else matrix.copy(mesh.matrixWorld);
+    for (let i = 0; i < (index ? index.length : p.count); i += 3) {
+      const t = [0, 1, 2].map(j => new Vector3().fromBufferAttribute(p, index ? index[i + j] : i + j).applyMatrix4(matrix));
+      t.box = new Box3().setFromPoints(t);
+      out.push(t);
+    }
+  }
+  return out;
+}
+
+const eps = 2e-6, ray = new Ray(), hit = new Vector3(), dir = new Vector3(), off = new Vector3();
+function pierces(a, b) {
+  for (let i = 0; i < 3; i++) {
+    const length = dir.subVectors(a[(i + 1) % 3], a[i]).length();
+    if (length < eps || !ray.set(a[i], dir.normalize()).intersectTriangle(...b, false, hit)) continue;
+    const s = hit.distanceTo(a[i]);
+    if (s > eps && s < length - eps && b.every((c, j) => {
+      dir.subVectors(b[(j + 1) % 3], c).normalize();
+      off.subVectors(hit, c);
+      return off.addScaledVector(dir, -off.dot(dir)).length() >= eps;
+    })) return true;
+  }
+  return false;
+}
+
+function crossings(layer, part) {
+  const cells = new Map(), bound = new Box3();
+  const span = (box, visit) => {
+    for (let x = Math.floor(box.min.x); x <= Math.floor(box.max.x); x++)
+      for (let y = Math.floor(box.min.y); y <= Math.floor(box.max.y); y++) visit(x * 4096 + y);
+  };
+  part.forEach((t, k) => {
+    bound.union(t.box);
+    span(t.box, cell => (cells.get(cell) ?? cells.set(cell, []).get(cell)).push(k));
+  });
+  let count = 0;
+  for (const t of layer) {
+    if (!t.box.intersectsBox(bound)) continue;
+    const seen = new Set();
+    span(t.box, cell => {
+      for (const k of cells.get(cell) ?? []) {
+        if (seen.has(k)) continue;
+        seen.add(k);
+        const u = part[k];
+        if (u.box.intersectsBox(t.box) && (pierces(t, u) || pierces(u, t))) count++;
+      }
+    });
+  }
+  return count;
+}
+
+const root = createRadioModel();
+root.updateMatrixWorld(true);
+const sheet = root.getObjectByName('Champagne sheet with round through-bores');
+
+test('the seated trim leaves every aperture in the sheet', () => {
+  assert.equal(sheet.userData.apertures, 2268);
+});
+
+test('no dial or tuner part passes through the grille sheet or woven backing', () => {
+  const trim = [];
+  for (const name of ['Recessed analog dial', 'Concentric tuning assembly'])
+    root.getObjectByName(name).traverse(item => { if (item.isMesh) trim.push(item); });
+  const found = {};
+  for (const layer of [sheet, root.getObjectByName('Recessed dark woven backing')]) {
+    const own = triangles(layer);
+    for (const part of trim) {
+      const count = crossings(own, triangles(part));
+      if (count) found[`${layer.name} x ${part.name}`] = count;
+    }
+  }
+  assert.deepEqual(found, {});
+});
+"""
 
 
 def generate(*args: str) -> subprocess.CompletedProcess[str]:
@@ -144,6 +248,38 @@ class RadioDetailTest(unittest.TestCase):
         self.assertGreater(recesses[-1], 0.35)
         self.assertGreater(max(recesses) - recesses[-1], 0.25)
         self.assertLess(max(recesses), tuner["crownDepth"] / 4)
+
+    def test_collar_seats_on_the_face_over_a_covered_cutaway(self) -> None:
+        _, parts = self.read_parts()
+        grille, tuner = parts["grille"], parts["tuner"]
+        face, back = grille["faceZ"], grille["faceZ"] - grille["edge"]["depth"]
+        cutaway = tuner["cutawayRadius"]
+        section = tuner["collar"]["points"]
+        # Any collar wall within the sheet's thickness is the pilot, clear of the cut.
+        for (ra, ya), (rb, yb) in zip(section, section[1:]):
+            za, zb = sorted(tuner["collarZ"] + y for y in (ya, yb))
+            if za < face and zb > back:
+                self.assertLess(max(ra, rb), cutaway - 0.1)
+        # A stepped tile edge touching the cutaway circle stays under the flange.
+        flange = max(r for r, y in section if tuner["collarZ"] + y == face)
+        self.assertGreater(flange - (cutaway + math.hypot(*grille["pitch"])), 0.25)
+        self.assertGreater(tuner["openingRadius"], cutaway)
+        self.assertGreater(grille["axleOpening"] - tuner["axleRadius"], 0.12)
+
+    def test_trim_does_not_pierce_the_grille_on_real_three(self) -> None:
+        modules = showcase_root() / "node_modules"
+        self.assertTrue((modules / "three/package.json").is_file(), f"Three.js missing in {modules}")
+        for count in ("40", "28"):
+            with self.subTest(flutes=count), tempfile.TemporaryDirectory(prefix="img2threejs-radio-") as tmp:
+                work = Path(tmp)
+                (work / "node_modules").symlink_to(modules, target_is_directory=True)
+                for name in ("radio.mjs", "geometry.mjs"):
+                    shutil.copyfile(STUDY.parent / name, work / name)
+                (work / "radio-parts.mjs").write_text(self.read_parts("--flutes", count)[0], encoding="utf-8")
+                (work / "probe.mjs").write_text(PROBE, encoding="utf-8")
+                result = subprocess.run(["node", "--test", "probe.mjs"], cwd=work,
+                                        capture_output=True, text=True, timeout=60)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
 if __name__ == "__main__":
