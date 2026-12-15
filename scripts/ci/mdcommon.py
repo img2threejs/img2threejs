@@ -8,13 +8,16 @@ import sys
 FENCE_RE = re.compile(r"^\s{0,3}(`{3,}(?!.*`)|~{3,})")
 BLANK_LINE_RE = re.compile(r"\n[ \t]*\n")
 BACKTICK_RUN_RE = re.compile(r"`+")
+# A comment opening a line (0-3 spaces in) starts an HTML block, which interrupts a paragraph.
+BLOCK_COMMENT_RE = re.compile(r"\n {0,3}<!--")
 
 
 def _scan(lines):
     """Return (fenced line indexes, hidden spans) of "\n".join(lines), consuming whichever comes first.
 
     A fence (opening at a line start, closed by a bare run of its character at least as long), an HTML
-    comment (to `-->` or the end) or an inline code span (closed by an equal run, within one paragraph):
+    comment (to `-->` or the end) or an inline code span (closed by an equal run, within one paragraph,
+    which a blank line, a fence or a line-start comment ends):
     whatever opens first hides what looks like the others inside it.
     """
     joined = "\n".join(lines)
@@ -46,7 +49,9 @@ def _scan(lines):
         elif tick:
             run = tick.group()
             blank = BLANK_LINE_RE.search(joined, code)
+            block = BLOCK_COMMENT_RE.search(joined, code)
             limit = min(blank.start() if blank else len(joined),
+                        block.start() if block else len(joined),
                         open_at[o] if o < len(openers) else len(joined))
             closer = re.compile(rf"(?<!`){run}(?!`)").search(joined, tick.end(), limit)
             pos = closer.end() if closer else tick.end()

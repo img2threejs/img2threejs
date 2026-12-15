@@ -9,8 +9,8 @@ No flag prints the rendered table. --check exits 1 on drift; --write updates the
 Link-only mode: a README with no table may opt in with one standalone <!-- showcase:link-only -->
 line directly below its [Showcase](https://img2threejs.io/) heading link. --check and --write then only
 validate that shape (exit 0, no network, no writes) and exit 2 on any other state: a missing, wrong
-or hidden link (inside a fence or comment), a duplicate or inline marker, or table markers alongside
-it. With no flag the table is printed as before, after the same validation of a link-only document.
+or hidden link or marker (inside a fence, code span or comment), a duplicate or inline marker, or
+table markers alongside it. With no flag the table is printed as before, after the same validation of a link-only document.
 """
 import argparse
 import json
@@ -24,6 +24,7 @@ from plugin_table import cell, replace_block
 CATALOG_URL = "https://img2threejs.io/demos.json"
 START, END = "<!-- showcase:start -->", "<!-- showcase:end -->"
 LINK_ONLY = "<!-- showcase:link-only -->"
+LINK_ONLY_TOKEN = "showcase-link-only-marker"  # plain text standing in for the marker when checking visibility
 SHOWCASE_LINK = re.compile(r"#{1,6} \[Showcase\]\(https://img2threejs\.io/\)")
 LIMIT = 12
 REQUIRED = ("id", "title", "subjectClass", "status", "updatedAt", "url", "sourceUrl")
@@ -55,10 +56,13 @@ def check_link_only(text):
         raise ValueError(f"link-only mode needs exactly one standalone {LINK_ONLY} line")
     if START in text or END in text:
         raise ValueError("link-only mode cannot be mixed with the demo table markers")
-    # The marker is a comment itself, so only the heading above it is checked for being visible: a heading
-    # inside a fence or an earlier comment is an example, not the link.
-    if at[0] == 0 or not SHOWCASE_LINK.match(visible_text(text).split("\n")[at[0] - 1]):
-        raise ValueError(f"{LINK_ONLY} must directly follow a visible heading that starts with [Showcase](https://img2threejs.io/)")
+    # The marker is a comment itself, so a plain token stands in for it: that token and the heading above it
+    # must both stay visible. Either one inside a fence, code span or earlier comment is an example, not the link.
+    lines[at[0]] = LINK_ONLY_TOKEN
+    shown = visible_text("\n".join(lines)).split("\n")
+    if at[0] == 0 or shown[at[0]] != LINK_ONLY_TOKEN or not SHOWCASE_LINK.match(shown[at[0] - 1]):
+        raise ValueError(f"{LINK_ONLY} must directly follow a visible heading that starts with "
+                         "[Showcase](https://img2threejs.io/), outside any fence, code span or comment")
 
 
 def render(demos, limit=LIMIT):
