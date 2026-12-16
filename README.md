@@ -39,7 +39,7 @@ Ask your agent for editable, procedural Three.js and it builds a code-only model
   </tr>
 </table>
 
-### [Showcase](https://img2threejs.io/) ↗ &nbsp;·&nbsp; [Playground](https://playground.img2threejs.io/) ↗ <sub>(sign-in required)</sub>
+### [Showcase](https://img2threejs.io/)&#8239;↗ · [Playground](https://playground.img2threejs.io/)&#8239;↗ <sub>(sign&#8209;in&nbsp;required)</sub>
 <!-- showcase:link-only -->
 
 </div>
