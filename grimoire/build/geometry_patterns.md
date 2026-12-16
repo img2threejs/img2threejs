@@ -1,6 +1,8 @@
 # Procedural Three.js Object Patterns
 
-Use this reference only when implementing a model.
+Use this reference when choosing how to construct a model. Before writing the spec, use
+[detail construction](detail_construction.md) to choose and join parts from one image, including
+close-up details, changing sections and mixed hard/soft forms.
 
 ## Geometry Choices
 
@@ -12,15 +14,173 @@ Use this reference only when implementing a model.
 - lathe: vases, bottles, bowls, lamps, wheels
 - tube along curve: cables, roots, branches, straps, hoses — constant radius, so never for anything
   that must come to a point
-- tapered-sweep: hair locks, horns, tails, claws, blade tips — anything with a curved spine that
-  narrows to a real point. `rx`/`rz` vary per station and framing uses parallel transport, because
-  `extrudePath`'s Frenet frames flip 180° at an inflection. Prefer this over `tube` whenever the
-  cross-section changes: a lock that does not taper reads as a noodle, and the validator warns when
-  authored stations do not actually taper.
+- tapered-sweep: a genuinely tapering volume, such as a horn, stalk or hair lock. `rx`/`rz` vary per
+  elliptical station and the framing uses parallel transport; a tube has a constant circular
+  section. The sweep need not end at a point, but strict validation rejects barely tapered stations.
 - instanced mesh: screws, rivets, leaves, needles, scales, pebbles, repeated ornaments
-- plane cards: thin leaves, feathers, labels, cloth strips, decals — needs an alpha texture to read
-  as anything but an opaque rectangle, and this pipeline emits no textures. Rejected outright for
-  hair.
+- plane cards: thin leaves, feathers, labels, cloth strips, decals — use actual alpha where the cut
+  outline matters; a description of a texture does not make a cutout. Rejected outright for hair.
+
+## Pick the construction by the cue
+
+- **Turned shoulders or open rims:** draw a radial cross-section first. `latheProfile` takes
+  `[radius, y]`; for a hollow sleeve trace the outer wall toward +Y, cross the far rim to the bore,
+  return on the inner wall and cross the near rim. Repeat the start point to close the profile;
+  the emitter does not cap it for you and clamps radii below `0.0001`.
+- **Asymmetric plate or aperture:** keep the observed offsets. Use `profile2D.points` and `holes`
+  for shape and through-cut, extruded from local Z=0 to `depth`. Different planar corner radii shape
+  the outline, not the front and back rims (`bevelEnabled: false`). Model the liner or pocket floor
+  at its real seat depth; darkness alone is not a reveal.
+- **Housing that changes section, or whose opening turns a corner:** use `tapered-sweep` with
+  `geometryDescriptor.taperedSweep.stations` for a genuinely tapering elliptical loft. For a
+  barely tapered or non-elliptical section, keep the real contour in TypeScript instead of forcing
+  the taper; see the [section lesson and strict stops](detail_construction.md#native-choices-and-when-to-change-method).
+  A blind or off-axis cavity is not an XY through-hole. Use an authored
+  [SDF subtraction](implicit_sdf_modeling.md) where the geometry fits, or a real wall and seat.
+  Keep the attachment and evidence mapping when refining the surface.
+
+### Continuous relief on a turned wall
+
+A fluted bottle can match the outline with every groove missing. If the wall itself is pressed,
+form its relief in one connected surface, not on a second cylinder laid over it. A plain lathe varies
+radius by height, not angle. Make raised strips or other proud details as separate repeats only for
+real additions with gaps. Use the finish for grain and paint, not for formed recesses.
+
+Estimate pitch only on a known circular section in a rectified, nearly orthographic level view.
+On the visible arc away from the limbs, pick consecutive equivalent features on that circle (e.g.
+crest centers). With center `xc` and radius `Rpx` in pixels, `asin((x − xc) / Rpx)` gives the surface
+angle from the front meridian, not the angle of a line in the image. Estimate the count as
+`2π / median angular pitch` (radians); use pitch spread and uncertainty in `xc` and `Rpx` to give a
+plausible count range. Don't double the visible marks or claim unobserved count, depth or phase.
+
+For phase, use a rectified, level +Z view (local +X to image right, +Y up, centered, unmirrored)
+and the `Rpx` of the landmark's own circle (the crest circle for crests), not the outer silhouette
+for a recessed floor. With `alphaDeg = asin((x − xc) / Rpx)` in degrees, a floor gives
+`phaseDeg = alphaDeg − 90`; a crest center gives `alphaDeg − 90 − 180 / count`, modulo
+`360 / count`. Prefer crests if the recess radius is unknown. Add any independently known rotation,
+keep uncertainty and infer no hidden depth.
+
+Use this editable local Three.js wall only as a product-source refinement of a valid representation
+in the relevant unlocked pass. Keep the assembly datums, pivot, part IDs, materials and feature
+links; don't bypass a strict stop. The recipe is an open outer wall, not a standalone spec, closed
+solid or proof of fit. Join compatible end profiles to its unchanged circular seating bands using
+matching boundary samples. For a hollow part, bridge the rims to an inward-facing return wall and
+measure positive thickness through the grooves and joins; label inferred dimensions. Don't cap an
+intended opening. Recheck sections, seating and clearances against the actual mating parts in assembly.
+
+Local Y runs from 0 to `height`. Angle θ starts at +X toward −Z, as for the radial grip; front +Z is
+−π/2. `phaseDeg: 0` puts a groove floor at +X. The radius is
+`R − depth * s(y) * (1 + cos(count * (θ − phase))) / 2`: inward only. Smoothstep ramps `s(y)` up and
+down with zero slope at both ends of each fade. `band.start`, `band.end` and `band.fade` are local
+lengths. Supply a local `THREE` namespace. This example limits local radius and height to `1e-4`
+through `1e4`, avoids near-collapsed features and checks the allocation against both the supplied
+triangle budget and a one-million-triangle ceiling. These are recipe limits, not fit tolerances.
+
+```js
+function flutedWall({ radius, height, count, depth, phaseDeg, band, segmentsPerFlute = 8,
+                      segmentsPerFade = 2, maxTriangles }) {
+  const { start, end, fade } = band ?? {};
+  if (![radius, height, depth, phaseDeg, start, end, fade].every(Number.isFinite) ||
+      radius < 1e-4 || radius > 1e4 || height < 1e-4 || height > 1e4 ||
+      depth < 0 || (depth > 0 && depth < radius * 1e-6) || radius - depth < radius * 1e-6 ||
+      fade <= 0 || !Number.isSafeInteger(count) || count < 1 ||
+      !Number.isSafeInteger(segmentsPerFlute) || segmentsPerFlute < 8 || segmentsPerFlute % 2 ||
+      ![2, 4, 8].includes(segmentsPerFade) ||
+      !Number.isSafeInteger(maxTriangles) || maxTriangles < 1) {
+    throw new RangeError('Invalid fluted wall dimensions, sampling or budget');
+  }
+  const lo = start + fade, hi = end - fade;
+  // Rings at equal fade steps; between them the rendered contour is straight.
+  const steps = Array.from({ length: segmentsPerFade + 1 }, (_, j) => fade * j / segmentsPerFade);
+  const ys = [0, ...steps.map(f => start + f), ...steps.map(f => end - f).reverse(), height];
+  if (ys.some((y, i) => i > 0 && !(y - ys[i - 1] >= height * 1e-6))) {
+    throw new RangeError('Need positive seating bands, fades and a full-depth span');
+  }
+  const sectors = count * segmentsPerFlute;
+  const triangles = 2 * sectors * (ys.length - 1);
+  if (!Number.isSafeInteger(triangles) || triangles > Math.min(maxTriangles, 1_000_000)) {
+    throw new RangeError('Fluted wall exceeds triangle budget');
+  }
+
+  const stride = sectors + 1, vertices = stride * ys.length;
+  const positions = new Float32Array(3 * vertices);
+  const normals = new Float32Array(3 * vertices);
+  const uv = new Float32Array(2 * vertices);
+  const indices = vertices <= 65535 ? new Uint16Array(3 * triangles) : new Uint32Array(3 * triangles);
+  const phase = (phaseDeg % 360) * Math.PI / 180;
+  let index = 0;
+  for (const [row, y] of ys.entries()) {
+    const base = row * stride, seam = base + sectors;
+    const t = y <= start || y >= end ? 0 : y < lo ? (y - start) / fade : y > hi ? (end - y) / fade : 1;
+    const s = t * t * (3 - 2 * t);
+    const ds = 6 * t * (1 - t) * (y < lo ? 1 : -1) / fade;
+    for (let i = 0; i < sectors; i++) {
+      const a = base + i, u = i / sectors, theta = 2 * Math.PI * u;
+      const c = Math.cos(theta), sn = Math.sin(theta), arg = count * (theta - phase);
+      const wave = (1 + Math.cos(arg)) / 2;
+      const r = radius - depth * s * wave;
+      positions[3 * a] = r * c;
+      positions[3 * a + 1] = y;
+      positions[3 * a + 2] = -r * sn;
+      // Outward normal before normalization: e_r - (dr/dθ)/r * e_θ - (dr/dy) * e_y.
+      const q = depth * s * count * Math.sin(arg) / (2 * r);
+      const ny = depth * ds * wave;
+      const len = Math.hypot(1, q, ny);
+      normals[3 * a] = (c + q * sn) / len;
+      normals[3 * a + 1] = ny / len;
+      normals[3 * a + 2] = (-sn + q * c) / len;
+      uv[2 * a] = u;
+      uv[2 * a + 1] = y / height;
+      if (row + 1 < ys.length) {
+        const b = a + 1, d = a + stride;
+        indices[index++] = a; indices[index++] = b; indices[index++] = d;
+        indices[index++] = b; indices[index++] = d + 1; indices[index++] = d;
+      }
+    }
+    positions.copyWithin(3 * seam, 3 * base, 3 * base + 3);
+    normals.copyWithin(3 * seam, 3 * base, 3 * base + 3);
+    uv[2 * seam] = 1;
+    uv[2 * seam + 1] = uv[2 * base + 1];
+  }
+  return new THREE.BufferGeometry()
+    .setAttribute('position', new THREE.BufferAttribute(positions, 3))
+    .setAttribute('normal', new THREE.BufferAttribute(normals, 3))
+    .setAttribute('uv', new THREE.BufferAttribute(uv, 2))
+    .setIndex(new THREE.BufferAttribute(indices, 1));
+}
+
+const bottleWall = flutedWall({ radius: 2, height: 5, count: 8, depth: 0.25, phaseDeg: 0,
+  band: { start: 0.6, end: 4, fade: 0.5 }, segmentsPerFade: 4, maxTriangles: 2000 });
+```
+
+The open wall costs `2 * count * segmentsPerFlute * (rowCount - 1)` triangles, with
+`rowCount = 2 * segmentsPerFade + 4` (1408 for `bottleWall`). U splits at the
+copied seam and follows angle; V follows height, not the ring index. Set texture aspect or repeats
+from physical arc length versus height (roughly `2πR / height` for shallow flutes); angular U is not
+uniform arc length through deep grooves. Use whole U repeats of tileable samples with matching
+edges, not a stretched unique print or one wrapped photo patch. Inspect checker density and seam,
+key-only highlights and neutral clay relief before judging the finish.
+
+The formula is the continuous target; vertices can miss off-grid extrema. At 8 samples per groove
+with a half-sample phase offset, emitted radii span about 92.4% of `depth`: check the section,
+then align phase or raise the even `segmentsPerFlute` within budget. Seats are N-gons,
+`N = count * segmentsPerFlute`; allow the sagitta `R * (1 − cos(π / N))`, large at low counts. To
+meet a full, unrotated Three lathe at the same height and radius, match N and absorb its +Z start
+versus the wall's +X: with N divisible by 4, wall index = lathe index − N/4 (mod N). Otherwise
+orient the parts or explicitly resample a transition; divisibility alone doesn't cover other
+transforms. `stepped_sleeve` caps segments at 128. Never mask a mismatch with a ripped, stacked or
+sealed join.
+
+Each fade has `segmentsPerFade` straight segments (2, 4 or 8; default 2). Vertices lie on the
+smoothstep target only at its rings; analytic normals shade between them as if curved but don't move
+the silhouette or section. At 2, the rings sit at t = 0, ½ and 1, where smoothstep equals t, so the
+fade renders as a straight chamfer. On a fully sampled groove floor the peak radial error is about
+9.6%, 3.5% and 1.0% of `depth` at 2, 4 and 8. Each extra segment per fade adds two rings and
+`4 * count * segmentsPerFlute` triangles. A radial error `e` at distance `d` projects to about
+`e * viewportHeightPx / (2 * d * tan(fov / 2))` pixels for vertical field of view `fov` (orthographic:
+`e * viewportHeightPx * zoom / (top − bottom)`). For close-ups pick the smallest value whose
+`peak * depth` projects within your tolerance, or measure the rendered section against the target;
+keep 2 for distant or shallow relief. Denser rings shrink the error; they don't remove it.
 
 ## Material Recipes
 
@@ -47,6 +207,8 @@ For each material, prefer a layered description:
 - `localOverrides`: named regions where color/roughness/bump differs from the base.
 
 Local overrides should answer: where, what changes, how strong, and which image evidence supports it.
+They describe the intended finish; check the emitter and the actual bound material before crediting
+any field as a rendered effect. `component.material` names the existing `materials[].id`.
 
 ## Local Feature Types
 
@@ -72,18 +234,19 @@ Each feature should include placement, approximate size, orientation, material e
 Concrete Three.js material/geometry approach per `detailInventory` kind. Cross-reference
 `grimoire/intake/detail_inventory.md` for the full taxonomy and the evidence/mapping rule.
 
-- gloss: `MeshPhysicalMaterial` with a low-`roughness` localOverride (0.05-0.2) sized to the
-  hotspot region; use `clearcoat`/`clearcoatRoughness` for a lacquer layer over a rougher
-  base, `anisotropy`/`anisotropyRotation` for brushed/streaked highlights.
-- bevel: real geometry, not a normal map - `edgeTreatment.type = chamfer`, `bevelRadius`
-  object-relative (0.02-0.08), `segments` 2-4 for a soft catch-light rim, 1 for a hard edge.
-- fastener: `InstancedMesh` for the repeated part; `count` + spacing pattern (linear, radial,
-  grid) + head shape (hemisphere/flat/hex) + recess (raised vs countersunk); low-roughness
-  metal material on the head crown.
-- linework: pick engraved groove (real recessed geometry along a path, catches shadow),
-  painted line/decal (canvas-texture localOverride, color contrast only, no relief), or
-  panel-line (thin dark AO/roughness localOverride along a seam, no depth) - match whichever
-  the reference evidence shows; do not default to decal for something that casts a shadow.
+- gloss: bind a lower-roughness material to the actual region. Use `clearcoat` and `clearcoatRoughness`
+  for lacquer over a rougher base, or `anisotropy` and `anisotropyRotation` for brushed highlights.
+  Keep highlights in the lighting response, not in the base color.
+- bevel: cut an actual facet or shape a rounded rim. Bound its width by local wall thickness and
+  neighboring edges. `edgeTreatment.bevelRadius` does not bevel a spec extrude; don't add unsupported
+  descriptor keys to emitted TypeScript literals.
+- fastener: model the crown, recess, seat and material separately from the grip. Use radial instances
+  only for radial patterns. For a line or grid, use named, explicitly placed components or author a
+  separate Three.js refinement; a `placement.mode` label does not change the emitter's radial loop.
+- linework: use recessed geometry for an engraving or seam that breaks a highlight; use albedo for
+  ink. `localOverrides` text does not draw glyphs. For an original mark, keep an editable stencil or
+  sRGB `CanvasTexture` in product TypeScript and bind it to the actual UV-aligned surface with no
+  bump. Use a color/AO seam without depth only if that is all the evidence supports.
 - stain: `material.localOverrides` region with `dirtAmount`, `cavityBias` (concentrate in
   crevices), `streak` (directional, usually gravity-down), `patinaColor` for oxidation hue
   shift, or a `fadedMask` (lighter, desaturated) for sun-bleaching - the inverse of dirt.
@@ -124,7 +287,7 @@ A procedural object is usually failing when:
 - every edge is perfectly sharp or perfectly smooth
 - material has one flat color and no roughness variation
 - lighting hides the form instead of explaining it
-- repeated details are too evenly spaced
+- repeated details drift off the part's datum, or their visible spacing disagrees with the evidence
 - close-up details add triangles but not recognizability
 
 ---
@@ -135,7 +298,11 @@ A procedural object is usually failing when:
 
 **Blockout must contain every silhouette-defining macro part.** A bike blockout with the frame but no wheels does not read as a bike, and coarse silhouette-IoU won't catch the omission. Put wheels/blade/major masses in at `level: macro`.
 
-**Root/container `transform.scale` MUST be `[1,1,1]`.** Children parent to the root node and inherit its transform — a `0.02` "hide" scale shrinks the whole model to a speck. Hide the container with a transparent material (`opacity:0`), never with scale.
+**Keep dimensions separate from pivot transforms.** The factory bakes shape scale into vertices;
+children inherit parent-local position and rotation, not the parent's baked vertex scale. Set
+`transform.scale` to `[1,1,1]` for a descriptor already in finished spec units; it takes precedence
+over `dimensions` for mesh scaling. A non-rendering container uses a transparent material, not a
+tiny visibility scale.
 
 **Cloned components inherit `actionProfile.animationRole` — reset it.** Cloning a seeded root carries `animationRole:"root"`, and `root` ∈ ATTACHMENT_ROLES, so every part trips the structural attachment gate. Set a sensible per-part `animationRole` (e.g. `"static-part"`); keep roles like `handle` off non-appendage parts.
 

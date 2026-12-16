@@ -1,12 +1,16 @@
+import contextlib
+import io
 import json
 import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import md_links  # noqa: E402
 import md_tables  # noqa: E402
+import mdcommon  # noqa: E402
 import plugin_table  # noqa: E402
 import pr_scope  # noqa: E402
 import showcase_table  # noqa: E402
@@ -210,6 +214,203 @@ class ShowcaseTableTest(unittest.TestCase):
         with open(self.cat, "w") as f:
             f.write('{"demos": [{"id": "x"}]}')
         self.assertEqual(self._run("--check"), 2)
+
+
+LINK = "### [Showcase](https://img2threejs.io/) · [Playground](https://playground.img2threejs.io/)"
+MARK = "<!-- showcase:link-only -->"
+TABLE = "<!-- showcase:start -->\nold\n<!-- showcase:end -->"
+
+
+class ShowcaseLinkOnlyTest(unittest.TestCase):
+    """A README may opt out of the generated table with one marker below its [Showcase] link."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.readme = os.path.join(tmp.name, "README.md")
+
+    def _run(self, text, *flags):
+        data = text if isinstance(text, bytes) else text.encode()
+        with open(self.readme, "wb") as f:
+            f.write(data)
+        err = io.StringIO()
+        # The default catalog is a network URL; reaching it would fail the run, so success proves it was not read.
+        with mock.patch.object(showcase_table.urllib.request, "urlopen", side_effect=AssertionError("network")), \
+                contextlib.redirect_stderr(err):
+            code = showcase_table.main(["--readme", self.readme, *flags])
+        with open(self.readme, "rb") as f:
+            self.assertEqual(f.read(), data, "the README must not change")
+        return code, err.getvalue()
+
+    def test_valid_document_passes_check_and_write_without_network_or_changes(self):
+        doc = f"intro\n\n{LINK} <sub>(sign-in required)</sub>\n{MARK}\n\n---\n"
+        for flag in ("--check", "--write"):
+            with self.subTest(flag=flag):
+                self.assertEqual(self._run(doc, flag), (0, ""))
+
+    def test_repository_readme_is_in_link_only_mode(self):
+        # --write runs on a disposable copy, never on the checkout.
+        with open(os.path.join(os.path.dirname(__file__), "..", "..", "..", "README.md"), "rb") as f:
+            data = f.read()
+        for flag in ("--check", "--write"):
+            self.assertEqual(self._run(data, flag), (0, ""))
+
+    def test_invalid_states_fail_closed(self):
+        bad = {
+            "no link above": f"text\n{MARK}\n",
+            "first line": f"{MARK}\n{LINK}\n",
+            "blank line between": f"{LINK}\n\n{MARK}\n",
+            "wrong host": f"### [Showcase](https://example.com/)\n{MARK}\n",
+            "wrong path": f"### [Showcase](https://img2threejs.io/demos.json)\n{MARK}\n",
+            "wrong label": f"### [Gallery](https://img2threejs.io/)\n{MARK}\n",
+            "image link": f"### ![Showcase](https://img2threejs.io/)\n{MARK}\n",
+            "backticked example": f"`### [Showcase](https://img2threejs.io/)`\n{MARK}\n",
+            "not a heading": f"see [Showcase](https://img2threejs.io/)\n{MARK}\n",
+            "duplicate marker": f"{LINK}\n{MARK}\n{MARK}\n",
+            "marker repeated inline": f"{LINK}\n{MARK}\nsee {MARK}\n",
+            "not standalone": f"{LINK}\nx {MARK}\n",
+            "mixed with table": f"{LINK}\n{MARK}\n{TABLE}\n",
+            "not utf-8": b"\xff\xfe" + MARK.encode(),
+        }
+        for name, doc in bad.items():
+            for flag in ("--check", "--write"):
+                with self.subTest(case=name, flag=flag):
+                    code, err = self._run(doc, flag)
+                    self.assertEqual(code, 2)
+                    self.assertIn("showcase_table:", err)
+
+    def test_heading_and_marker_hidden_in_a_fence_or_comment_fail_closed(self):
+        hidden = {
+            "closed backtick fence": f"```\n{LINK}\n{MARK}\n```\n",
+            "unclosed backtick fence": f"```\n{LINK}\n{MARK}\n",
+            "closed tilde fence": f"~~~\n{LINK}\n{MARK}\n~~~\n",
+            "unclosed tilde fence": f"~~~\n{LINK}\n{MARK}\n",
+            "multiline comment": f"<!--\n{LINK}\n{MARK}\n",
+            "comment opened above a blank line": f"<!-- note\n\n{LINK}\n{MARK}\n",
+            "block comment ends a code span opened in prose": (
+                f"Literal ` in prose\n<!-- reviewer example with ` punctuation\n{LINK}\n{MARK}"),
+            "marker inside a comment opened on the heading line": f"{LINK} <!-- example\n{MARK}\n-->\n",
+        }
+        for name, doc in hidden.items():
+            for flags in (("--check",), ("--write",), ()):
+                with self.subTest(case=name, flags=flags):
+                    code, err = self._run(doc, *flags)
+                    self.assertEqual(code, 2)
+                    self.assertIn("showcase_table:", err)
+                    self.assertIn("must directly follow", err)
+                    self.assertIn("visible heading", err)
+
+    def test_visible_heading_beside_hidden_examples_still_passes(self):
+        visible = {
+            "closed comment and fences above": f"<!-- note\nmore -->\n```\n{LINK}\n```\n~~~\nx\n~~~\n{LINK}\n{MARK}\n",
+            "comment on the heading line": f"{LINK} <!-- sign-in -->\n{MARK}\n",
+            "inline code on the heading line": f"{LINK} `(sign-in required)`\n{MARK}\n",
+            "inline code holding comment characters": f"see `<!-- x` and `-->`\n\n{LINK} `<!--`\n{MARK}\n",
+        }
+        for name, doc in visible.items():
+            for flag in ("--check", "--write"):
+                with self.subTest(case=name, flag=flag):
+                    self.assertEqual(self._run(doc, flag), (0, ""))
+
+    def test_plain_output_still_prints_the_table_for_a_link_only_document(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        cat = os.path.join(tmp.name, "demos.json")
+        with open(cat, "w") as f:
+            json.dump({"schema": 1, "demos": [_demo(1, "2026-01-01")]}, f)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(self._run(f"{LINK}\n{MARK}\n", "--catalog", cat)[0], 0)
+        self.assertEqual(out.getvalue().strip(), showcase_table.render([_demo(1, "2026-01-01")]))
+        for doc in (f"text\n{MARK}\n", f"{LINK}\n{MARK}\n{TABLE}\n"):  # still fails closed
+            self.assertEqual(self._run(doc, "--catalog", cat)[0], 2)
+
+    def test_table_documents_keep_their_behaviour(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        cat = os.path.join(tmp.name, "demos.json")
+        with open(cat, "w") as f:
+            json.dump({"schema": 1, "demos": [_demo(1, "2026-01-01")]}, f)
+        readme = os.path.join(tmp.name, "README.md")
+        with open(readme, "w") as f:
+            f.write(f"x\n{TABLE}\ny\n")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(showcase_table.main(["--catalog", cat, "--readme", readme]), 0)
+        self.assertEqual(out.getvalue().strip(), showcase_table.render([_demo(1, "2026-01-01")]))
+        with open(readme, "w") as f:
+            f.write("no markers here\n")
+        for flag in ("--check", "--write"):
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(showcase_table.main(["--catalog", cat, "--readme", readme, flag]), 2)
+            self.assertIn("markers", err.getvalue())
+
+
+class VisibleTextTest(unittest.TestCase):
+    """mdcommon.visible_text blanks what a reader never sees and leaves every line where it was."""
+
+    def test_blanks_fences_comments_and_inline_code_but_keeps_line_numbers(self):
+        cases = {
+            "closed fence": ("a\n```\nx <!--\n```\nb\n", ["a", "", "", "", "b"]),
+            "unclosed tilde fence": ("a\n~~~\nb\nc", ["a", "", "", ""]),
+            "multiline comment": ("a <!-- x\ny --> b\nc", ["a", "b", "c"]),
+            "unclosed comment hides the rest": ("a <!-- x\ny\nz", ["a", "", ""]),
+            "double backtick span": ("``a`b`` x", ["x"]),
+        }
+        for name, (text, expected) in cases.items():
+            with self.subTest(case=name):
+                out = mdcommon.visible_text(text).split("\n")
+                self.assertEqual(len(out), len(text.splitlines()))
+                self.assertEqual([line.strip() for line in out], expected)
+
+    def test_code_wins_over_a_comment_opener_and_a_lone_backtick_is_text(self):
+        self.assertEqual(mdcommon.visible_text("`<!-- no` shown `[l](u)` more\nnext").split(), ["shown", "more", "next"])
+        self.assertEqual(mdcommon.visible_text("a ` b\n\nc `").split(), ["a", "`", "b", "c", "`"])
+
+    def test_a_block_comment_at_a_line_start_ends_a_code_span_search(self):
+        cases = {
+            "line-start comment": ("a ` b\n<!-- c ` d\n## H", ["a ` b", "", ""]),
+            "indented line-start comment": ("a ` b\n   <!-- c `\n## H\n-->\n## V", ["a ` b", "", "", "", "## V"]),
+            "mid-line comment stays inside the span": ("a `b\nc <!-- d` e\n## H", ["a", "e", "## H"]),
+            "four-space indent is no block": ("a `b\n    <!-- c` e\n## H", ["a", "e", "## H"]),
+        }
+        for name, (text, expected) in cases.items():
+            with self.subTest(case=name):
+                out = mdcommon.visible_text(text).split("\n")
+                self.assertEqual(len(out), len(text.splitlines()))
+                self.assertEqual([line.strip() for line in out], expected)
+
+    def test_a_fence_closes_only_on_its_own_character_length_and_bare_delimiter(self):
+        cases = {
+            "shorter backtick pair in a 4-backtick fence": (
+                "a\n````md\n```\n## H\n```\n````\nb", ["a", "", "", "", "", "", "b"]),
+            "shorter tilde line in an unclosed 4-tilde fence": ("a\n~~~~\n~~~\n## H", ["a", "", "", ""]),
+            "text after a closing delimiter": ("a\n```\n``` x\n## H\n```\nb", ["a", "", "", "", "", "b"]),
+            "other character never closes": ("a\n~~~\n```\n## H\n~~~\nb", ["a", "", "", "", "", "b"]),
+            "a backtick info string with a backtick is no fence": ("```a`b\n## H", ["```a`b", "## H"]),
+            "a tilde info string may hold backticks": ("~~~a`b\n## H\n~~~\nc", ["", "", "", "c"]),
+        }
+        for name, (text, expected) in cases.items():
+            with self.subTest(case=name):
+                out = mdcommon.visible_text(text).split("\n")
+                self.assertEqual([line.strip() for line in out], expected)
+                self.assertEqual([fenced for _, _, fenced in mdcommon.iter_lines(text)],
+                                 [not line and bool(raw.strip()) for line, raw in zip(expected, text.split("\n"))])
+
+    def test_a_closed_comment_hides_a_delimiter_and_never_exposes_fenced_lines(self):
+        cases = {
+            "fence opener inside a closed comment": ("<!--\n```\n-->\n## H", ["", "", "", "## H"]),
+            "backticks inside a comment": ("<!-- `` x\n```` -->\n## H\nb", ["", "", "## H", "b"]),
+            "comment opener inside a fence": ("```\n<!--\n```\n## H", ["", "", "", "## H"]),
+            "code span before a fence": ("`a\n```\n## H\n`\n```\nb", ["`a", "", "", "", "", "b"]),
+            "comment then a genuine fence": ("<!-- c -->\n```\n## H <!--\n```\n## V", ["", "", "", "", "## V"]),
+        }
+        for name, (text, expected) in cases.items():
+            with self.subTest(case=name):
+                out = mdcommon.visible_text(text).split("\n")
+                self.assertEqual(len(out), len(text.splitlines()))
+                self.assertEqual([line.strip() for line in out], expected)
+        self.assertEqual([f for _, _, f in mdcommon.iter_lines("<!--\n```\n-->\n## H")], [False] * 4)
 
 
 if __name__ == "__main__":

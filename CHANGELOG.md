@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+### 2.5.0 — Editable procedural details
+
 - Add the single-image procedural entry: `SKILL.md` routes an editable, procedural or code request
   for one standalone generic object to `--profile procedural-generic`; plain default and provider
   selection are unchanged, and this entry makes no provider calls. Six bilingual method cards
@@ -30,6 +33,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Standalone generic spec authoring no longer asks for a domain augmentation. Initial state bytes
   are unchanged; legacy runs already at authoring get the corrected command without a state rewrite.
   No threshold or gate behaviour changed; no live agent choice or reconstruction quality is claimed.
+- Set the core version to `2.5.0` in the skill, README badge and new routing records.
+- Guide editable models through [detail construction](grimoire/build/detail_construction.md) for
+  stepped hollow rims, asymmetric plates with real cutouts and phased radial details. Check fit,
+  print and material response without changing existing gates. Local search finds sleeve,
+  plate and grip methods in English and Vietnamese. Use the guide at detail inventory when the
+  object shows these cues, changing sections or joined hard and soft forms. The editable
+  [construction studies](grimoire/build/studies/README.md) show what to change, what to keep fixed,
+  how to transfer the methods and when a soft form needs a different one.
+- Lead with the [one-photo start](README.md#try-it-with-one-photo): choose construction per part
+  without needing jargon, deliver editable source and label unseen details inferred or unknown.
+  The narrower [manual clean-setup walkthrough](docs/INSTALL.md#run-the-first-steps-yourself)
+  starts outside the checkout and hands off at image analysis (exit 0, not a stop). Its separate
+  exit-1 check requires both plugin roots absent; this is not an agent-entry prerequisite.
+  Exit 0 covers only selected domains and does not certify the installation. The detail guide
+  records the missing augmentation workaround for release 2.0.1.
+
+### Earlier changes
+
 - Make named host-model likeness review and candidate comparison available without installing or
   logging in to Jev. User attestation is required even when a Jev key exists. At the generation cap,
   choose only among passing candidates or stop without delivery.
@@ -161,7 +182,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Validate each interior artifact's owner route and owned object IDs against its verified child descriptor before terminal review.
 - Add a `--complete-child` entry point that revalidates the saved route and terminal gates without rerouting or a new model call.
 
-**The Character Split — targets v2.1.** The base `character` domain joins
+**The Character Split — planned.** The base `character` domain joins
 `plugin-character`, so the base names no domain and the v2.0 plugin split closes.
 
 - The in-repo `character` domain is removed; `plugin-character` (already serving
