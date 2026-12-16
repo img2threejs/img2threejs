@@ -288,14 +288,14 @@ For the script-by-script reference and the full list of output artifacts, see [d
 
 **Latest — [GitHub release v2.4](https://github.com/img2threejs/img2threejs/releases/tag/v2.4)**, published 2026-12-14.
 
-- **Textured GLB** — Approve a paid generation, then use Blender to inspect, normalize and render the mesh.
+- **Textured GLB** — Tripo charges per generation. Blender inspects, normalizes and renders the mesh.
 - **Image review** — Choose and authorize the host model to compare renders with your photo. Jev is optional.
-- **Routing** — Select runtimes and see why a route was rejected. A routed child starts pending.
+- **Routing** — Select runtimes and see why a route was rejected. Routed tasks stay pending after selection.
 - **Browser export** — Inspect geometry in world space or compare mesh buffers in local space.
 
-The GitHub tag is `v2.4`. The skill still declares `2.0.1`. The installer expects three-part tags, so [pin the full commit SHA](docs/INSTALL.md#install-a-pinned-release) for this revision.
+The skill still declares `2.0.1`. The installer requires three-part release tags. To select the code behind `v2.4`, [pin the full commit SHA](docs/INSTALL.md#install-a-pinned-release).
 
-**In development** — the [one-photo start](#try-it-with-one-photo) and [close-up construction guidance](grimoire/build/detail_construction.md), with editable procedural [lens and radio studies](grimoire/build/studies/README.md). None of it is in v2.4.
+**In development** — The [one-photo guide](#try-it-with-one-photo) covers [close-up construction](grimoire/build/detail_construction.md) with editable [lens and radio studies](grimoire/build/studies/README.md). These examples are outside v2.4.
 
 **Shipped earlier**
 

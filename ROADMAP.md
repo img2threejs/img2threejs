@@ -1,31 +1,24 @@
 # img2threejs Roadmap
 
-Where img2threejs is going: from rebuilding one object at a time to generating whole playable
-worlds from reference images. For the full technical specification and acceptance criteria of
-in-flight work, see [docs/UPGRADE_PLAN.md](docs/UPGRADE_PLAN.md).
+[GitHub release v2.4](https://github.com/img2threejs/img2threejs/releases/tag/v2.4) shipped on 2026-12-14.
+It adds a [textured GLB workflow](docs/TEXTURED.md), host-model review with optional Jev,
+runtime selection and browser mesh exports for geometry checks.
 
-Each release has one theme. That is deliberate — a version people can name is a version people
-can plan around.
+[Shipped releases](#shipped) · [Roadmap](#roadmap) · [Version details](#version-details) · [Technical plan](docs/UPGRADE_PLAN.md)
 
 ### Version labels
 
-The latest [GitHub release is v2.4](https://github.com/img2threejs/img2threejs/releases/tag/v2.4),
-published 2026-12-14. Three version numbers exist and they move independently.
+The GitHub tag is `v2.4`. The skill and its README badge still show `2.0.1`.
+The npm installer has its own version, `0.2.0`.
 
-- **GitHub release** — v2.4, the label used for shipped scope on this page.
-- **Skill** — `SKILL.md` and the README version badge still declare 2.0.1.
-- **npm installer** — 0.2.0, versioned separately from the skill.
-
-Without `--ref`, the installer follows GitHub's latest release, which must be a plain `vX.Y.Z`
-tag, and `--ref` accepts `vX.Y.Z`, `vX.Y.Z-beta.N` or a full 40-character commit SHA. The tag
-`v2.4` has two parts, so local checks of the installer refused to resolve it by default lookup or
-by `--ref v2.4`. A full commit SHA was accepted in a dry run only. To use this revision,
-[pin the full commit SHA](docs/INSTALL.md#install-a-pinned-release). No installation outcome is
-claimed here. Work outside a GitHub release is marked unreleased below.
+Automatic release lookup requires a three-part tag (`vX.Y.Z`). The installer rejects
+the two-part tag `v2.4` during lookup and when passed as `--ref v2.4`.
+To select the source for this release, [pin the full commit SHA](docs/INSTALL.md#install-a-pinned-release)
+[`fe2b55080d5413cfd7adfa46168e8afca69e493a`](https://github.com/img2threejs/img2threejs/commit/fe2b55080d5413cfd7adfa46168e8afca69e493a).
 
 ### Installation integration
 
-Shipped in GitHub release v2.4: validated provisioned selector fallback, selected-plugin preflight,
+The v2.4 code includes validated provisioned selector fallback, selected-plugin preflight,
 visible route rejection reasons, and offline Jev release-lock regeneration/checking.
 The isolated E2E runner accepts role/observations; pinned routing distinguishes missing
 dependency executables from provider errors. Interior discovery and authority use trusted
@@ -39,19 +32,17 @@ CS2 uses the paired 0.3.0 immutable request ABI with context-bound per-run selec
 replay envelopes and non-authorizing evidence checks at the library level; the CS2 evidence CLI
 is disabled in v2.4. Generic gate PASS remains mechanical-only; routed source,
 held-verifier and semantic requirements are unchanged.
-Still ahead and outside v2.4 are lifecycle release gates including independently reviewed production
-policies, actual native integration and visual evidence. Separately track final release pins, bundled installer/repair and
-clean-home install/routing acceptance. Offline checks and a pending child do not prove delivery.
+**Remaining work** includes independently reviewed production policies, native integration,
+visual evidence, final release pins, bundled installation and repair, and clean-home routing checks.
 
 ### Close-up procedural object authoring (unreleased)
 
-[Construction guidance](grimoire/build/detail_construction.md) covers hollow sleeves, filleted
-plates and radial grips using existing spec fields, with separate checks for emitted geometry,
-fit and surface appearance. It is an authoring method, not automatic detailing or a likeness claim.
-The skill entry and a [one-photo start](README.md#try-it-with-one-photo) now put this path first,
-with editable procedural [lens and radio studies](grimoire/build/studies/README.md).
-This work is in development and is not part of v2.4.
-That is instruction and discoverability. No improvement in reconstruction quality has been measured.
+The [one-photo guide](README.md#try-it-with-one-photo) introduces
+[close-up construction](grimoire/build/detail_construction.md) through editable
+[lens and radio studies](grimoire/build/studies/README.md). These examples use existing spec
+fields for hollow sleeves, filleted plates and radial grips. Authors check emitted geometry,
+fit and surface appearance separately. This guidance is outside v2.4 and does not automate
+detailing. No improvement in reconstruction quality has been measured.
 
 ## Shipped
 
@@ -145,9 +136,8 @@ judgment is spent only where a script cannot decide.
 - **v1.5 — The Character Update**
 - **v2.0 — The Plugin Update**
 
-The v2.4 GitHub release carries no separate release name here. The tentative targets carry
-working titles only, **v2.5 — The AI Studio Update** and **v3.0 — The Procedural World Update**.
-Future themes have no names or numbers yet.
+The working titles for the tentative targets are **v2.5 — The AI Studio Update** and
+**v3.0 — The Procedural World Update**.
 
 ## Version details
 
@@ -219,22 +209,18 @@ The `img2` harness for installing, diagnosing and resolving plugins is documente
 v2.4 adds a textured GLB build path beside the procedural pipeline, as documented in
 [docs/TEXTURED.md](docs/TEXTURED.md).
 
-- **Paid generation** — a configured generator (a Tripo MCP tool) makes the mesh and baked textures.
-  Each generation is paid and never runs without the user's permission.
-- **Blender processing** — a `bpy` runtime inspects, normalizes and renders the generated model.
-- **Host-model review** — the user explicitly authorizes the named host model before images are
-  shared for likeness review. Jev is optional.
-- **Routing and runtime selection** — clearer route decisions, rejection reasons and runtime
-  selectors. The routed release ends at a decided route and pending child states.
-- **Browser mesh exporters** — world geometry and local mesh buffers can be exported for review.
-  They are review inputs and not Unity or Unreal adapters.
+- **Paid generation** — Tripo MCP creates a mesh with baked textures and charges per generation.
+  Confirm the cost with the user before requesting a generation.
+- **Blender processing** — A `bpy` runtime inspects, normalizes and renders the generated model.
+- **Host-model review** — The user explicitly authorizes the named host model before sharing
+  images for likeness review. Jev is optional.
+- **Routing and runtime selection** — The skill reports route decisions, rejection reasons and
+  selected runtimes. Routed tasks remain pending after selection.
+- **Browser mesh exporters** — Reviewers can inspect world-space geometry and compare local
+  mesh buffers. Unity and Unreal integrations remain planned.
 
-Available in v2.4 are the installation-integration features listed under Installation integration,
-such as selector fallback, plugin preflight, visible route rejection reasons and release-lock
-checks. The integrated lifecycle, executable outage fallback, production lifecycle policies,
-bundled installer repair and clean-home acceptance are unfinished. Not claimed are a completed
-routed workflow, measured likeness gains or automatic detailing. The release label is separate from
-the 2.0.1 skill version and the 0.2.0 npm installer. See [Version labels](#version-labels).
+See [Installation integration](#installation-integration) for the remaining lifecycle work
+and [Version labels](#version-labels) for the installer requirements.
 
 ### Character split (planned)
 
@@ -314,15 +300,13 @@ plugin ecosystem.
 
 ## Known gaps (deep-research audit — 2026-07-22)
 
-A capability audit (NotebookLM research + `file:line` code-map) enumerated Three.js / tech-art
-features the skill does not yet cover. Recorded here so they are tracked, not lost. Most are
-**irrelevant to hard-surface static props** and now map onto a themed milestone above; one is a real
-latent bug.
+The July 2026 audit identified the following gaps. The status column records subsequent progress,
+including the fix for instanced meshes (G3).
 
 | # | Gap | Status / plan | Priority |
 |---|---|---|---|
 | G1 | SkinnedMesh + Bones + Morph targets (organic deform, facial expression) | Partly covered. `SkinnedMesh` binding shipped in v1.5 and a morph-target emitter exists. Automatic rigging and facial rig remain in the future **Animation** theme | deferred |
-| G2 | glTF / GLB export + AnimationMixer (engine portability) | GLB export exists through emission-target plugins and the textured path. Engine portability remains in the future **Game Pipeline** theme | deferred |
+| G2 | glTF / GLB export + AnimationMixer (engine portability) | The textured workflow delivers GLB. Engine integration remains part of the **Game Pipeline** theme | deferred |
 | G3 | ~~**InstancedMesh — real latent bug**: `instanced-cluster` has no `geometry_for()` branch; repetition systems emit a hand-rolled `Mesh` clone loop~~ | **Closed.** `geometry_for()` resolves the cluster's base primitive and the repetition emitter builds `new THREE.InstancedMesh(geo, mat, count)`; `test_repetition_system_scale.py` verifies placement by reading matrices back through `InstancedMesh.getMatrixAt` composed with `cluster.matrixWorld`, not by matching source strings | — |
 | G4 | UV unwrapping / atlas, normal+AO baking (high→low), LOD, BVH; procedural-UV seams stretch at primitive joins | Partial today (procedural cyl/triplanar UV + height→normal). Baking and LOD belong to the future **Game Pipeline** theme | med |
 | G5 | WebGPURenderer + TSL node materials | Deferred — architecture, not render quality | low |
