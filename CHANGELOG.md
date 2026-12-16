@@ -9,28 +9,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 2.5.0 — Editable procedural details
 
-- Set the current core version to `2.5.0` in the skill, README badge and new routing records.
-- Guide explicit procedural object requests through [close-up detail construction](grimoire/build/detail_construction.md):
-  stepped hollow rims, asymmetric plates with real cutouts, and phased radial details in editable code.
-  Document how to check fit, print and material response without changing existing gates.
-  Let local search find a stepped sleeve, a plate with cutouts or radial grip details from English
-  or Vietnamese questions.
-- Read that guide during the detail inventory when the object itself shows a turned shoulder,
-  aperture, parting gap, changing bevel or repeated grip, not only when close-ups are requested.
-  Explain in the [construction studies](grimoire/build/studies/README.md) what to change and what
-  should stay fixed, how to carry the method to other objects, and when a soft form needs another one.
-  Record that release 2.0.1's generic `spec-authoring` command can request an absent augmentation file.
-- Lead `SKILL.md` and the README with the one-image procedural path: choose each part's construction
-  from the photo before authoring, without needing construction jargon, then deliver editable source
-  and the unknowns. Changing cross-sections and joined hard and soft forms also trigger the guide.
-  Add a copyable [one-photo start](README.md#try-it-with-one-photo) that works from a new folder outside
-  the checkout and hands over at image analysis (exit 0, not a stop), and stop saying unseen faces are
-  simply mirrored. After the plugin preflight, exit 1 with `blocked` rows lets only a new, explicit
-  standalone generic request go on, and only once a read-only absence check finds neither `IMG2_HOME`
-  nor the harness; exit 0 covers only selected domains, so an empty selection can hide a corrupt unused
-  registry. New scripts: that documented absence check, `forge/stage2_spec/detail_shapes.py` and the
-  study modules. No default, resolver, gate or existing workflow script changed: `forge/preflight.py`,
-  `forge/state.py` and `forge/next.py` behave as before.
+- Add the single-image procedural entry: `SKILL.md` routes an editable, procedural or code request
+  for one standalone generic object to `--profile procedural-generic`; plain default and provider
+  selection are unchanged, and this entry makes no provider calls. Six bilingual method cards
+  (`core.procedural.*`, `inferred`, confidence 0.5) join bundled `core_3d` for manual decisions, not
+  object evidence. Retrieval limits (3 hits, 2 queries per decision, 12 new queries per run with one
+  reserved for assessment; reuse keyed on query, index fingerprint and source policy) and the plain
+  run note are operator instructions, not enforced by tools. Object facts come from one image;
+  additional references need separate permission and reporting. Lookup is local-only by default;
+  permitted generic technical docs need recorded permission and a source receipt (URL, version,
+  access time, content hash). Set the private measure-only lane before any read: approved local
+  tools only; no image reader, model vision, crops, pixel logs or network. Missing tools leave
+  checks `unmeasured`.
+  Guide commands use the quoted skill root (`"$SKILL/forge/..."`, `"$SKILL/runtime/..."`).
+  Manual fastener registration compares centres and axes against an independent datum, not mating
+  fit or bearing contact; attachment proximity does not verify seating. No bundled registration
+  or sweep verifier ships. Check the studied pair in both directions at each exported pose:
+  `--allow` omits both. Review undecided counts and leave missing or inconclusive checks `unmeasured`.
+  Static samples do not establish continuous clearance or motion. Flush contact can be flagged;
+  reported depth is a bounding-box estimate, not physical penetration depth. The legacy 0.15
+  whole-view collapse ratio can flag a real thin plate; it does not measure per-part thickness.
+  Report a loadable model with a failed required gate as `draft`; no side-wall discriminator ships.
+  Standalone generic spec authoring no longer asks for a domain augmentation. Initial state bytes
+  are unchanged; legacy runs already at authoring get the corrected command without a state rewrite.
+  No threshold or gate behaviour changed; no live agent choice or reconstruction quality is claimed.
+- Set the core version to `2.5.0` in the skill, README badge and new routing records.
+- Guide editable models through [detail construction](grimoire/build/detail_construction.md) for
+  stepped hollow rims, asymmetric plates with real cutouts and phased radial details. Check fit,
+  print and material response without changing existing gates. Local search finds sleeve,
+  plate and grip methods in English and Vietnamese. Use the guide at detail inventory when the
+  object shows these cues, changing sections or joined hard and soft forms. The editable
+  [construction studies](grimoire/build/studies/README.md) show what to change, what to keep fixed,
+  how to transfer the methods and when a soft form needs a different one.
+- Lead with the [one-photo start](README.md#try-it-with-one-photo): choose construction per part
+  without needing jargon, deliver editable source and label unseen details inferred or unknown.
+  The narrower [manual clean-setup walkthrough](docs/INSTALL.md#run-the-first-steps-yourself)
+  starts outside the checkout and hands off at image analysis (exit 0, not a stop). Its separate
+  exit-1 check requires both plugin roots absent; this is not an agent-entry prerequisite.
+  Exit 0 covers only selected domains and does not certify the installation. The detail guide
+  records the missing augmentation workaround for release 2.0.1.
 
 ### Earlier changes
 

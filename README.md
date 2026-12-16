@@ -68,7 +68,7 @@ If the skill is already installed in your agent, replace only the first sentence
 
 A successful run gives you an editable JSON spec, a Three.js factory that returns a `THREE.Group`, rendered views and notes on uncertainty. One photo cannot show the back or the inside, so those stay inferred or unknown.
 
-Prefer to take the first steps yourself? Follow the [manual steps](docs/INSTALL.md#run-the-first-steps-yourself). To see how parts are built, read the [construction guide](grimoire/build/detail_construction.md) and try the [lens and radio studies](grimoire/build/studies/README.md).
+Starting from a clean setup and prefer to run the commands yourself? Follow the [manual steps](docs/INSTALL.md#run-the-first-steps-yourself), which have their own exit-1 stop conditions. To see how parts are built, read the [construction guide](grimoire/build/detail_construction.md) and try the [lens and radio studies](grimoire/build/studies/README.md).
 
 ---
 
@@ -175,7 +175,23 @@ Restart the agent (or start a new session) after installing skills, then give it
 
 > /img2threejs Rebuild the object in ./reference.png as a procedural Three.js model. Keep its proportions, silhouette and colours. Follow the quality gates. Report the output files, render-review evidence and any inferred regions.
 
-In another host, ask the agent to use the installed `img2threejs` skill with that image. For a plugin workflow, name the profile explicitly, as in either of these prompts.
+In another host, ask the agent to use the installed `img2threejs` skill with that image.
+A request for an editable, procedural or code-built model of one object from one image uses the
+[single-image procedural entry](SKILL.md#single-image-procedural-entry): use
+`--profile procedural-generic`, record method decisions in a run note, and distinguish observations,
+inferences and unknowns. Method cards and retrieval limits guide decisions; they do not measure
+the object. The [mechanical recipes](grimoire/build/mechanical_fits.md) use manual checks and static
+samples, not verified fastener fit or continuous clearance. A private image limited to local
+measurement is never shown to a model. Report unavailable checks as not measured.
+
+Under [standalone preflight](grimoire/intake/procedural_decisions.md#standalone-preflight), report
+unrelated domain preflight failures separately: they do not block standalone `init` or `next`. A
+requested domain keeps its own preflight and never falls back to generic. Generic lookup uses
+bundled `core_3d`; an explicit `--collection` selects only the search corpus. Stop if a required
+local tool is missing; this lane does not install, repair or call a provider. The plain default
+and provider selection are unchanged.
+
+For a plugin workflow, name the profile explicitly, for example:
 
 > Use img2threejs with the installed cs2 domain and ./reference.png. Follow the cs2 profile and its family-specific reconstruction and review gates.
 
