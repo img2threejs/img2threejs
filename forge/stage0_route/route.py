@@ -292,7 +292,7 @@ class Router:
                                         "triggerDecisionIds": []}],
                     "inventorySha256": None, "objects": [], "jevSession": "healthy",
                     "probes": list(self.discovery.probes), "policyVersion": _POLICY,
-                    "versions": {"harness": self.discovery.version, "baseSkill": "2.0.1",
+                    "versions": {"harness": self.discovery.version, "baseSkill": "2.5.0",
                                  "cards": {c["id"]: c["binding"]["sha256"] for c in candidates}},
                     "consentSha256": None, "enumeration": "enumeration-degraded" if self.discovery.degraded else "answered",
                     "skipComposition": expected_output == "2d", "executionAuthorized": False}

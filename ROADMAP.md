@@ -1,5 +1,11 @@
 # img2threejs Roadmap
 
+**Current version · v2.5.0 — Editable procedural details**
+
+Use a single reference photo to plan the visible parts of an object, build editable
+Three.js geometry and inspect the result from several angles. See the
+[v2.5 workflow](#v25--editable-procedural-details).
+
 [GitHub release v2.4](https://github.com/img2threejs/img2threejs/releases/tag/v2.4) shipped on 2026-12-14.
 It adds a [textured GLB workflow](docs/TEXTURED.md), host-model review with optional Jev,
 runtime selection and browser mesh exports for geometry checks.
@@ -8,12 +14,16 @@ runtime selection and browser mesh exports for geometry checks.
 
 ### Version labels
 
-The GitHub tag is `v2.4`. The skill and its README badge still show `2.0.1`.
-The npm installer has its own version, `0.2.0`.
+The current core version is `2.5.0`. The [skill](SKILL.md), [README](README.md) badge and
+new routing records use this version. The latest published GitHub release is `v2.4`.
+The npm installer is versioned separately at `0.2.0`.
+
+To try v2.5 before publication, [pin a full commit SHA](docs/INSTALL.md#install-a-pinned-release)
+from the revision you want to use.
 
 Automatic release lookup requires a three-part tag (`vX.Y.Z`). The installer rejects
 the two-part tag `v2.4` during lookup and when passed as `--ref v2.4`.
-To select the source for this release, [pin the full commit SHA](docs/INSTALL.md#install-a-pinned-release)
+For v2.4, pin the release commit
 [`fe2b55080d5413cfd7adfa46168e8afca69e493a`](https://github.com/img2threejs/img2threejs/commit/fe2b55080d5413cfd7adfa46168e8afca69e493a).
 
 ### Installation integration
@@ -35,15 +45,6 @@ held-verifier and semantic requirements are unchanged.
 **Remaining work** includes independently reviewed production policies, native integration,
 visual evidence, final release pins, bundled installation and repair, and clean-home acceptance
 checks for both installation and routing.
-
-### Close-up procedural object authoring (unreleased)
-
-The [one-photo guide](README.md#try-it-with-one-photo) introduces
-[close-up construction](grimoire/build/detail_construction.md) through editable
-[lens and radio studies](grimoire/build/studies/README.md). These examples use existing spec
-fields for hollow sleeves, filleted plates and radial grips. Authors check emitted geometry,
-fit and surface appearance separately. This guidance is outside v2.4 and does not automate
-detailing. No improvement in reconstruction quality has been measured.
 
 ## Shipped
 
@@ -125,11 +126,12 @@ judgment is spent only where a script cannot decide.
 | v2.0 | The Plugin Update | Shipped | Domain registry · pull-based spec augmentation with raise-only floors · emission-target socket · per-plugin blocking gates · img2 harness · CS2 and animated-character extracted into installed plugins. The static `character` domain stays in the core |
 | v2.0.1 | Profile preflight and plugin guidance | Shipped | Profile chosen from the image · available profiles listed · no silent `generic` fallback · plugin install guidance · img2 harness documented |
 | v2.4 (GitHub release) | Textured GLB build path | Shipped | Generator-made textured GLB · Blender processing · host-model review with explicit permission · optional Jev · clearer routing and runtime selection · browser mesh exporters for review |
+| **v2.5.0** | Editable procedural details | **Current core** | One-photo guide · shape helpers · editable lens and radio studies · multi-angle and close-up checks |
 | Unscheduled | Character split | Finish the v2.0 split | Extract the in-repo `character` domain into `plugin-character`, so the base names no domain. CS2 and the full character workflow (anatomy + rig) then ship entirely from external plugins. |
 | Unscheduled | Environment Pipeline | Build scenes, not just objects | Buildings · rooms · streets · trees & vegetation · terrain-aware generation · multi-object reconstruction |
 | Unscheduled | Game Pipeline | Game-ready assets | Unity exporter · Unreal exporter · Blender bridge · FBX / OBJ / glTF improvements · LOD generation · collision mesh generation |
 | Unscheduled | Animation Pipeline | Move assets into production | Auto rigging · auto skin weights · Mixamo compatibility · facial rig · lip-sync preparation · animation-ready exports |
-| **v2.5** (tentative) | AI Studio | Cut the manual work | Web UI · drag & drop workflow · batch processing · visual prompt builder · project management · cloud rendering · public showcase integration |
+| Unscheduled | AI Studio | Cut the manual work | Web UI · drag & drop workflow · batch processing · visual prompt builder · project management · cloud rendering · public showcase integration |
 | **v3.0** (tentative) | Procedural World Generation | Whole worlds from reference images | Multi-view reconstruction · large scene generation · semantic world understanding · procedural city generation · interior reconstruction · multi-agent generation pipeline |
 
 ### Release names
@@ -137,8 +139,8 @@ judgment is spent only where a script cannot decide.
 - **v1.5 — The Character Update**
 - **v2.0 — The Plugin Update**
 
-The working titles for the tentative targets are **v2.5 — The AI Studio Update** and
-**v3.0 — The Procedural World Update**.
+The **AI Studio** theme has no scheduled version. **v3.0 — The Procedural World Update**
+remains a tentative target.
 
 ## Version details
 
@@ -223,6 +225,23 @@ v2.4 adds a textured GLB build path beside the procedural pipeline, as documente
 See [Installation integration](#installation-integration) for the remaining lifecycle work
 and [Version labels](#version-labels) for the installer requirements.
 
+### v2.5 — Editable procedural details
+
+*Current core version · 2.5.0*
+
+The [one-photo guide](README.md#try-it-with-one-photo) starts with the visible features of
+the object. The [construction guide](grimoire/build/detail_construction.md) explains when
+to use a hollow sleeve, a plate with cutouts or a ring of repeated details.
+
+- **Build** — Use the [shape helpers](forge/stage2_spec/detail_shapes.py) to describe these
+  parts in editable source. Keep assumptions about hidden surfaces explicit.
+- **Revise** — Change a grip or grille parameter in the [lens and radio studies](grimoire/build/studies/README.md)
+  and rebuild the model.
+- **Inspect** — Compare four views and close-ups. Check geometry, fit and surface appearance separately.
+
+These studies demonstrate the authoring process. They do not establish a general improvement
+in reconstruction accuracy from a single image.
+
 ### Character split (planned)
 
 v2.0 left one slice unfinished on purpose: two domains had to stay in-repo so the plugin seam would
@@ -264,13 +283,11 @@ compatibility so existing animation libraries apply without hand work. Lip-sync 
 animation-ready exports close the gap between "a model exists" and "a character performs". It builds
 on the component-derived skeleton from v1.5 and the clip tooling from v1.5.2.
 
-### v2.5 — The AI Studio Update (tentative)
+### AI Studio (unscheduled)
 
-The pipeline gets a front door for people who don't live in a terminal: a web UI with a
-drag-and-drop workflow, batch processing for more than one asset at a time, a visual prompt builder,
-project management, and cloud rendering. Public showcase integration wires the studio directly to
-the [live gallery](https://img2threejs-showcase.pages.dev/), so publishing a result is a button
-rather than a pull request.
+The proposed web interface would support drag-and-drop input, batch processing, a visual
+prompt builder, project management and cloud rendering. A direct connection to the
+[showcase](https://img2threejs.io/) would let users publish projects from the interface.
 
 ### v3.0 — The Procedural World Update (tentative)
 
@@ -290,7 +307,7 @@ planned character split completes it.
 **Phase 2 (future themes) — Worlds.** Build environments and game-ready content: buildings, vegetation,
 streets, export pipelines.
 
-**Phase 3 (future themes and the tentative v2.5) — Production.** Turn generated assets into
+**Phase 3 (future themes) — Production.** Turn generated assets into
 production-ready content: rigging, animation, Blender, Unity, Unreal, and a web platform. The v2.4
 GitHub release already ships a textured GLB route and browser review exporters, which are not Unity
 or Unreal adapters.

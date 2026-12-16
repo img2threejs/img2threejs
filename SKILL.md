@@ -2,7 +2,7 @@
 name: img2threejs
 description: Reconstruct an editable procedural Three.js model from one image with the single-image procedural entry. Also generate textured GLBs with Blender cleanup and host-model likeness review; Jev is optional.
 license: Apache-2.0
-version: 2.0.1
+version: 2.5.0
 ---
 
 # img2threejs — Editable procedural models and textured GLBs

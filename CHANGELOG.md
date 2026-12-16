@@ -6,10 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
-- Make named host-model likeness review and candidate comparison available without installing or
-  logging in to Jev. User attestation is required even when a Jev key exists. At the generation cap,
-  choose only among passing candidates or stop without delivery.
-- Use the generator-based profile default for `state.py init --domain D`, and print the chosen path.
+
+### 2.5.0 — Editable procedural details
+
+- Set the current core version to `2.5.0` in the skill, README badge and new routing records.
 - Guide explicit procedural object requests through [close-up detail construction](grimoire/build/detail_construction.md):
   stepped hollow rims, asymmetric plates with real cutouts, and phased radial details in editable code.
   Document how to check fit, print and material response without changing existing gates.
@@ -31,6 +31,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   registry. New scripts: that documented absence check, `forge/stage2_spec/detail_shapes.py` and the
   study modules. No default, resolver, gate or existing workflow script changed: `forge/preflight.py`,
   `forge/state.py` and `forge/next.py` behave as before.
+
+### Earlier changes
+
+- Make named host-model likeness review and candidate comparison available without installing or
+  logging in to Jev. User attestation is required even when a Jev key exists. At the generation cap,
+  choose only among passing candidates or stop without delivery.
+- Use the generator-based profile default for `state.py init --domain D`, and print the chosen path.
 - Limit the integration release to deciding routes and creating pending children (`--create-children`).
   Refuse integrated build, consultation and completion (`routing-only`, exit 3) before work,
   disclosure or policy loading, including with explicit Jev and through direct core entrypoints.

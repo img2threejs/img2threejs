@@ -11,7 +11,7 @@ For the highest quality, we recommend **native procedural Three.js**. Refine the
 For a quick textured GLB draft, you can use **Hyper3D** or **Tripo**. Both generators are optional.
 
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg?logo=apache&logoColor=white)](LICENSE)
-[![Version](https://img.shields.io/badge/version-2.0.1-green.svg?logo=semver&logoColor=white)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-2.5.0-green.svg?logo=semver&logoColor=white)](CHANGELOG.md)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg?logo=github&logoColor=white)](CONTRIBUTING.md)
 [![Runtime](https://img.shields.io/badge/runtime-Three.js-000000.svg?logo=threedotjs&logoColor=white)](https://threejs.org)
 [![Tooling](https://img.shields.io/badge/tooling-Python%203.10%2B%20stdlib-3776ab.svg?logo=python&logoColor=white)](forge)
@@ -295,16 +295,22 @@ For the script-by-script reference and the full list of output artifacts, see [d
 
 ## Roadmap
 
-**Latest — [GitHub release v2.4](https://github.com/img2threejs/img2threejs/releases/tag/v2.4)**, published 2026-12-14.
+**Current version · v2.5.0 — Editable procedural details**
+
+Start with [one photo](#try-it-with-one-photo) and build [close-up details](grimoire/build/detail_construction.md)
+in native Three.js. The [lens and radio studies](grimoire/build/studies/README.md) show how to
+change a dimension, rebuild the model and check the result from several angles.
+
+**Latest GitHub release · [v2.4](https://github.com/img2threejs/img2threejs/releases/tag/v2.4)** · 2026-12-14
 
 - **Textured GLB** — Tripo charges per generation. Blender inspects, normalizes and renders the mesh.
 - **Image review** — Choose and authorize the host model to compare renders with your photo. Jev is optional.
 - **Routing** — Select runtimes and see why a route was rejected. Routed tasks stay pending after selection.
 - **Browser export** — Inspect geometry in world space or compare mesh buffers in local space.
 
-The skill still declares `2.0.1`. The installer requires three-part release tags. To select the code behind `v2.4`, [pin the full commit SHA](docs/INSTALL.md#install-a-pinned-release).
-
-**In development** — The [one-photo guide](#try-it-with-one-photo) covers [close-up construction](grimoire/build/detail_construction.md) with editable [lens and radio studies](grimoire/build/studies/README.md). These examples are outside v2.4.
+To use the current source before publication, [pin its full commit SHA](docs/INSTALL.md#install-a-pinned-release).
+The installer expects a three-part release tag. For the two-part `v2.4` tag, use the
+[release commit](ROADMAP.md#version-labels).
 
 **Shipped earlier**
 
@@ -329,8 +335,8 @@ The skill still declares `2.0.1`. The installer requires three-part release tags
 - **Game Pipeline** — Unity and Unreal exporters, a Blender bridge, LOD and collision-mesh generation.
 - **Animation** — auto rigging, auto skin weights, Mixamo compatibility, facial rig.
 
-**Tentative planning targets** — not scheduled and subject to change.
-- **v2.5 — The AI Studio Update** — web UI, batch processing, visual prompt builder, cloud rendering.
+**Tentative planning targets**
+- **AI Studio** (unscheduled) — web UI, batch processing, visual prompt builder, cloud rendering.
 - **v3.0 — The Procedural World Update** — multi-view reconstruction, procedural city generation, semantic world understanding.
 
 **→ Full roadmap** — per-version detail, the four-phase long view, and the tracked capability gaps: **[ROADMAP.md](ROADMAP.md)**. Technical specification: [docs/UPGRADE_PLAN.md](docs/UPGRADE_PLAN.md).
