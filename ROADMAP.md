@@ -33,7 +33,8 @@ replay envelopes and non-authorizing evidence checks at the library level; the C
 is disabled in v2.4. Generic gate PASS remains mechanical-only; routed source,
 held-verifier and semantic requirements are unchanged.
 **Remaining work** includes independently reviewed production policies, native integration,
-visual evidence, final release pins, bundled installation and repair, and clean-home routing checks.
+visual evidence, final release pins, bundled installation and repair, and clean-home acceptance
+checks for both installation and routing.
 
 ### Close-up procedural object authoring (unreleased)
 
