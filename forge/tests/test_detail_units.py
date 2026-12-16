@@ -51,6 +51,16 @@ ABSENCE_GATE = re.compile(
     r"(?:first |must |require )+(?:prove|confirm|check|verify))\b"
     r"[^.!?]*(?:\b(?:clean )?absence\b|\b(?:both|neither)\b[^.!?]*"
     r"(?:roots?|img2_home)[^.!?]*(?:absent|missing|exists?))")
+# The agent's decision, worded per document (INSTALL, then SKILL); each wording is one whole clause.
+UNRELATED_ROWS = r"report unrelated `?blocked`? (?:plugin )?rows"
+INSTALL_ROWS = (rf"{UNRELATED_ROWS}, including damage or ambiguity, "
+                r"without blocking `init` or `next` or proving absence")
+AGENT_DECISIONS = {
+    "unrelated blocked rows do not veto init or next": (INSTALL_ROWS, r"they do not veto `init` or `next`"),
+    "they need no proof of absence": (
+        INSTALL_ROWS, r"continue without repair or proof of absence(?: under \[standalone preflight\]\([^()\s]+\))?"),
+}
+STOP_SUBJECTS = r"(?:a blocked requested domain or any other error|any other error or a blocked requested domain)"
 
 
 def prose(text: str) -> str:
@@ -60,6 +70,11 @@ def prose(text: str) -> str:
 def full_sentences(text: str) -> list[str]:
     """Sentences ended by a full stop, so a clause after a semicolon keeps its subject."""
     return re.split(r"(?<=[.!?])\s+", prose(text))
+
+
+def clauses(text: str) -> list[str]:
+    """Lowercased clauses ended by . ; : ! or ?, wherever the source wraps them."""
+    return [c for c in re.split(r"[.;:!?](?:\s+|$)", prose(text).lower()) if c]
 
 
 def one_sentence(case: unittest.TestCase, text: str, pattern: str) -> str:
@@ -238,20 +253,18 @@ class PreflightDecisionTest(unittest.TestCase):
         """What either document tells an agent starting standalone `procedural-generic`, in its own words."""
         lower = prose(text).lower()
         self.assertNotRegex(lower, ABSENCE_GATE, "the agent never waits for, or proves, absence")
-        checks = {
-            "unrelated blocked rows are reported": r"\breport unrelated `?blocked`? (?:plugin )?rows\b",
-            "they do not veto init or next": r"\b(?:do not veto|without blocking)\b[^.]*`init` or `next`",
-            "no proof of absence is needed": r"\bwithout\b[^.]*\b(?:proof of|proving) absence\b",
-        }
-        for intent, pattern in checks.items():
+        with self.subTest(agent_rule="unrelated blocked rows are reported"):
+            self.assertRegex(lower, rf"\b{UNRELATED_ROWS}\b")
+        # Each decision must be a whole clause, so a stray token or a neighbouring clause cannot supply it.
+        parts = clauses(text)
+        for intent, wordings in AGENT_DECISIONS.items():
             with self.subTest(agent_rule=intent):
-                self.assertRegex(lower, pattern)
-        stop = one_sentence(self, lower, r"\bblocked requested domain\b")
-        for intent, pattern in {"a blocked requested domain stops": r"\bstop\b",
-                                "so does any other error": r"\bany other error\b"}.items():
-            with self.subTest(agent_rule=intent):
-                self.assertRegex(stop, pattern)
-                self.assertNotRegex(stop, r"\b(?:not|never|need not|needn't) (?:\w+ )?stop\b")
+                self.assertTrue(any(re.fullmatch(w, c) for w in wordings for c in parts),
+                                f"no clause says it as one of {wordings}: {parts}")
+        with self.subTest(agent_rule="a blocked requested domain and any other error must both stop"):
+            stops = [c for c in parts if re.search(r"\bblocked requested domain\b", c)]
+            self.assertEqual(len(stops), 1, f"one clause decides a blocked requested domain: {stops}")
+            self.assertRegex(stops[0], rf"^(?:stop on {STOP_SUBJECTS}|{STOP_SUBJECTS} must (?:still )?stop)$")
         with self.subTest(agent_rule="generic never stands in for a requested domain"):
             self.assertRegex(lower, r"\bnever (?:silently )?substitute generic for a (?:missing|requested) domain\b")
 
