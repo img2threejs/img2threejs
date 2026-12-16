@@ -30,6 +30,15 @@ SCHEMA_VERSION: Final = 1
 STEP_STATUSES: Final = {"pending", "done", "skipped"}
 REFINE_ACTIONS: Final = {"refine-spec", "refine-code"}
 
+_SPEC_AUTHORING_PREFIX: Final = (
+    'python3 forge/stage2_spec/new_sculpt_spec.py "<name>" --image {reference} --assessment assessment.json'
+)
+_GENERIC_SPEC_AUTHORING: Final = f"{_SPEC_AUTHORING_PREFIX} --out object-sculpt-spec.json"
+_DOMAIN_SPEC_AUTHORING: Final = (
+    f"{_SPEC_AUTHORING_PREFIX} --augmentation spec-augmentation.json --domain {{profile}} --out object-sculpt-spec.json"
+)
+_LEGACY_GENERIC_SPEC_AUTHORING: Final = _DOMAIN_SPEC_AUTHORING.replace("{profile}", "generic")
+
 
 SETUP_STEPS: Final = (
     ("image-analysis", "Read grimoire/intake/image_analysis.md and analyze {reference}"),
@@ -49,9 +58,7 @@ SETUP_STEPS: Final = (
         "projection-route",
         "Record whether projection is required; if required run solve_camera_pose.py, delight_albedo.py, and bake_projected_texture.py, otherwise skip with a reason",
     ),
-    ("spec-authoring",
-     "python3 forge/stage2_spec/new_sculpt_spec.py \"<name>\" --image {reference} --assessment assessment.json"
-     " --augmentation spec-augmentation.json --domain {profile} --out object-sculpt-spec.json"),
+    ("spec-authoring", _DOMAIN_SPEC_AUTHORING),
     (
         "material-evidence",
         "python3 forge/stage1_intake/material_region_analysis.py --manifest material-regions.json --out-dir material-evidence --out material-analysis.json"
@@ -105,6 +112,17 @@ FINAL_STEPS: Final = (
 
 class WorkflowStateError(ValueError):
     pass
+
+
+def _template_word(value: str) -> str:
+    """`value` as one shell word inside a command template; braces stay literal for str.format."""
+    return shlex.quote(value).replace("{", "{{").replace("}", "}}")
+
+
+def _domain_option(profile: str) -> str:
+    """`--domain <id>` for a setup row; an id a parser would read as an option is bound with `=`."""
+    word = _template_word(profile)
+    return f"--domain={word}" if profile.startswith("-") else f"--domain {word}"
 
 
 def _anchor_index(rows: list[Any], anchor: str, profile: str, key) -> int:
@@ -166,7 +184,9 @@ def new_state(
     except DomainRegistryError as exc:
         raise WorkflowStateError(str(exc)) from exc
 
-    setup = [_step(sid, cmd.replace("{profile}", profile), scope="setup") for sid, cmd in SETUP_STEPS]
+    # A simple id quotes to itself, so its established command text is unchanged.
+    setup = [_step(sid, cmd.replace("--domain {profile}", _domain_option(profile)), scope="setup")
+             for sid, cmd in SETUP_STEPS]
     pass_steps = list(PASS_STEPS)
     if domain is not None:
         setup = _splice(setup, domain.get("setupSteps"), domain.get("setupAnchorBefore"), profile, scope="setup")
@@ -438,9 +458,16 @@ def _pending(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [entry for entry in entries if entry["status"] == "pending"]
 
 
+def _is_legacy_generic_spec_authoring(state: dict[str, Any], entry: dict[str, Any]) -> bool:
+    return (entry["id"] == "spec-authoring" and entry["scope"] == "setup"
+            and state.get("profile") == "generic" and "routeChild" not in state and "routeDecision" not in state
+            and entry.get("command") == _LEGACY_GENERIC_SPEC_AUTHORING)
+
+
 def _format_command(state: dict[str, Any], entry: dict[str, Any]) -> str:
     artifacts = state.get("artifacts", {})
-    command = str(entry["command"])
+    # An interrupted run may already be at authoring with the legacy row. Report without writing.
+    command = _GENERIC_SPEC_AUTHORING if _is_legacy_generic_spec_authoring(state, entry) else str(entry["command"])
     if entry["id"] == "build-current-pass":
         action = state.get("iterationAction")
         if action == "refine-code":
@@ -534,6 +561,12 @@ def mark_steps(
             entry["evidence"] = list(evidence or [])
             entry["reason"] = reason.strip()
             recompute(state)
+        # Preserve v1 init bytes. Persist the correction only upon reaching authoring after
+        # the entire ordered mark succeeds, not on reads or pending/reset updates.
+        if step_ids:
+            following = by_id.get(state["currentStep"])
+            if following is not None and _is_legacy_generic_spec_authoring(state, following):
+                following["command"] = _GENERIC_SPEC_AUTHORING
         return
     for step_id in step_ids:
         entry = by_id[step_id]

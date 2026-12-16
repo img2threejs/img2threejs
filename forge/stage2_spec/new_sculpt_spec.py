@@ -1893,6 +1893,14 @@ def make_spec(target_name: str, image: str | None, assessment_payload: dict | No
     return spec
 
 
+class _LiteralDomain(argparse.Action):
+    """Store --domain as given. Some argparse releases strip the bound literal of `--domain=--` to an
+    empty list, the one way a single-value option yields []; only that is restored to `--`."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        setattr(namespace, self.dest, "--" if values == [] else values)
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("target_name", help="Human-readable object name")
@@ -1901,7 +1909,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--out", type=Path, help="Output JSON path")
     parser.add_argument("--augmentation", type=Path,
                         help="spec augmentation artifact published by an installed domain plugin")
-    parser.add_argument("--domain", default=None,
+    parser.add_argument("--domain", default=None, action=_LiteralDomain,
                         help="resolved domain id recorded on objectClass; set by domain resolution, not by the artifact")
     parser.add_argument("--force", action="store_true", help="Overwrite output file")
     parser.add_argument("--character", action="store_true",

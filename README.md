@@ -268,6 +268,20 @@ Report the output files, render-review evidence and any inferred regions.
 ```
 
 In another host, ask the agent to use the installed `img2threejs` skill with that image.
+A request for an editable, procedural or code-built model of one object from one image uses the
+[single-image procedural entry](SKILL.md#single-image-procedural-entry): the agent passes
+`--profile procedural-generic`, looks up methods, records decisions in a plain run note, and reports
+what was observed, inferred or unknown. Method cards and retrieval limits guide the operator; they
+do not measure the object. The [mechanical recipes](grimoire/build/mechanical_fits.md) use manual
+checks and static samples, not verified fastener fit or continuous clearance. A private image
+limited to local measurement is never shown to a model. Report unavailable checks as not measured.
+
+Report unrelated domain preflight failures separately: they do not block standalone `init` or
+`next`. A requested domain keeps its own preflight and never falls back to generic. Generic lookup
+uses bundled `core_3d`; an explicit `--collection` selects only the search corpus. Stop if a
+required local tool is missing; this lane does not install, repair or call a provider. The plain
+default and provider selection are unchanged.
+
 For a plugin workflow, name the profile explicitly, for example:
 
 ```text
