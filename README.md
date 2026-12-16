@@ -8,7 +8,7 @@
 
 For the highest quality, we recommend **native procedural Three.js**. Refine the shape and materials of each part in code, without a mesh provider or Jev. [Try it with one photo](#try-it-with-one-photo).
 
-**Tripo is optional.** Choose this paid generator when you need a quick first draft as a textured GLB.
+For a quick textured GLB draft, you can use **Hyper3D** or **Tripo**. Both generators are optional.
 
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg?logo=apache&logoColor=white)](LICENSE)
 [![Version](https://img.shields.io/badge/version-2.0.1-green.svg?logo=semver&logoColor=white)](CHANGELOG.md)
@@ -48,10 +48,12 @@ For the highest quality, we recommend **native procedural Three.js**. Refine the
 
 <a id="textured-glb-requirements"></a>
 
-### Optional Tripo setup for textured GLBs
+<a id="optional-tripo-setup-for-textured-glbs"></a>
 
-- **Generation** — Connect a Tripo MCP account. Each generation uses paid credits.
-- **Rendering** — Set up Blender’s `bpy` with `img2 provision` or [use an existing runtime](docs/TEXTURED.md#requirements).
+### Optional textured GLB workflows
+
+- **Generation** — Choose **Hyper3D** or **Tripo**. Export a GLB from Hyper3D or connect your Tripo MCP account for built-in generation. Check the credit cost first.
+- **Rendering** — For the built-in workflow, set up Blender’s `bpy` with `img2 provision` or [use an existing runtime](docs/TEXTURED.md#requirements).
 - **Review** — [Authorize the host model](docs/TEXTURED.md#host-model-review-default) (`model:<id>`) before sharing images. Jev is optional.
 
 ---
@@ -203,7 +205,8 @@ Add a line like one of these when it fits your subject.
 ### Choosing a workflow
 
 - **Native procedural Three.js** — Ask for editable code, procedural geometry or no mesh providers to select this workflow even when a generator is configured. You can refine individual parts against the photo and use the [Blender shape bench](grimoire/build/detail_construction.md#optional-blender-shape-bench-evaluate-and-transfer-a-section) to measure complex cross-sections.
-- **Tripo (optional)** — For a quick first draft, Tripo generates a textured GLB. Each generation costs credits. Confirm the cost before generating, then use Blender’s `bpy` to inspect and render the model. [Authorize the host model](docs/TEXTURED.md#host-model-review-default) before sharing images for review. See the [textured GLB guide](docs/TEXTURED.md).
+- **Hyper3D (optional)** — Generate a model in [Hyper3D Rodin](#hyper3d) and export it as a GLB. For character projects, you can use that file as a [measurement reference](#copy-paste-prompts-for-the-glb-reference-route).
+- **Tripo (optional)** — The built-in textured workflow uses Tripo MCP. Each generation costs credits. Confirm the cost before generating, then use Blender’s `bpy` to inspect and render the model. [Authorize the host model](docs/TEXTURED.md#host-model-review-default) before sharing images for review. See the [textured GLB guide](docs/TEXTURED.md).
 
 If you leave the choice open, img2threejs selects a textured GLB when a generator is configured and procedural Three.js otherwise. Configuring a generator does not authorize a paid call.
 
