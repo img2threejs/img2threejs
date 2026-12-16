@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import math
@@ -44,10 +45,28 @@ CAN_LOCK = hasattr(os, "geteuid") and os.geteuid() != 0
 LOCK_REASON = "needs POSIX permissions enforced on a non-root user"
 SEGMENTS = 64
 BANDS = ((1.3, 6.0), (1.7, 7.5))  # outer radii stay above both bore inputs below
+# An instruction to wait for, or first prove, a clean absence: the manual gate, never the agent's.
+ABSENCE_GATE = re.compile(
+    r"\b(?:only (?:continue |proceed )?(?:if|once|when|after)|"
+    r"(?:first |must |require )+(?:prove|confirm|check|verify))\b"
+    r"[^.!?]*(?:\b(?:clean )?absence\b|\b(?:both|neither)\b[^.!?]*"
+    r"(?:roots?|img2_home)[^.!?]*(?:absent|missing|exists?))")
 
 
 def prose(text: str) -> str:
     return " ".join(text.split())
+
+
+def full_sentences(text: str) -> list[str]:
+    """Sentences ended by a full stop, so a clause after a semicolon keeps its subject."""
+    return re.split(r"(?<=[.!?])\s+", prose(text))
+
+
+def one_sentence(case: unittest.TestCase, text: str, pattern: str) -> str:
+    """The single sentence of a passage that matches pattern, wherever the source wraps it."""
+    found = [s for s in full_sentences(text) if re.search(pattern, s)]
+    case.assertEqual(len(found), 1, f"one sentence should say {pattern!r}: {found}")
+    return found[0]
 
 
 def staged_search(case: unittest.TestCase) -> search_tests.DetailSearchTest:
@@ -209,16 +228,42 @@ class PreflightDecisionTest(unittest.TestCase):
         self.assertIn("Never silently substitute generic for a missing domain", decision)
         self.assertIn("Do not install, authorize, call providers on this lane", decision)
         self.assertNotIn("only a plugin missing upstream", skill)
+        self.assert_agent_rule(decision)
         for passage in (skill.split("\n## ", 1)[0], section, skill_section(skill, "Single-image procedural entry")):
             # Forbid moving either the old shell gate or a prose-only equivalent into another entry step.
             self.assertFalse(any("IMG2_HARNESS_DIR" in block or "lstat" in block for block in FENCE.findall(passage)))
-            self.assertNotRegex(
-                prose(passage).lower(),
-                r"\b(?:only (?:continue |proceed )?(?:if|once|when|after)|"
-                r"(?:first |must |require )+(?:prove|confirm|check|verify))\b"
-                r"[^.!?]*(?:\b(?:clean )?absence\b|\b(?:both|neither)\b[^.!?]*"
-                r"(?:roots?|img2_home)[^.!?]*(?:absent|missing|exists?))",
-            )
+            self.assertNotRegex(prose(passage).lower(), ABSENCE_GATE)
+
+    def assert_agent_rule(self, text: str) -> None:
+        """What either document tells an agent starting standalone `procedural-generic`, in its own words."""
+        lower = prose(text).lower()
+        self.assertNotRegex(lower, ABSENCE_GATE, "the agent never waits for, or proves, absence")
+        checks = {
+            "unrelated blocked rows are reported": r"\breport unrelated `?blocked`? (?:plugin )?rows\b",
+            "they do not veto init or next": r"\b(?:do not veto|without blocking)\b[^.]*`init` or `next`",
+            "no proof of absence is needed": r"\bwithout\b[^.]*\b(?:proof of|proving) absence\b",
+        }
+        for intent, pattern in checks.items():
+            with self.subTest(agent_rule=intent):
+                self.assertRegex(lower, pattern)
+        stop = one_sentence(self, lower, r"\bblocked requested domain\b")
+        for intent, pattern in {"a blocked requested domain stops": r"\bstop\b",
+                                "so does any other error": r"\bany other error\b"}.items():
+            with self.subTest(agent_rule=intent):
+                self.assertRegex(stop, pattern)
+                self.assertNotRegex(stop, r"\b(?:not|never|need not|needn't) (?:\w+ )?stop\b")
+        with self.subTest(agent_rule="generic never stands in for a requested domain"):
+            self.assertRegex(lower, r"\bnever (?:silently )?substitute generic for a (?:missing|requested) domain\b")
+
+    def test_the_install_guide_gives_the_agent_the_skill_rule_not_the_manual_gate(self) -> None:
+        paragraphs = [p for p in manual_section().split("\n\n") if "agent-driven" in p]
+        self.assertEqual(len(paragraphs), 1, "one paragraph tells the agent path from the manual example")
+        agent = paragraphs[0]
+        self.assertIn("../SKILL.md#profile-preflight-once-per-run-before-forgenextpy", agent)
+        self.assertNotIn("```", agent)
+        self.assert_agent_rule(agent.partition("agent-driven")[2])
+        # The manual example keeps its own gate, after the agent paragraph and untouched by its rule.
+        self.assertLess(manual_section().index(agent), manual_section().index(self.manual_check()))
 
     def test_exit_zero_with_nothing_selected_prints_the_same_over_a_corrupt_unused_registry(self) -> None:
         for mode in MODES:
@@ -329,15 +374,42 @@ class PreflightDecisionTest(unittest.TestCase):
                     self.assert_agent_starts_generic(home)
                     self.assert_requested_domain_refuses(home)
 
-    def test_ambiguous_domain_claims_do_not_veto_generic_or_admit_the_requested_domain(self) -> None:
+    def claimed(self, plugins: str) -> Home:
+        """A selected cs2 claimed by each named plugin, none of them in the pinned plugin lock."""
         home = self.home("both overridden", "empty")
         pinned_empty_selection(home, ["cs2"])
-        home.write(home.home / "plugins.json", '{"version":1,"plugins":[{"id":"a"},{"id":"b"}]}')
-        home.write(home.home / "plugins/a/domain.json", '{"id":"cs2"}')
-        home.write(home.home / "plugins/b/domain.json", '{"id":"cs2"}')
-        preflight = home.preflight()
-        self.assertEqual(preflight.returncode, 1, preflight.stdout + preflight.stderr)
-        self.assertRegex(preflight.stdout, r"(?m)^cs2\s+.*\bblocked\b")
+        home.write(home.home / "plugins.json",
+                   json.dumps({"version": 1, "plugins": [{"id": plugin} for plugin in plugins]}))
+        for plugin in plugins:
+            home.write(home.home / "plugins" / plugin / "domain.json", '{"id":"cs2"}')
+        return home
+
+    def profiles(self, home: Home) -> set[str]:
+        """The `--profile` choices `state.py init` offers under this setup; asking writes nothing."""
+        before = snapshot(home)
+        shown = home.run(sys.executable, "-B", ROOT / "forge/state.py", "init", "--help")
+        self.assertEqual(shown.returncode, 0, shown.stdout + shown.stderr)
+        self.assertEqual(snapshot(home), before)
+        return set(re.search(r"--profile \{([^}]*)\}", shown.stdout)[1].split(","))
+
+    def test_ambiguous_domain_claims_do_not_veto_generic_or_admit_the_requested_domain(self) -> None:
+        single, home = self.claimed("a"), self.claimed("ab")
+        # The missing lock entry blocks cs2 either way: the preflight rows cannot show the second claim.
+        shown = [setup.preflight() for setup in (single, home)]
+        for preflight in shown:
+            self.assertEqual(preflight.returncode, 1, preflight.stdout + preflight.stderr)
+            self.assertRegex(preflight.stdout, r"(?m)^cs2\s+.*\bblocked\b")
+        self.assertEqual(shown[0].stdout, shown[1].stdout, "the preflight does not diagnose the duplicate")
+        # The registry does. Control: one claim registers the profile. Whether init should then admit
+        # it despite the missing lock entry is not this test's question, so that init is not run.
+        self.assertIn("procedural-cs2", self.profiles(single))
+        self.assertNotIn("procedural-cs2", self.profiles(home))
+        before = snapshot(home)
+        refused = home.run(sys.executable, "-B", ROOT / "forge/state.py", "init", "--reference", "photo.png",
+                           "--domain", "cs2", "--state", home.root / "selected" / "state.json")
+        self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
+        self.assertIn("domain id 'cs2' is declared twice", refused.stderr)
+        self.assertEqual(snapshot(home), before, "the ambiguous domain wrote no state")
         self.assertNotEqual(home.decide(self.manual_check()).returncode, 0)
         self.assert_agent_starts_generic(home)
         self.assert_requested_domain_refuses(home)
@@ -419,6 +491,57 @@ class EntryGuidanceTest(unittest.TestCase):
         self.assertFalse(set(shlex.split(commands[0])) & {"--augmentation", "--domain"})
         self.assertRegex(domain, r"For release 2\.0\.1 only, if the generic command errors on a missing `--augmentation`")
 
+    def test_the_lead_looks_at_the_image_only_with_permission(self) -> None:
+        lead = self.SKILL.split("\n# ", 1)[1].split("\n\n", 2)[1]
+        first = one_sentence(self, lead, r"(?i)\bimage first\b")
+        self.assertRegex(first, r"\bimage first,? (?:only )?(?:if|when|once) (?:permitted|authorized|allowed)\b")
+        self.assertNotRegex(first, r"\b(?:even|regardless|whether or not)\b")
+
+    def test_passes_are_built_in_the_pipeline_order(self) -> None:
+        source = (ROOT / "forge/stage3_build/orchestrate_passes.py").read_text(encoding="utf-8")
+        order = next(ast.literal_eval(node.value) for node in ast.parse(source).body if isinstance(node, ast.Assign)
+                     and any(getattr(target, "id", "") == "DEFAULT_PASS_ORDER" for target in node.targets))
+        build = one_sentence(self, skill_section(self.SKILL, "Core Promise"), r"\*\*Build\*\*")
+        named = re.split(r"\s*(?:→|->)\s*", build.partition(":")[2].strip().rstrip("."))
+        self.assertGreater(len(named), 1, f"name the passes in order: {build}")
+        # Each name is the start of a pass id; the prose may leave a pass out but never reorders one.
+        at = [next((i for i, pass_id in enumerate(order) if pass_id.startswith(name.lower()[:4])), -1)
+              for name in named]
+        self.assertNotIn(-1, at, (named, order))
+        self.assertEqual(at, sorted(set(at)), f"passes out of pipeline order: {named} vs {order}")
+        self.assertEqual((at[0], at[-1]), (0, len(order) - 1), "from blockout through optimization")
+
+    def test_the_state_gate_keeps_the_rig_order_and_does_not_count_state_as_evidence(self) -> None:
+        gate = skill_section(self.SKILL, "Mandatory Local State Gate")
+        with self.subTest(safeguard="mandatory rig order"):
+            rig = one_sentence(self, gate, r"\bbind additively\b")
+            self.assertRegex(rig, r"(?i)\b(?:order is mandatory|mandatory order|must)\b")
+            self.assertNotRegex(rig, r"(?i)\b(?:not mandatory|optional|any order)\b")
+            steps = [rig.find(step) for step in ("repair the mesh", "freeze", "bind additively", "verify parity")]
+            self.assertNotIn(-1, steps, rig)
+            self.assertEqual(steps, sorted(steps), f"repair, freeze, bind, then verify parity: {rig}")
+        with self.subTest(safeguard="state is not visual evidence"):
+            state = one_sentence(self, gate, r"(?i)\bstate indexes progress\b")
+            self.assertRegex(state, r"(?i)\bnot (?:\w+ )?visual evidence\b")
+            self.assertRegex(state, r"\brenders\b")
+
+    def test_spec_authoring_keeps_projection_precise_terms_and_organic_forms(self) -> None:
+        loop = skill_section(self.SKILL, "The Loop")
+        with self.subTest(safeguard="project a patterned finish, do not invent a material"):
+            finish = one_sentence(self, loop, r"(?i)patterned[^.]*step 2c")
+            self.assertRegex(finish, r"\bproject\w*\b[^.]*patterned finish")
+            self.assertRegex(finish, r"\b(?:rather than|instead of|not|never)\b[^.]*\binvent")
+            gate = one_sentence(self, skill_section(self.SKILL, "Gates"), r"(?i)\bpatterned finish\b")
+            self.assertRegex(gate, r"\bprojection\b", "the geometry gate defers patterned finishes to projection")
+        with self.subTest(safeguard="precise 3D/PBR terms, not nice/smooth/shiny"):
+            terms = one_sentence(self, loop, r"3d_vocabulary\.md")
+            self.assertRegex(terms, r"\bPBR\b")
+            self.assertRegex(terms, r"\b(?:not|never|instead of|rather than|over)\b\W*nice/smooth/shiny")
+        with self.subTest(safeguard="continuous organic forms are not boxes"):
+            organic = one_sentence(self, loop, r"(?i)continuous organic")
+            self.assertRegex(organic, r"(?i)\b(?:don['’]t|do not|never) replace continuous organic forms?\b[^.;]*\bbox|"
+                                      r"continuous organic forms?[^.;]*\b(?:rather than|instead of|not)\b[^.;]*\bbox")
+
     def test_readme_tells_the_image_analysis_handoff_from_a_real_stop(self) -> None:
         start = manual_section()
         said = sentences(start)
@@ -477,6 +600,9 @@ class EntryGuidanceTest(unittest.TestCase):
         self.assertIn("(exit 0, not a stop)", entry)
         self.assertRegex(entry, r"#209 added.*`forge/stage2_spec/detail_shapes\.py`.*study modules")
         self.assertRegex(entry, r"no-augmentation generic authoring behavior above is from #210")
+        manual = one_sentence(self, entry, r"\babsence check\b")
+        self.assertRegex(manual, r"\bnot (?:a |an )?(?:\w+ )?prerequisite\b", "the manual check does not gate the agent")
+        self.assertRegex(manual, r"\bagent\b[^.;]*#210|#210[^.;]*\bagent\b")
         named = re.findall(r"`([\w./-]+\.(?:py|mjs))`", entry)
         self.assertLessEqual({"forge/stage2_spec/detail_shapes.py", "forge/preflight.py", "forge/state.py",
                               "forge/next.py"}, set(named))
