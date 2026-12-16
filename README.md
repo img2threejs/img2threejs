@@ -4,9 +4,11 @@
 
 # img2threejs
 
-**Turn a reference image into a textured, realistic 3D model (GLB).**
+**Build editable Three.js models from a single photo.**
 
-Ask your agent for editable, procedural Three.js and it builds a code-only model from your photo, with no mesh provider or Jev. Without that request, a configured generator selects a textured GLB instead. That route is paid per generation and never runs without your permission. [Try it with one photo](#try-it-with-one-photo).
+For the highest quality, we recommend **native procedural Three.js**. Refine the shape and materials of each part in code, without a mesh provider or Jev. [Try it with one photo](#try-it-with-one-photo).
+
+**Tripo is optional.** Choose this paid generator when you need a quick first draft as a textured GLB.
 
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg?logo=apache&logoColor=white)](LICENSE)
 [![Version](https://img.shields.io/badge/version-2.0.1-green.svg?logo=semver&logoColor=white)](CHANGELOG.md)
@@ -44,7 +46,9 @@ Ask your agent for editable, procedural Three.js and it builds a code-only model
 
 </div>
 
-### Textured GLB requirements
+<a id="textured-glb-requirements"></a>
+
+### Optional Tripo setup for textured GLBs
 
 - **Generation** — Connect a Tripo MCP account. Each generation uses paid credits.
 - **Rendering** — Set up Blender’s `bpy` with `img2 provision` or [use an existing runtime](docs/TEXTURED.md#requirements).
@@ -196,10 +200,12 @@ Add a line like one of these when it fits your subject.
 - **A saturated anodized or candy finish** — `The coat is candy-coat, not gem-metal. Keep the hue; do not let the environment steal it.`
 - **A cost ceiling** — `Stay at low effort and skip the presentation composer; I only need the evaluation render.`
 
-Without a stated preference, a configured generator defaults to a textured GLB. Otherwise the default is procedural.
+### Choosing a workflow
 
-- **Procedural.** Asking for editable, procedural or no-mesh output selects this local route even when a generator is configured. It needs no mesh provider or Jev, an optional routing adviser. Blender can measure a tricky section with the [Blender shape bench](grimoire/build/detail_construction.md#optional-blender-shape-bench-evaluate-and-transfer-a-section).
-- **Textured GLB.** This route needs a Tripo MCP account with credits, paid per generation, a Blender Python (`bpy`) runtime and your attestation for the host model's review. No paid call happens without your permission. See the [textured GLB guide](docs/TEXTURED.md).
+- **Native procedural Three.js** — Ask for editable code, procedural geometry or no mesh providers to select this workflow even when a generator is configured. You can refine individual parts against the photo and use the [Blender shape bench](grimoire/build/detail_construction.md#optional-blender-shape-bench-evaluate-and-transfer-a-section) to measure complex cross-sections.
+- **Tripo (optional)** — For a quick first draft, Tripo generates a textured GLB. Each generation costs credits. Confirm the cost before generating, then use Blender’s `bpy` to inspect and render the model. [Authorize the host model](docs/TEXTURED.md#host-model-review-default) before sharing images for review. See the [textured GLB guide](docs/TEXTURED.md).
+
+If you leave the choice open, img2threejs selects a textured GLB when a generator is configured and procedural Three.js otherwise. Configuring a generator does not authorize a paid call.
 
 The [standard prompts](docs/standard-prompts/README.md) are four copy-paste prompts, one per job.
 
