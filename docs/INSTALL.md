@@ -123,7 +123,13 @@ The [one-prompt start](../README.md#try-it-with-one-photo) is enough for most re
 
 The example uses Claude Code's installed path. For a ZIP or checkout, replace the value of `SKILL` below with the full path to the folder containing `SKILL.md`.
 
-The agent runs these steps for you. To take the first ones yourself, set three full paths:
+These commands and stop conditions are for the manual clean-setup example only. For agent-driven
+standalone `procedural-generic`, follow the [skill preflight](../SKILL.md#profile-preflight-once-per-run-before-forgenextpy):
+report unrelated blocked plugin rows, including damage or ambiguity, without blocking `init` or `next`
+or proving absence. A blocked requested domain or any other error must still stop; never substitute
+generic for a requested domain.
+
+To run the manual example, set three full paths:
 
 ```sh
 export SKILL="$HOME/.claude/skills/img2threejs"       # your pinned img2threejs checkout
@@ -139,7 +145,10 @@ python3 -B "$SKILL/forge/preflight.py"
 
 Exit 0 covers only the plugin domains you selected. With none selected it prints the same rows even over a corrupt unused registry, so it never means a healthy installation or permission for an unselected domain, and an empty selection alone is not an error. Even on 0, stop and report known or signaled damage, a partial or ambiguous setup or any other error. Otherwise carry on, because a new, explicit standalone `procedural-generic` request works with an empty selection.
 
-Exit 1 is what you get without plugins. It lists `blocked` rows, but a damaged setup prints the same rows, so exit 1 alone settles nothing. It does not stop a new generic procedural run, which can go on without repair only if this read-only check exits 0 because neither `$IMG2_HOME` (default `~/.img2`) nor `$IMG2_HARNESS_DIR` (default `$IMG2_HOME/harness`) exists:
+Exit 1 lists `blocked` rows on a clean setup without plugins, but a damaged setup can print the same
+rows. Exit 1 alone does not stop this manual clean-setup example: continue without repair only if
+the rows concern unrelated plugins and this read-only check exits 0 because neither `$IMG2_HOME`
+(default `~/.img2`) nor `$IMG2_HARNESS_DIR` (default `$IMG2_HOME/harness`) exists:
 
 ```sh
 python3 - <<'PY'
@@ -158,7 +167,12 @@ for path in (home, pathlib.Path(os.environ.get("IMG2_HARNESS_DIR") or home / "ha
 PY
 ```
 
-Anything else stops the run until you report it. That includes invalid selectors, an existing damaged, partial, ambiguous or unreadable setup, a dangling link, a relative path and any other error. Do not repair, install or authorize anything to get past it. The static character profile `procedural-character` is built-in and needs no plugin. A plugin domain such as `procedural-animated-character` or `--profile procedural-cs2` is refused until its plugin is installed. Do not swap in generic.
+Anything else stops this manual example until you report it. That includes invalid selectors, an
+existing damaged, partial, ambiguous or unreadable setup, a dangling link, a relative path and any
+other error. Do not repair, install or authorize anything to get past it. The static character
+profile `procedural-character` is built-in and needs no plugin. A plugin domain such as
+`procedural-animated-character` or `--profile procedural-cs2` is refused until its plugin is installed.
+Do not swap in generic.
 
 Start the run:
 
