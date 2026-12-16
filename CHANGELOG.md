@@ -158,7 +158,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Validate each interior artifact's owner route and owned object IDs against its verified child descriptor before terminal review.
 - Add a `--complete-child` entry point that revalidates the saved route and terminal gates without rerouting or a new model call.
 
-**The Character Split — targets v2.1.** The base `character` domain joins
+**The Character Split — planned.** The base `character` domain joins
 `plugin-character`, so the base names no domain and the v2.0 plugin split closes.
 
 - The in-repo `character` domain is removed; `plugin-character` (already serving
