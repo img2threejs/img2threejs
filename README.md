@@ -288,14 +288,14 @@ For the script-by-script reference and the full list of output artifacts, see [d
 
 **Latest — [GitHub release v2.4](https://github.com/img2threejs/img2threejs/releases/tag/v2.4)**, published 2026-12-14.
 
-- **Textured GLB build path** — a configured generator makes a textured GLB, billed per generation and never run without your permission. Blender (`bpy`) inspects, normalizes and renders it, and the host model reviews the render against your photo.
-- **Host-model review** — you name and authorize the host model before any image is shared with it. Jev is optional.
-- **Routing and runtime selection** — clearer route decisions, visible rejection reasons and runtime selectors. The routed release ends at a decided route and pending child states.
-- **Browser mesh exporters** — export world geometry and local mesh buffers for review. They are not engine adapters.
+- **Textured GLB** — Approve a paid generation, then use Blender to inspect, normalize and render the mesh.
+- **Image review** — Choose and authorize the host model to compare renders with your photo. Jev is optional.
+- **Routing** — Select runtimes and see why a route was rejected. A routed child starts pending.
+- **Browser export** — Inspect geometry in world space or compare mesh buffers in local space.
 
-`SKILL.md` and the version badge still declare 2.0.1, and the npm installer is versioned separately at 0.2.0. The installer accepts plain `vX.Y.Z` tags, so it does not install v2.4. See [docs/INSTALL.md](docs/INSTALL.md).
+The GitHub tag is `v2.4`. The skill still declares `2.0.1`. The installer expects three-part tags, so [pin the full commit SHA](docs/INSTALL.md#install-a-pinned-release) for this revision.
 
-**In development (pull request only)** — the [one-photo start](#try-it-with-one-photo) and [close-up construction guidance](grimoire/build/detail_construction.md), with editable procedural [lens and radio studies](grimoire/build/studies/README.md). None of it is in v2.4.
+**In development** — the [one-photo start](#try-it-with-one-photo) and [close-up construction guidance](grimoire/build/detail_construction.md), with editable procedural [lens and radio studies](grimoire/build/studies/README.md). None of it is in v2.4.
 
 **Shipped earlier**
 
@@ -312,7 +312,7 @@ For the script-by-script reference and the full list of output artifacts, see [d
   gates, and the img2 harness (`img2 install/add/doctor`). CS2 extracted into `plugin-cs2`,
   `animated-character` served by `plugin-character`. The static `character` domain is still built into the core. The "plugin
   ecosystem and API" originally slotted for the Procedural World bundle, shipped first as its own major.
-- **v2.0.1** (2026-11-05) — profile preflight and plugin guidance. Pick a profile from what the image shows, list the available profiles, never fall back to `generic` silently, and give the user the plugin install commands and wait. The `img2` harness for installing, diagnosing and resolving plugins is documented.
+- **v2.0.1** (2026-11-05) — Profile preflight and plugin setup guidance help users identify missing plugins before a build.
 
 **Future themes** — none has a confirmed date or number.
 - **Character split** — the in-repo static `character` domain joins `plugin-character`, so the base names no domain and the v2.0 plugin split closes.
@@ -323,8 +323,6 @@ For the script-by-script reference and the full list of output artifacts, see [d
 **Tentative planning targets** — not scheduled and subject to change.
 - **v2.5 — The AI Studio Update** — web UI, batch processing, visual prompt builder, cloud rendering.
 - **v3.0 — The Procedural World Update** — multi-view reconstruction, procedural city generation, semantic world understanding.
-
-The arc: assets (v1.4–v1.5) → the plugin ecosystem (v2.0 onward) → worlds and game-ready content → production → an AI game-asset platform that generates playable worlds from reference images (v3.0).
 
 **→ Full roadmap** — per-version detail, the four-phase long view, and the tracked capability gaps: **[ROADMAP.md](ROADMAP.md)**. Technical specification: [docs/UPGRADE_PLAN.md](docs/UPGRADE_PLAN.md).
 

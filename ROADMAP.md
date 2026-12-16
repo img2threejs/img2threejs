@@ -16,9 +16,12 @@ published 2026-12-14. Three version numbers exist and they move independently.
 - **Skill** — `SKILL.md` and the README version badge still declare 2.0.1.
 - **npm installer** — 0.2.0, versioned separately from the skill.
 
-The installer accepts plain `vX.Y.Z` tags, so it does not install v2.4. See
-[docs/INSTALL.md](docs/INSTALL.md) for installation. Work outside a GitHub release is marked
-unreleased below.
+Without `--ref`, the installer follows GitHub's latest release, which must be a plain `vX.Y.Z`
+tag, and `--ref` accepts `vX.Y.Z`, `vX.Y.Z-beta.N` or a full 40-character commit SHA. The tag
+`v2.4` has two parts, so local checks of the installer refused to resolve it by default lookup or
+by `--ref v2.4`. A full commit SHA was accepted in a dry run only. To use this revision,
+[pin the full commit SHA](docs/INSTALL.md#install-a-pinned-release). No installation outcome is
+claimed here. Work outside a GitHub release is marked unreleased below.
 
 ### Installation integration
 
@@ -47,7 +50,7 @@ plates and radial grips using existing spec fields, with separate checks for emi
 fit and surface appearance. It is an authoring method, not automatic detailing or a likeness claim.
 The skill entry and a [one-photo start](README.md#try-it-with-one-photo) now put this path first,
 with editable procedural [lens and radio studies](grimoire/build/studies/README.md).
-This work is in a pull request and is not part of v2.4.
+This work is in development and is not part of v2.4.
 That is instruction and discoverability. No improvement in reconstruction quality has been measured.
 
 ## Shipped
@@ -226,10 +229,12 @@ v2.4 adds a textured GLB build path beside the procedural pipeline, as documente
 - **Browser mesh exporters** — world geometry and local mesh buffers can be exported for review.
   They are review inputs and not Unity or Unreal adapters.
 
-Not claimed are a completed routed workflow, measured likeness gains or automatic detailing. The
-installation and lifecycle work listed under Installation integration is still ahead. The release
-label is separate from the 2.0.1 skill version and the 0.2.0 npm installer. See
-[Version labels](#version-labels).
+Available in v2.4 are the installation-integration features listed under Installation integration,
+such as selector fallback, plugin preflight, visible route rejection reasons and release-lock
+checks. The integrated lifecycle, executable outage fallback, production lifecycle policies,
+bundled installer repair and clean-home acceptance are unfinished. Not claimed are a completed
+routed workflow, measured likeness gains or automatic detailing. The release label is separate from
+the 2.0.1 skill version and the 0.2.0 npm installer. See [Version labels](#version-labels).
 
 ### Character split (planned)
 
@@ -260,11 +265,10 @@ placement and scale.
 
 ### Game Pipeline (future theme)
 
-Assets stop being Three.js-only. First-class exporters for Unity and Unreal, a Blender bridge, and
-improved FBX / OBJ / glTF output make a generated model something you can drop into an existing
-production pipeline. LOD generation and collision-mesh generation cover the two things every engine
-asks for and no image-to-3D tool ships by default. GLB output and the v2.4 browser review exporters
-already exist and are not engine adapters.
+The aim is a generated model you can drop into an existing production pipeline.
+The browser exporters in v2.4 provide review data. Planned production tools
+include Unity and Unreal exporters, a Blender bridge, FBX, OBJ and glTF improvements, LOD generation
+and collision meshes.
 
 ### Animation (future theme)
 
