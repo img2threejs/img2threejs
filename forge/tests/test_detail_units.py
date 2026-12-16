@@ -58,12 +58,14 @@ def staged_search(case: unittest.TestCase) -> search_tests.DetailSearchTest:
     return staged
 
 
-def decision_docs() -> dict[str, str]:
-    """The text each first reader sees from the preflight command down to the next action."""
-    skill = (ROOT / "SKILL.md").read_text(encoding="utf-8")
-    first = re.search(r"^## Profile preflight[^\n]*\n(.*?)(?=^## )", skill, re.MULTILINE | re.DOTALL)
-    return {"SKILL.md": first[1].partition(PREFLIGHT)[2] if first else "",
-            "docs/INSTALL.md": manual_section().partition("forge/preflight.py\"\n```\n")[2]}
+def skill_section(skill: str, heading: str) -> str:
+    match = re.search(rf"^## {re.escape(heading)}[^\n]*\n(.*?)(?=^## |\Z)", skill, re.MULTILINE | re.DOTALL)
+    return match[1] if match else ""
+
+
+def manual_preflight_decision() -> str:
+    """The manual decision from the preflight command down to the next action."""
+    return manual_section().partition("forge/preflight.py\"\n```\n")[2]
 
 
 def exit_zero_branch(text: str) -> str:
@@ -111,9 +113,6 @@ class Home:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
 
-    def tree(self) -> list[str]:
-        return sorted(str(path.relative_to(self.root)) for path in self.root.rglob("*"))
-
     def run(self, *command: str | Path, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
         return subprocess.run(command, cwd=cwd or self.root, env=self.env, capture_output=True, text=True,
                               timeout=60, check=False)
@@ -138,7 +137,8 @@ SETUPS: dict[str, Callable[[Home], None]] = {
     "dangling harness link": lambda h: (h.harness.parent.mkdir(parents=True, exist_ok=True),
                                          h.harness.symlink_to(h.root / "gone")),
 }
-MODES = {"both overridden": (True, True), "defaults": (False, False), "harness overridden": (False, True)}
+MODES = {"both overridden": (True, True), "defaults": (False, False),
+         "home overridden": (True, False), "harness overridden": (False, True)}
 
 
 def pinned_empty_selection(home: Home, selected: list[str]) -> None:
@@ -164,7 +164,7 @@ def snapshot(home: Home) -> dict[str, tuple[int, bytes | None]]:
 
 
 class PreflightDecisionTest(unittest.TestCase):
-    """Exit 1 from the real preflight must not let two different setups pass for each other."""
+    """Exercise the manual refusal and the agent's independent generic path."""
 
     def home(self, mode: str, setup: str) -> Home:
         scratch = tempfile.TemporaryDirectory()
@@ -174,18 +174,51 @@ class PreflightDecisionTest(unittest.TestCase):
         SETUPS[setup](home)
         return home
 
-    def test_the_documents_put_the_absence_check_at_the_first_decision(self) -> None:
-        for name, text in decision_docs().items():
-            with self.subTest(document=name):
-                block = absence_check(text)
-                self.assertTrue(block, f"{name}: one read-only check of both locations, before the start")
-                first_step = "mkdir" if name == "docs/INSTALL.md" else "It checks domains"
-                self.assertLess(text.index(block), text.index(first_step))
-        skill = prose((ROOT / "SKILL.md").read_text(encoding="utf-8"))
+    def manual_check(self) -> str:
+        block = absence_check(manual_preflight_decision())
+        self.assertTrue(block, "The manual walkthrough needs one check of both locations before init")
+        return block
+
+    def test_the_manual_puts_its_absence_check_before_starting_the_run(self) -> None:
+        text = manual_preflight_decision()
+        block = self.manual_check()
+        before, after = map(prose, text.split(block, 1))
+        self.assertLess(text.index(block), text.index("mkdir"))
+        self.assertRegex(before, r"Exit 1.*manual clean-setup example: continue without repair only if "
+                                 r".*unrelated plugins.*read-only check exits 0")
+        self.assertRegex(after, r"Anything else stops this manual example until you report it")
+        for refusal in ("invalid selectors", "damaged", "partial", "ambiguous", "unreadable",
+                        "dangling link", "relative path", "any other error"):
+            with self.subTest(refusal=refusal):
+                self.assertIn(refusal, after.split("Start the run:", 1)[0])
+        self.assertIn("Do not repair, install or authorize", after)
+        self.assertRegex(prose(manual_section()), r"stop conditions are for the manual clean-setup example only")
+        self.assertIn("../SKILL.md#profile-preflight-once-per-run-before-forgenextpy", manual_section())
+
+    def test_the_agent_preflight_reports_unrelated_blocks_without_an_absence_gate(self) -> None:
+        skill = (ROOT / "SKILL.md").read_text(encoding="utf-8")
+        section = skill_section(skill, "Profile preflight")
+        decision = prose(section.partition(PREFLIGHT)[2].strip().split("\n\n", 1)[0])
+        self.assertRegex(decision, r"Exit 0 covers only selected domains.*empty selection can hide a corrupt "
+                                   r"unused registry.*does not certify a healthy install or clear an unselected domain")
+        self.assertRegex(decision, r"new, explicit standalone `procedural-generic` run, report unrelated `blocked` "
+                                   r"rows separately, even on exit 1.*damage or ambiguity\. "
+                                   r"They do not veto `init` or `next`")
+        self.assertRegex(decision, r"Continue without repair or proof of absence")
+        self.assertRegex(decision, r"Stop on any other error or a blocked requested domain")
+        self.assertIn("Never silently substitute generic for a missing domain", decision)
+        self.assertIn("Do not install, authorize, call providers on this lane", decision)
         self.assertNotIn("only a plugin missing upstream", skill)
-        self.assertNotRegex(skill, r"whose only `blocked` rows are unrelated plugins does not stop")
-        manual = prose(decision_docs()["docs/INSTALL.md"])
-        self.assertNotIn("That does not stop a generic procedural run, and you do not need", manual)
+        for passage in (skill.split("\n## ", 1)[0], section, skill_section(skill, "Single-image procedural entry")):
+            # Forbid moving either the old shell gate or a prose-only equivalent into another entry step.
+            self.assertFalse(any("IMG2_HARNESS_DIR" in block or "lstat" in block for block in FENCE.findall(passage)))
+            self.assertNotRegex(
+                prose(passage).lower(),
+                r"\b(?:only (?:continue |proceed )?(?:if|once|when|after)|"
+                r"(?:first |must |require )+(?:prove|confirm|check|verify))\b"
+                r"[^.!?]*(?:\b(?:clean )?absence\b|\b(?:both|neither)\b[^.!?]*"
+                r"(?:roots?|img2_home)[^.!?]*(?:absent|missing|exists?))",
+            )
 
     def test_exit_zero_with_nothing_selected_prints_the_same_over_a_corrupt_unused_registry(self) -> None:
         for mode in MODES:
@@ -211,8 +244,9 @@ class PreflightDecisionTest(unittest.TestCase):
                                  pins["plugins.lock.json"])
                 self.assertEqual({name: hashlib.sha256((home.harness / name).read_bytes()).hexdigest()
                                   for name in pins}, pins, "Still the pinned locks")
-                self.assertNotEqual(home.decide(absence_check(decision_docs()["SKILL.md"])).returncode, 0,
-                                    "and the clean-absence check does not pass an existing home")
+                self.assertNotEqual(home.decide(self.manual_check()).returncode, 0,
+                                    "the manual clean-absence check does not pass an existing home")
+                self.assert_agent_starts_generic(home)
                 # Control: the same corruption under a selected domain is reported, so only selection hid it.
                 control = self.home(mode, "empty")
                 pinned_empty_selection(control, ["cs2"])
@@ -220,25 +254,21 @@ class PreflightDecisionTest(unittest.TestCase):
                 shown = control.preflight()
                 self.assertEqual(shown.returncode, 1, shown.stdout + shown.stderr)
                 self.assertIn("registry-or-plugins-lock-invalid-or-missing", shown.stdout)
+                self.assert_requested_domain_refuses(control)
 
-    def test_the_exit_zero_branch_says_what_it_does_not_prove(self) -> None:
-        for name, text in decision_docs().items():
-            with self.subTest(document=name):
-                block = absence_check(text)
-                self.assertTrue(block, f"{name}: no documented check to run")
-                before = text.split(block)[0]
-                branch = exit_zero_branch(before)
-                self.assertTrue(branch, f"{name}: an exit 0 branch of its own, before the exit 1 branch")
-                lower = branch.lower()
-                self.assertRegex(lower, r"\bonly\b[^.]*\bselected\b", "exit 0 covers selected domains only")
-                self.assertRegex(lower, r"none (is |are )?selected[^.]*same[^.]*corrupt[^.]*unused registry")
-                self.assertRegex(lower, r"never\b[^.]*healthy[^.]*unselected domain[^.]*error")
-                self.assertRegex(lower, r"even on (exit )?0[^.]*stop and report[^.]*damage[^.]*partial[^.]*"
-                                        r"ambiguous[^.]*other error")
-                stop = lower.index("stop and report")
-                go_on = re.search(r"\botherwise\b[^.]*new, explicit standalone `procedural-generic` request", lower)
-                self.assertTrue(go_on and go_on.start() > stop, "go on only after the stop, for a new explicit request")
-                self.assertNotRegex(lower, r"\b(detects?|catch(es)?|finds?|reports?) (every|all|any)\b")
+    def test_the_manual_exit_zero_branch_says_what_it_does_not_prove(self) -> None:
+        before = manual_preflight_decision().split(self.manual_check(), 1)[0]
+        branch = exit_zero_branch(before).lower()
+        self.assertTrue(branch, "Keep an exit 0 branch of its own before the exit 1 branch")
+        self.assertRegex(branch, r"\bonly\b[^.]*\bselected\b", "exit 0 covers selected domains only")
+        self.assertRegex(branch, r"none (is |are )?selected[^.]*same[^.]*corrupt[^.]*unused registry")
+        self.assertRegex(branch, r"never\b[^.]*healthy[^.]*unselected domain[^.]*error")
+        self.assertRegex(branch, r"even on (exit )?0[^.]*stop and report[^.]*damage[^.]*partial[^.]*"
+                                 r"ambiguous[^.]*other error")
+        stop = branch.index("stop and report")
+        go_on = re.search(r"\botherwise\b[^.]*new, explicit standalone `procedural-generic` request", branch)
+        self.assertTrue(go_on and go_on.start() > stop, "go on after applying the stop rule, for a new explicit run")
+        self.assertNotRegex(branch, r"\b(detects?|catch(es)?|finds?|reports?) (every|all|any)\b")
         for name in ("SKILL.md", "README.md", "docs/INSTALL.md"):
             with self.subTest(unconditional=name):
                 self.assertNotRegex(prose((ROOT / name).read_text(encoding="utf-8")),
@@ -254,69 +284,101 @@ class PreflightDecisionTest(unittest.TestCase):
                 self.assertEqual(shown["empty"].stdout, shown["damaged registry and lock"].stdout)
                 self.assertNotEqual(shown["empty"].stdout, shown["invalid selectors"].stdout)
 
-    def test_documented_check_passes_only_a_clean_absence_and_changes_nothing(self) -> None:
-        for name, text in decision_docs().items():
-            block = absence_check(text)
-            self.assertTrue(block, f"{name}: no documented check to run")
-            for mode in MODES:
-                for setup in SETUPS:
-                    with self.subTest(document=name, mode=mode, setup=setup):
-                        home = self.home(mode, setup)
-                        before = home.tree()
-                        self.assertEqual(home.preflight().returncode, 1)
-                        result = home.decide(block)
-                        self.assertEqual(result.returncode == 0, setup == "empty", (result.stdout, result.stderr))
-                        self.assertEqual(home.tree(), before, "The check is read-only")
+    def assert_agent_starts_generic(self, home: Home) -> None:
+        work = home.root / "new project"
+        work.mkdir()
+        image = tiny_png(work / "red block.png")
+        state = work / ".img2threejs" / "state.json"
+        before = snapshot(home)
+        result = home.run(sys.executable, "-B", ROOT / "forge/state.py", "init", "--reference", image.name,
+                          "--profile", "procedural-generic", "--spec", "object-sculpt-spec.json", cwd=work)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        created = snapshot(home)
+        self.assertEqual(created.keys() - before.keys(), {"new project/.img2threejs",
+                                                          "new project/.img2threejs/state.json"})
+        self.assertEqual({key: created[key] for key in before}, before, "init did not repair the plugin setup")
+        stored = json.loads(state.read_bytes())
+        self.assertEqual((stored["profile"], stored["artifacts"]["reference"]), ("generic", image.name))
+        next_step = home.run(sys.executable, "-B", ROOT / "forge/next.py", "--state", state, cwd=work)
+        self.assertEqual(next_step.returncode, 0, next_step.stdout + next_step.stderr)
+        self.assertIn("LOCAL_STATE status=active step=image-analysis", next_step.stdout)
+        self.assertEqual(snapshot(home), created, "next is a read-only handoff")
+
+    def assert_requested_domain_refuses(self, home: Home) -> None:
+        before = snapshot(home)
+        state = home.root / "selected" / "state.json"
+        result = home.run(sys.executable, "-B", ROOT / "forge/state.py", "init", "--reference", "photo.png",
+                          "--profile", "procedural-cs2", "--state", state)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("invalid choice: 'procedural-cs2'", result.stderr)
+        self.assertEqual(snapshot(home), before, "refused domain wrote no state")
+
+    def test_manual_refuses_nonempty_setups_while_agent_generic_can_start(self) -> None:
+        block = self.manual_check()
+        for mode in MODES:
+            for setup in SETUPS:
+                with self.subTest(mode=mode, setup=setup):
+                    home = self.home(mode, setup)
+                    before = snapshot(home)
+                    preflight = home.preflight()
+                    self.assertEqual(preflight.returncode, 1, preflight.stdout + preflight.stderr)
+                    self.assertRegex(preflight.stdout, r"(?m)^cs2\s+.*\bblocked\b")
+                    result = home.decide(block)
+                    self.assertEqual(result.returncode == 0, setup == "empty", (result.stdout, result.stderr))
+                    self.assertEqual(snapshot(home), before, "The preflight and absence check are read-only")
+                    self.assert_agent_starts_generic(home)
+                    self.assert_requested_domain_refuses(home)
+
+    def test_ambiguous_domain_claims_do_not_veto_generic_or_admit_the_requested_domain(self) -> None:
+        home = self.home("both overridden", "empty")
+        pinned_empty_selection(home, ["cs2"])
+        home.write(home.home / "plugins.json", '{"version":1,"plugins":[{"id":"a"},{"id":"b"}]}')
+        home.write(home.home / "plugins/a/domain.json", '{"id":"cs2"}')
+        home.write(home.home / "plugins/b/domain.json", '{"id":"cs2"}')
+        preflight = home.preflight()
+        self.assertEqual(preflight.returncode, 1, preflight.stdout + preflight.stderr)
+        self.assertRegex(preflight.stdout, r"(?m)^cs2\s+.*\bblocked\b")
+        self.assertNotEqual(home.decide(self.manual_check()).returncode, 0)
+        self.assert_agent_starts_generic(home)
+        self.assert_requested_domain_refuses(home)
 
     @unittest.skipUnless(CAN_LOCK, LOCK_REASON)
     def test_documented_check_stops_when_the_location_cannot_be_read(self) -> None:
-        for name, text in decision_docs().items():
-            with self.subTest(document=name):
-                block = absence_check(text)
-                self.assertTrue(block, f"{name}: no documented check to run")
-                home = self.home("defaults", "empty")
-                home.user.chmod(0)
-                self.addCleanup(home.user.chmod, 0o700)
-                self.assertNotEqual(home.decide(block).returncode, 0)
+        home = self.home("defaults", "empty")
+        home.user.chmod(0)
+        self.addCleanup(home.user.chmod, 0o700)
+        self.assertNotEqual(home.decide(self.manual_check()).returncode, 0)
 
     def test_documented_check_stops_for_every_spelling_of_a_dangling_link(self) -> None:
-        for name, text in decision_docs().items():
-            block = absence_check(text)
-            self.assertTrue(block, f"{name}: no documented check to run")
-            for variable in ("IMG2_HOME", "IMG2_HARNESS_DIR"):
-                for spelling in ("link", "link/", "link/.", "./link"):
-                    with self.subTest(document=name, variable=variable, spelling=spelling):
-                        home = self.home("both overridden", "empty")
-                        (home.root / "link").symlink_to(home.root / "gone")
-                        home.env[variable] = f"{home.root}/{spelling}"
-                        self.assertEqual(home.preflight().returncode, 1)
-                        self.assertNotEqual(home.decide(block).returncode, 0)
+        block = self.manual_check()
+        for variable in ("IMG2_HOME", "IMG2_HARNESS_DIR"):
+            for spelling in ("link", "link/", "link/.", "./link"):
+                with self.subTest(variable=variable, spelling=spelling):
+                    home = self.home("both overridden", "empty")
+                    (home.root / "link").symlink_to(home.root / "gone")
+                    home.env[variable] = f"{home.root}/{spelling}"
+                    self.assertEqual(home.preflight().returncode, 1)
+                    self.assertNotEqual(home.decide(block).returncode, 0)
 
     def test_documented_check_stops_for_a_relative_path_that_depends_on_the_working_directory(self) -> None:
-        for name, text in decision_docs().items():
-            block = absence_check(text)
-            self.assertTrue(block, f"{name}: no documented check to run")
-            for variable in ("IMG2_HOME", "IMG2_HARNESS_DIR"):
-                with self.subTest(document=name, variable=variable):
-                    home = self.home("both overridden", "empty")
-                    home.env[variable] = "relative"
-                    # The same environment means different things from a clean and from a damaged directory.
-                    damaged = home.root / "elsewhere"
-                    home.write(damaged / "relative" / "runtime" / "selectors.json", "{not json")
-                    for cwd in (home.root, damaged):
-                        self.assertEqual(home.preflight(cwd).returncode, 1)
-                        self.assertNotEqual(home.decide(block, cwd).returncode, 0, cwd)
+        block = self.manual_check()
+        for variable in ("IMG2_HOME", "IMG2_HARNESS_DIR"):
+            with self.subTest(variable=variable):
+                home = self.home("both overridden", "empty")
+                home.env[variable] = "relative"
+                # The same environment means different things from a clean and from a damaged directory.
+                damaged = home.root / "elsewhere"
+                home.write(damaged / "relative" / "runtime" / "selectors.json", "{not json")
+                for cwd in (home.root, damaged):
+                    self.assertEqual(home.preflight(cwd).returncode, 1)
+                    self.assertNotEqual(home.decide(block, cwd).returncode, 0, cwd)
 
     def test_documented_check_stops_under_a_dangling_link(self) -> None:
-        for name, text in decision_docs().items():
-            with self.subTest(document=name):
-                block = absence_check(text)
-                self.assertTrue(block, f"{name}: no documented check to run")
-                home = self.home("both overridden", "empty")
-                (home.root / "mount").symlink_to(home.root / "gone")
-                home.env["IMG2_HOME"] = str(home.root / "mount" / "img2")
-                self.assertEqual(home.preflight().returncode, 1, "the preflight sees an empty home")
-                self.assertNotEqual(home.decide(block).returncode, 0)
+        home = self.home("both overridden", "empty")
+        (home.root / "mount").symlink_to(home.root / "gone")
+        home.env["IMG2_HOME"] = str(home.root / "mount" / "img2")
+        self.assertEqual(home.preflight().returncode, 1, "the preflight sees an empty home")
+        self.assertNotEqual(home.decide(self.manual_check()).returncode, 0)
 
 
 class EntryGuidanceTest(unittest.TestCase):
@@ -327,10 +389,11 @@ class EntryGuidanceTest(unittest.TestCase):
     def test_the_lead_runs_the_preflight_before_initial_setup(self) -> None:
         lead = self.SKILL.split("\n# ", 1)[1].split("\n\n", 2)[1]
         text = prose(lead)
-        for term in ("authorized image", "Resume", "never a new `init`", "no mesh provider", "procedural-generic"):
+        for term in ("authorized image", "Resume existing state", "never a new `init`", "no mesh provider or installer",
+                     "procedural-generic", "keep the recorded permission lane"):
             with self.subTest(term=term):
                 self.assertIn(term, text)
-        steps = ("Look at the image first", "preflight", "`forge/state.py init`")
+        steps = ("measure-only", "Look at the image first", "preflight", "`forge/state.py init` once")
         for term in steps:
             self.assertIn(term, text)
         order = [text.index(term) for term in steps]
@@ -338,20 +401,23 @@ class EntryGuidanceTest(unittest.TestCase):
         heading = re.search(r"^## (Profile preflight[^\n]*)$", self.SKILL, re.MULTILINE)[1]
         self.assertIn(f"#{slug(heading)}", re.findall(r"\]\(([^)\s]+)\)", lead))
 
-    def test_unserved_augmentation_is_normal_but_the_stock_generic_failure_goes_to_step_3(self) -> None:
-        section = self.SKILL.split("\n## Domain plugins\n", 1)[1].split("\n### The img2 harness\n", 1)[0]
-        said = sentences(section)
-        normal = next((i for i, s in enumerate(said) if re.search(r"no augmentation[^.]*not an error", s)), None)
-        self.assertIsNotNone(normal, "An item no plugin serves gets no augmentation, and that is normal")
-        stock = [s for s in said if "generic" in s and "command" in s]
-        self.assertEqual(len(stock), 1, said)
-        for term in ("fail", "active", "step 3"):
-            with self.subTest(term=term):
-                self.assertIn(term, stock[0])
-        self.assertGreater(said.index(stock[0]), normal)
+    def test_unserved_objects_take_the_generic_path_without_an_augmentation_or_a_stop(self) -> None:
+        section = skill_section(self.SKILL, "Domain plugins").split("\n### The img2 harness\n", 1)[0]
+        self.assertRegex(prose(section), r"no plugin serves[^.]*no domain was requested[^.]*generic path"
+                                         r"[^.]*no augmentation[^.]*not an error or a blocked run")
+        self.assertIn("A blocked requested domain is not a generic run.", section)
+        self.assertFalse([s for s in sentences(section) if "generic" in s and "command" in s],
+                         "Only spec authoring should prescribe a command or version-specific workaround")
         for recipe in ("new_sculpt_spec", "--domain", "--augmentation", "```"):
             with self.subTest(no_new_recipe=recipe):
                 self.assertNotIn(recipe, section)
+        authoring = skill_section(self.SKILL, "The Loop").split("3. Author the spec from the assessment:", 1)[1]
+        stock, _, domain = prose(authoring.split("\n4. ", 1)[0]).partition("Installed domains only")
+        self.assertIn("follow the printed command without domain flags", stock)
+        commands = re.findall(r"`([^`\n]*new_sculpt_spec\.py[^`\n]*)`", stock)
+        self.assertEqual(len(commands), 1, stock)
+        self.assertFalse(set(shlex.split(commands[0])) & {"--augmentation", "--domain"})
+        self.assertRegex(domain, r"For release 2\.0\.1 only, if the generic command errors on a missing `--augmentation`")
 
     def test_readme_tells_the_image_analysis_handoff_from_a_real_stop(self) -> None:
         start = manual_section()
@@ -401,13 +467,19 @@ class EntryGuidanceTest(unittest.TestCase):
 
     def test_the_one_photo_changelog_entry_tells_new_scripts_from_unchanged_ones(self) -> None:
         changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-        entry = prose(re.search(r"^- Lead `SKILL\.md` and the README with the one-image procedural path.*?(?=^- |^## )",
-                                changelog, re.MULTILINE | re.DOTALL)[0])
+        match = re.search(r"^- Lead `SKILL\.md` and the README with the one-image procedural path.*?(?=^- |^## )",
+                          changelog, re.MULTILINE | re.DOTALL)
+        self.assertIsNotNone(match, "Keep the scoped one-photo changelog entry")
+        entry = prose(match[0])
         self.assertNotIn("gate or script changed", entry)
         self.assertIn("absence check", entry)
         self.assertIn("existing workflow script", entry)
+        self.assertIn("(exit 0, not a stop)", entry)
+        self.assertRegex(entry, r"#209 added.*`forge/stage2_spec/detail_shapes\.py`.*study modules")
+        self.assertRegex(entry, r"no-augmentation generic authoring behavior above is from #210")
         named = re.findall(r"`([\w./-]+\.(?:py|mjs))`", entry)
-        self.assertIn("forge/stage2_spec/detail_shapes.py", named)
+        self.assertLessEqual({"forge/stage2_spec/detail_shapes.py", "forge/preflight.py", "forge/state.py",
+                              "forge/next.py"}, set(named))
         for path in named:
             with self.subTest(path=path):
                 self.assertTrue((ROOT / path).is_file(), path)
@@ -486,7 +558,6 @@ class GuideStopTest(unittest.TestCase):
         # Only reaching authoring can replace the stock legacy template with the corrected one.
         stored = spec_commands(saved)
         self.assertIn(stored, ([legacy], [corrected]))
-        expected = legacy if stored == [legacy] else corrected
         pending = [f"- {row['id']}" for row in saved["checklist"] if row["status"] == "pending"]
         pending_report = ["pending mandatory steps:", *pending]
         counters = r" pass=none loop=\d+/\d+ total=\d+/\d+$"
@@ -509,9 +580,29 @@ class GuideStopTest(unittest.TestCase):
         self.assertRegex(active_header, r"^LOCAL_STATE status=active step=spec-authoring" + counters)
         command_line, _, active_pending = active_report.partition("\n")
         self.assertTrue(command_line.startswith("next command: "), active.stdout)
-        self.assertEqual(tokens(command_line.removeprefix("next command: ")),
-                         [reference if token == "{reference}" else token for token in expected])
+        command = tokens(command_line.removeprefix("next command: "))
+        self.assertEqual(command, [reference if token == "{reference}" else token for token in corrected])
         self.assertEqual(active_pending.splitlines(), pending_report)
+
+        # The active command must author a spec without a plugin artifact.
+        run = state_file.parent / "authoring"
+        run.mkdir()
+        tiny_png(run / reference)
+        (run / "assessment.json").write_text(
+            '{"preSpecAssessment":{"objectClass":{"primaryDomain":"object","primaryType":"block"}}}',
+            encoding="utf-8",
+        )
+        authored = subprocess.run(
+            [sys.executable, "-B", ROOT / command[1], "Red block", *command[3:]],
+            cwd=run, env={"HOME": str(run), "PATH": os.environ["PATH"]},
+            capture_output=True, text=True, timeout=60, check=False,
+        )
+        self.assertEqual(authored.returncode, 0, authored.stdout + authored.stderr)
+        spec = json.loads((run / "object-sculpt-spec.json").read_bytes())
+        self.assertEqual(spec["sourceImage"], reference)
+        self.assertEqual(spec["preSpecAssessment"]["objectClass"]["primaryType"], "block")
+        self.assertNotIn("specAugmentation", spec)
+        self.assertFalse((run / "spec-augmentation.json").exists())
 
         state.update(status="stopped", stopReason="correction limit")
         workflow_state.recompute(state)

@@ -41,13 +41,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   object shows these cues, changing sections or joined hard and soft forms. The editable
   [construction studies](grimoire/build/studies/README.md) show what to change, what to keep fixed,
   how to transfer the methods and when a soft form needs a different one.
-- Lead with the [one-photo start](README.md#try-it-with-one-photo): choose construction per part
-  without needing jargon, deliver editable source and label unseen details inferred or unknown.
-  The narrower [manual clean-setup walkthrough](docs/INSTALL.md#run-the-first-steps-yourself)
-  starts outside the checkout and hands off at image analysis (exit 0, not a stop). Its separate
-  exit-1 check requires both plugin roots absent; this is not an agent-entry prerequisite.
-  Exit 0 covers only selected domains and does not certify the installation. The detail guide
-  records the missing augmentation workaround for release 2.0.1.
+- Lead `SKILL.md` and the README with the one-image procedural path (#209): choose construction per
+  part without needing jargon, deliver editable source and label unseen details inferred or unknown.
+  The [one-photo start](README.md#try-it-with-one-photo) links a
+  [manual clean-setup example](docs/INSTALL.md#run-the-first-steps-yourself) that starts outside the
+  checkout and hands off at image analysis (exit 0, not a stop). Its separate exit-1 absence check
+  requires both plugin roots absent; that is not a prerequisite for the agent entry from #210.
+  Exit 0 covers only selected domains and does not certify the installation. #209 added that manual
+  check, `forge/stage2_spec/detail_shapes.py` and the
+  [study modules](grimoire/build/studies/README.md); it changed no default, resolver, gate or existing
+  workflow script (`forge/preflight.py`, `forge/state.py`, `forge/next.py`). The no-augmentation
+  generic authoring behavior above is from #210; the detail guide's missing-augmentation workaround
+  applies only to release 2.0.1.
 
 ### Earlier changes
 

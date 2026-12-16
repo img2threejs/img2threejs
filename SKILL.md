@@ -7,12 +7,14 @@ version: 2.5.0
 
 # img2threejs — Editable procedural models and textured GLBs
 
-Resume existing state with `forge/next.py`, never re-init. Honor explicit profile, domain, backend
-and target. Apply [measure-only](grimoire/intake/procedural_decisions.md#measure-only-private-image)
-first, before any access to a restricted image. For a new standalone generic object from one
-authorized image, follow the [Single-image procedural entry](#single-image-procedural-entry) if the
-user requests editable source, procedural reconstruction or code, or names the single-image procedural
-entry. Use `procedural-generic`, no provider and no installer.
+Resume existing state with `forge/next.py`, never a new `init`; keep the recorded permission lane.
+Honor explicit profile, domain, backend and target. Apply [measure-only](grimoire/intake/procedural_decisions.md#measure-only-private-image)
+before any access to a restricted image. For a new standalone generic object from one authorized image,
+use the [Single-image procedural entry](#single-image-procedural-entry) when the user requests
+editable source, procedural reconstruction or code, or names the single-image procedural entry.
+Look at the image first if permitted, run [preflight](#profile-preflight-once-per-run-before-forgenextpy)
+separately, then run `forge/state.py init` once with profile `procedural-generic` if the preflight policy permits.
+This path needs no mesh provider or installer.
 
 A plain request defaults to textured with a configured generator, procedural otherwise.
 Configuration does not authorize paid calls. `--target <kind>` transforms only an already-built model.
@@ -61,21 +63,22 @@ Never report a decided route or pending child as a deliverable; never downgrade 
 
 ## Profile preflight (once per run, before `forge/next.py`)
 
-From the skill checkout:
+From the skill checkout (use the pinned script path from another directory):
 
 ```bash
 python3 forge/preflight.py
 ```
 
-Run separately (no `&&` or `set -e` into `init`). Report exit codes and reasons: exit 0 covers only
-selected domains, not installation health. For a new, explicit standalone `procedural-generic` run,
-report unrelated `blocked` rows separately, even on exit 1 or if they indicate damage or ambiguity.
-They do not veto `init` or `next`. Continue without repair or proof of absence under
+Run separately (no `&&` or `set -e` into `init`). Report exit codes and reasons. Exit 0 covers only
+selected domains: an empty selection can hide a corrupt unused registry and does not certify a
+healthy install or clear an unselected domain. For a new, explicit standalone `procedural-generic`
+run, report unrelated `blocked` rows separately, even on exit 1 or if they indicate damage or
+ambiguity. They do not veto `init` or `next`. Continue without repair or proof of absence under
 [standalone preflight](grimoire/intake/procedural_decisions.md#standalone-preflight).
-Never ignore any other error or a blocked requested domain. Never silently substitute generic for a missing domain.
+Stop on any other error or a blocked requested domain; never ignore them. Never silently substitute generic for a missing domain.
 Do not install, authorize, call providers on this lane, bypass state or advance a pending child.
 
-The [manual clean-setup example](docs/INSTALL.md#run-the-first-steps-yourself) has separate exit-1 stop conditions.
+The [manual clean-setup example](docs/INSTALL.md#run-the-first-steps-yourself) has separate stop conditions.
 
 Preflight checks domains selected in `$IMG2_HOME/runtime/selectors.json` (by default or without it:
 character, cs2, interior, pixi2d), never Jev by default, even older all-five selections. Explicit
@@ -113,7 +116,7 @@ Procedural: never one-shot a mesh.
 2. **Validate** suitability (`grimoire/intake/validation_rubric.md`); single-image: no catalogue or extra references.
 3. **Assess** class and complexity; write the `qualityContract` before code.
 4. **Spec** hierarchy, materials, lighting, pivots, sockets and action anchors.
-5. **Build** only the unlocked pass.
+5. **Build** only the unlocked pass: blockout → structure → form → material → lighting → interaction → optimization.
 6. **Verify** each pass with a screenshot compared to the reference; a bad identity-defining feature
    fails even with a good global score.
 
@@ -130,9 +133,9 @@ If authorized to start:
    additional image, prior model or product lookup. Separate measurements, bounded assumptions and
    unknowns; recollection is inference, hidden geometry never observed.
 
-Follow [standalone preflight](grimoire/intake/procedural_decisions.md#standalone-preflight). Set
-`SKILL` to this pinned checkout and `REFERENCE_IMAGE` to the original path. In the run directory,
-supply the profile yourself:
+Set `SKILL` to this pinned checkout and `REFERENCE_IMAGE` to the original path. In the run
+directory, run [standalone preflight](grimoire/intake/procedural_decisions.md#standalone-preflight)
+once, separately. Apply its exit policy before initializing once with the explicit profile:
 
 ```bash
 python3 "$SKILL/forge/state.py" init --state .img2threejs/state.json \
@@ -176,9 +179,10 @@ python3 forge/state.py mark <step-id> --state .img2threejs/state.json --evidence
   `character` requires character contracts and landmark evidence;
   `animated-character` (requires the installed plugin-character) adds all of `character` plus the
   nine Stage R steps (`grimoire/readiness/animation_contract.md`). Pick it whenever the rig must
-  MOVE: `character` completes without Stage R. Repair the mesh, freeze it, bind additively, then
-  verify parity. Every profile records suitability, projection and material-evidence applicability.
-  State indexes progress; renders, specs, review history and deterministic gates are evidence.
+  MOVE: `character` lacks Stage R gates and completes without them. This order is mandatory:
+  repair the mesh, freeze it, bind additively, then verify parity. Every profile records suitability,
+  projection and material-evidence applicability. State indexes progress, not visual evidence:
+  rely on renders, specs, review history and deterministic gates.
 
 ## Required Inputs
 
@@ -219,8 +223,9 @@ Flags: `grimoire/scripts.md`. Never let a script *score* visuals — that is the
    `forge/stage2_spec/new_pre_spec_assessment.py "Name" --image <img> --complexity <simple|moderate|complex|ultra-complex> --out assessment.json`. Rules: `grimoire/intake/quality_contract.md`.
    Set `objectClass.primaryDomain` (`object` | `character` | `hybrid`) and fill the seeded
    `detailInventory` (`targetMinDetails` scales with complexity). Domain augmentation only **raises**
-   floors. For patterned skins: author procedural geometry, project the finish in step 2c, and read
-   the domain's finish rulebook and texture-acquisition guide.
+   floors. Where finish, wear or hardware defines a skin, hold the highest fidelity bar. Author
+   procedural geometry but project the patterned finish (Doppler, Gamma, Marble or Fade) in step 2c,
+   rather than inventing a material. Read the domain's finish rulebook and texture-acquisition guide.
 2b. **Detail inventory** (mandatory for detailed subjects): scan identifying details (gloss, bevels,
    fasteners, linework, contours, stains):
    `forge/stage1_intake/build_detail_inventory.py <image> --mode grid-3x3 --out-dir <dir> --out di.json`.
@@ -263,8 +268,9 @@ Flags: `grimoire/scripts.md`. Never let a script *score* visuals — that is the
    For release 2.0.1 only, if the generic command errors on a missing `--augmentation` file, [see this note](grimoire/build/detail_construction.md#if-the-generic-spec-authoring-command-stops).
    Replace starter `featureReviewTargets` with the subject's identity systems (≤5 critical, ≤3 important
    per pass); for characters add `anatomy-proportion`, `face-landmark-placement`, `pose-silhouette`,
-   `outfit-and-palette`. Use [3D terms](grimoire/glossary/3d_vocabulary.md). Classify each component's
-   `topologyClass`/`topologyRationale` per `grimoire/intake/surface_topology.md` before picking a `primitive`.
+   `outfit-and-palette`. Use [3D/PBR terms](grimoire/glossary/3d_vocabulary.md), not “nice/smooth/shiny”.
+   Classify each component's `topologyClass`/`topologyRationale` per `grimoire/intake/surface_topology.md`
+   before picking a `primitive`; don't replace continuous organic forms with boxes.
 4. When material fidelity matters and a source image exists, analyze each material's **finish** then
    extract reference PBR evidence, both per crop (verify the crop is on the intended part):
    - `forge/stage1_intake/analyze_texture.py <crop> --spec spec.json --material-id <id> --in-place`
@@ -378,9 +384,9 @@ Before any visual review or `continue` decision, MUST read the full gate-by-gate
   wrong the same way on both sides still passes, and needs `medial_lateral_bias` vs a reference.
 - Hair subjects: `scalp_exposure.py` is HARD and runs on geometry before any render; `hair_gate.py`
   is soft and subordinate to it. A coverage shortfall never authorises widening the masses.
-- Flat colour regions with hard boundaries (blaze/bib/socks, livery stripe, painted marking) are an
-  identity feature, so their boundaries are gated on geometry: `vertex_region_gate.py`. Never a
-  texture — this pipeline emits code; the shape predicates live in `_shared/vertex_paint.py`.
+- Gate flat, hard-edged identity regions (blaze/bib/socks, livery stripe) on geometry with
+  `vertex_region_gate.py`, not a texture; predicates live in `_shared/vertex_paint.py`. Match a
+  photographed patterned finish by projection instead (step 2c).
 - A curve claim ("curled into a hook") needs `swept_arc_gate.py`: silhouette IoU passes a straight cone.
 - Character builds validate the rig payload (`stage5_rig/validate_rig_payload.py`) before binding a
   `THREE.Skeleton`; it proves payload integrity only, never pose stress or likeness.
@@ -442,7 +448,9 @@ Full contract, measurements and non-goals: `docs/HAIR_PIPELINE.md`. The hard rul
 ## Domain plugins
 
 A domain plugin adds checklist steps, gates and `spec-augmentation.json` at `spec-authoring`.
-Unserved objects take the generic path without augmentation; infer their shape from the reference.
+When no plugin serves the object and no domain was requested, take the generic path:
+no augmentation is expected, and that is not an error or a blocked run. Infer shape from the reference.
+A blocked requested domain is not a generic run.
 
 - Plugin steps appear in the checklist with ids and resolved paths; read what each names, as the
   plugin's own contract governs its domain.
