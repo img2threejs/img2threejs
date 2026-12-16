@@ -621,7 +621,7 @@ export function createTradeItHardCaseModel(options: ProceduralModelOptions = {})
   nodes["root"] = node_root_0;
   const mesh_root_0Geometry = endpoint_root_0
     ? new THREE.CylinderGeometry(endpoint_root_0.endRadius, endpoint_root_0.baseRadius, endpoint_root_0.length, 32, 12)
-    : new THREE.BoxGeometry(1, 1, 1, 12, 12, 12);
+    : new THREE.BoxGeometry(1, 1, 1, 4, 4, 4);
   if (!endpoint_root_0) {
     mesh_root_0Geometry.scale(1.0, 1.0, 1.0);
   }
@@ -658,7 +658,7 @@ export function createTradeItHardCaseModel(options: ProceduralModelOptions = {})
   nodes["lid"] = node_lid_1;
   const mesh_lid_1Geometry = endpoint_lid_1
     ? new THREE.CylinderGeometry(endpoint_lid_1.endRadius, endpoint_lid_1.baseRadius, endpoint_lid_1.length, 32, 12)
-    : new THREE.BoxGeometry(1, 1, 1, 12, 12, 12);
+    : new THREE.BoxGeometry(1, 1, 1, 4, 4, 4);
   if (!endpoint_lid_1) {
     mesh_lid_1Geometry.scale(1.0, 1.0, 1.0);
   }
