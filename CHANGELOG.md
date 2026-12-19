@@ -213,6 +213,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - These are internal foundation APIs. Automatic profile selection, plugin adapters, pass hooks,
   scene composition and live Jev qualification are not implied by these modules or their tests.
 
+## npm CLI 0.3.0 — Unreleased
+
+- The npm tarball now also ships the browser mesh exporters
+  (`runtime/scripts/export_mesh_geometry.mjs`, `export_mesh_buffers.mjs` and their shared
+  `mesh_export.mjs`), as `package.json` has listed since #205. 0.2.0 shipped `bin/img2threejs.mjs`
+  only. The installer itself is unchanged and still installs the latest GitHub Release.
+- Add a daily `download-stats` workflow that records npm downloads, git clones and views, release
+  asset downloads, stars and forks on the `download-stats` branch, so all-time totals outlive
+  GitHub's 14-day traffic window. README badges read its totals.
+
 ## [2.0.1] — 2026-11-05
 
 Ships the `SKILL.md` guidance that landed on `main` after v2.0.0, so that `npx img2threejs install`
