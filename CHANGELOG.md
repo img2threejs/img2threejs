@@ -213,7 +213,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - These are internal foundation APIs. Automatic profile selection, plugin adapters, pass hooks,
   scene composition and live Jev qualification are not implied by these modules or their tests.
 
-## npm CLI 0.3.0 — Unreleased
+## npm CLI 0.3.0 — 2026-12-19
 
 - The npm tarball now also ships the browser mesh exporters
   (`runtime/scripts/export_mesh_geometry.mjs`, `export_mesh_buffers.mjs` and their shared
