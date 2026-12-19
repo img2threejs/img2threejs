@@ -133,7 +133,7 @@ def write_outputs(out_dir: Path, rows: dict, now: dt.datetime) -> dict:
     summary = summarize(rows, now.strftime("%Y-%m-%dT%H:%M:%SZ"))
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     badges = {
-        "badge-npm.json": ("npm installs", summary["totals"]["npm_downloads"], "cb3837"),
+        "badge-npm.json": ("npm downloads", summary["totals"]["npm_downloads"], "cb3837"),
         "badge-clones.json": ("git clones", summary["totals"]["clones"], "24292f"),
     }
     for name, (label, value, color) in badges.items():
@@ -211,7 +211,7 @@ def main(argv: list[str] | None = None) -> int:
     now = dt.datetime.now(dt.timezone.utc)
     today = now.date()
     traffic_token = os.environ.get("STATS_TOKEN") or None
-    api_token = traffic_token or os.environ.get("GITHUB_TOKEN") or None
+    api_token = os.environ.get("GITHUB_TOKEN") or traffic_token or None  # traffic token may expire
     csv_path = args.out / "daily.csv"
     rows = load_rows(csv_path)
     failures = 0
