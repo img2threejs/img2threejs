@@ -12,6 +12,8 @@ For a quick textured GLB draft, you can use **Hyper3D** or **Tripo**. Both gener
 
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg?logo=apache&logoColor=white)](LICENSE)
 [![Version](https://img.shields.io/badge/version-2.5.0-green.svg?logo=semver&logoColor=white)](CHANGELOG.md)
+[![npm downloads](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fimg2threejs%2Fimg2threejs%2Fdownload-stats%2Fbadge-npm.json&logo=npm&logoColor=white)](https://www.npmjs.com/package/img2threejs)
+[![git clones](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fimg2threejs%2Fimg2threejs%2Fdownload-stats%2Fbadge-clones.json&logo=git&logoColor=white)](https://github.com/img2threejs/img2threejs/tree/download-stats)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg?logo=github&logoColor=white)](CONTRIBUTING.md)
 [![Runtime](https://img.shields.io/badge/runtime-Three.js-000000.svg?logo=threedotjs&logoColor=white)](https://threejs.org)
 [![Tooling](https://img.shields.io/badge/tooling-Python%203.10%2B%20stdlib-3776ab.svg?logo=python&logoColor=white)](forge)
