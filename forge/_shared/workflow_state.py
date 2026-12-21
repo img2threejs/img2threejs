@@ -1,1 +1,725 @@
-{"commandId":"cmd_4xslfrh9c8kh","cwd":".","exitCode":0,"finishedAt":"2026-12-21T13:03:41.769Z","launcherFailed":false,"noticedMs":1,"oomKilled":false,"signal":null,"startMs":1,"startedAt":"2026-12-21T13:03:41.762Z","stderr":"","stderrTruncated":false,"stdout":"from __future__ import annotations\n\nimport json\nimport os\nimport shlex\nimport sys\nimport tempfile\nfrom copy import deepcopy\nfrom pathlib import Path\nfrom typing import Any, Final\n\nsys.path.insert(0, str(Path(__file__).resolve().parent))\n\nfrom domains import DomainRegistryError, domain_profile  # noqa: E402\nfrom routing_release import MESSAGES, ROUTED_LIFECYCLE_ENABLED, ROUTING_ONLY  # noqa: E402\nfrom textured_profile import (  # noqa: E402\n    DEFAULT_MAX_GENERATIONS,\n    DELIVER_STEPS,\n    GENERATION_ROWS,\n    MAX_GENERATIONS,\n    MIN_GENERATIONS,\n    TEXTURED_PROFILE,\n    normalize_profile,\n    textured_block,\n    textured_rows,\n)\n\n\nSCHEMA_VERSION: Final = 1\nSTEP_STATUSES: Final = {\"pending\", \"done\", \"skipped\"}\nREFINE_ACTIONS: Final = {\"refine-spec\", \"refine-code\"}\n\n_SPEC_AUTHORING_PREFIX: Final = (\n    'python3 forge/stage2_spec/new_sculpt_spec.py \"<name>\" --image {reference} --assessment assessment.json'\n)\n_GENERIC_SPEC_AUTHORING: Final = f\"{_SPEC_AUTHORING_PREFIX} --out object-sculpt-spec.json\"\n_DOMAIN_SPEC_AUTHORING: Final = (\n    f\"{_SPEC_AUTHORING_PREFIX} --augmentation spec-augmentation.json --domain {{profile}} --out object-sculpt-spec.json\"\n)\n_LEGACY_GENERIC_SPEC_AUTHORING: Final = _DOMAIN_SPEC_AUTHORING.replace(\"{profile}\", \"generic\")\n\n\nSETUP_STEPS: Final = (\n    (\"image-analysis\", \"Read grimoire/intake/image_analysis.md and analyze {reference}\"),\n    (\n        \"reference-suitability\",\n        \"Read grimoire/intake/validation_rubric.md and record a pass, conditional, or reject verdict for {reference}\",\n    ),\n    (\"reference-admission\",\n     \"python3 forge/stage1_intake/check_reference_admission.py {reference}\"\n     \" --out admission.json --probe-out probe.json\"),\n    (\"local-spec-search\", \"Run the local evidence search before authoring the assessment\"),\n    (\"pre-spec-assessment\",\n     \"python3 forge/stage2_spec/new_pre_spec_assessment.py \\\"<name>\\\" --image {reference}\"\n     \" --domain {profile} --out assessment.json\"),\n    (\"detail-inventory\", \"python3 forge/stage1_intake/build_detail_inventory.py {reference} --mode grid-3x3 --out-dir detail-inventory --out di.json\"),\n    (\n        \"projection-route\",\n        \"Record whether projection is required; if required run solve_camera_pose.py, delight_albedo.py, and bake_projected_texture.py, otherwise skip with a reason\",\n    ),\n    (\"spec-authoring\", _DOMAIN_SPEC_AUTHORING),\n    (\n        \"material-evidence\",\n        \"python3 forge/stage1_intake/material_region_analysis.py --manifest material-regions.json --out-dir material-evidence --out material-analysis.json\"\n        \" (single-crop route: analyze_texture.py + extract_pbr_evidence.py per verified crop; otherwise skip with a reason)\",\n    ),\n    (\"material-spec-wiring\", \"python3 forge/stage2_spec/apply_material_analysis.py {spec} material-analysis.json --in-place\"),\n    (\"strict-validation\", \"python3 forge/stage2_spec/validate_sculpt_spec.py {spec} --strict-quality\"),\n)\n\nPASS_STEPS: Final = (\n    (\"build-current-pass\", \"python3 forge/stage3_build/generate_threejs_factory.py {spec} --out src/createObjectModel.ts --pass-id {pass_id}\"),\n    (\"render-capture\", \"Render {pass_id} and capture the fixed review view plus meaningful orbit views\"),\n    (\"review-contract-read\", \"Read grimoire/review/gates_reference.md and grimoire/review/self_correction.md completely\"),\n    (\"tier1-diagnostics\", \"python3 forge/stage4_review/diagnose_render.py --reference {reference} --render <shot> --spec {spec} --pass-id {pass_id} --in-place\"),\n    (\"multi-angle-review\", \"python3 forge/stage4_review/diagnose_render_multi_angle.py --reference <fixed-shot> --orbit <orbit-shot> --orbit <orbit-shot>\"),\n    (\"pass-gate-check\", \"python3 forge/stage3_build/orchestrate_passes.py check {spec} --pass-id {pass_id}\"),\n    (\"ai-review-recorded\", \"Create the comparison sheet, inspect it with agent vision, and append exactly one review action\"),\n    (\"pipeline-sync\", \"python3 forge/stage3_build/orchestrate_passes.py sync {spec} --in-place\"),\n)\n\nFINAL_STEPS: Final = (\n    (\"part-coverage\", \"python3 forge/stage4_review/check_part_coverage.py --spec {spec} --manifest parts.json\"),\n    (\"action-ready\", \"Verify explodable/clickable hierarchy, pivots, sockets, and root.userData.sculptRuntime\"),\n    # D4/task 3.8: base-owned, appended unconditionally -- no plugin ever splices this in (there is\n    # no `finalSteps` key in domains/__init__.py's _ALLOWED, deliberately: a plugin must never be\n    # able to change what runs at the terminal phase behind the user's back). An explicit\n    # `--target <kind>` is the only thing that ever populates this step: on a successful run,\n    # `emit_target.record_target_selection` marks it `done` and records which plugin ran (or\n    # `None` for the reference target) in the new `targetSelection` state field, which slice 4's\n    # gate-participation rule reads. With no `--target`, emit_target.py's no-op path (D2) never\n    # touches this file at all -- correcting an earlier claim in this comment that the no-op path\n    # marks the row \"done\"; it does not, and this row is left `pending` on that path (a stated,\n    # not-yet-resolved rough edge: forge/next.py will keep naming it as the next required step\n    # even though there is nothing further to do when no target will ever be selected). Round-3 H6:\n    # workspaces created before this change do not carry this row in their persisted checklist\n    # (new_state() materialises FINAL_STEPS once, at init) -- not breakage, since nothing crashes and\n    # SCHEMA_VERSION stays 1, but emit_target.py's own action-ready precondition still enforces\n    # terminal-only there directly, independent of whether this row exists in a given state file.\n    (\n        \"emission-target\",\n        \"python3 forge/stage3_build/emit_target.py --spec {spec} --workspace . \"\n        \"[--target <kind> [--plugin <id>]]\",\n    ),\n    # task 4.2's proposed hook point (see run_gates.py's module docstring for the full rationale):\n    # a distinct checklist step, not auto-chained inside emit_target.py, following the same\n    # discipline every other FINAL_STEPS/PASS_STEPS row already has -- the agent invokes it, it is\n    # not triggered by the step before it. Harmless with no plugin involved: the two-clause rule\n    # naturally yields zero gates to run, and this exits 0 having done nothing.\n    (\"plugin-gates\", \"python3 forge/stage3_build/run_gates.py --workspace .\"),\n)\n\nclass WorkflowStateError(ValueError):\n    pass\n\n\ndef _template_word(value: str) -> str:\n    \"\"\"`value` as one shell word inside a command template; braces stay literal for str.format.\"\"\"\n    return shlex.quote(value).replace(\"{\", \"{{\").replace(\"}\", \"}}\")\n\n\ndef _domain_option(profile: str) -> str:\n    \"\"\"`--domain <id>` for a setup row; an id a parser would read as an option is bound with `=`.\"\"\"\n    word = _template_word(profile)\n    return f\"--domain={word}\" if profile.startswith(\"-\") else f\"--domain {word}\"\n\n\ndef _anchor_index(rows: list[Any], anchor: str, profile: str, key) -> int:\n    for index, row in enumerate(rows):\n        if key(row) == anchor:\n            return index\n    # An unknown anchor is a contribution the base cannot place. Failing loud beats appending at the\n    # end, which would put a domain's setup step after the steps that depend on it.\n    raise WorkflowStateError(f\"profile {profile!r} anchors a step before unknown base step {anchor!r}\")\n\n\ndef _splice(rows: list[dict[str, Any]], steps, anchor: str | None, profile: str, *, scope: str) -> list[dict[str, Any]]:\n    if not steps:\n        return rows\n    at = _anchor_index(rows, anchor, profile, lambda r: r[\"id\"])\n    return rows[:at] + [_step(*item, scope=scope) for item in steps] + rows[at:]\n\n\ndef _splice_raw(rows: list[Any], steps, anchor: str | None, profile: str) -> list[Any]:\n    if not steps:\n        return rows\n    at = _anchor_index(rows, anchor, profile, lambda r: r[0])\n    return rows[:at] + list(steps) + rows[at:]\n\n\ndef _step(step_id: str, command: str, *, scope: str) -> dict[str, Any]:\n    return {\n        \"id\": step_id,\n        \"scope\": scope,\n        \"status\": \"pending\",\n        \"evidence\": [],\n        \"reason\": \"\",\n        \"command\": command,\n    }\n\n\ndef new_state(\n    reference: str,\n    *,\n    profile: str = \"generic\",\n    spec: str = \"\",\n    max_per_pass: int = 3,\n    max_total: int = 6,\n    domain_id: str = \"generic\",\n    max_generations: int = DEFAULT_MAX_GENERATIONS,\n) -> dict[str, Any]:\n    # `procedural-<id>` is the explicit spelling of the procedural pipeline for <id>; the stored\n    # profile is the plain id, so every downstream consumer of state[\"profile\"] is unchanged.\n    profile = normalize_profile(profile)\n    if max_per_pass < 1 or max_total < 1 or max_per_pass > max_total:\n        raise WorkflowStateError(\"loop limits require 1 <= max-per-pass <= max-total\")\n    if profile == TEXTURED_PROFILE:\n        return _new_textured_state(reference, spec=spec, max_per_pass=max_per_pass, max_total=max_total,\n                                   domain_id=domain_id, max_generations=max_generations)\n    if domain_id != \"generic\":\n        raise WorkflowStateError(\"--domain only applies to the textured profile\")\n    try:\n        domain = domain_profile(profile)\n    except DomainRegistryError as exc:\n        raise WorkflowStateError(str(exc)) from exc\n\n    # A simple id quotes to itself, so its established command text is unchanged.\n    setup = [_step(sid, cmd.replace(\"--domain {profile}\", _domain_option(profile)), scope=\"setup\")\n             for sid, cmd in SETUP_STEPS]\n    pass_steps = list(PASS_STEPS)\n    if domain is not None:\n        setup = _splice(setup, domain.get(\"setupSteps\"), domain.get(\"setupAnchorBefore\"), profile, scope=\"setup\")\n        pass_steps = _splice_raw(pass_steps, domain.get(\"passSteps\"), domain.get(\"passAnchorBefore\"), profile)\n    state = {\n        \"schemaVersion\": SCHEMA_VERSION,\n        \"status\": \"active\",\n        \"profile\": profile,\n        \"currentStep\": setup[0][\"id\"],\n        \"currentPass\": \"\",\n        \"checklist\": setup\n        + [_step(*item, scope=\"pass\") for item in pass_steps]\n        + [_step(*item, scope=\"final\") for item in FINAL_STEPS]\n        + [_step(*item, scope=\"rig\") for item in ((domain.get(\"rigSteps\") or ()) if domain else ())],\n        \"loops\": {\n            \"perPass\": {},\n            \"total\": 0,\n            \"maxPerPass\": max_per_pass,\n            \"maxTotal\": max_total,\n        },\n        \"artifacts\": {\"reference\": reference, \"spec\": spec},\n        \"passHistory\": [],\n        \"reviewCursor\": 0,\n        \"iterationAction\": \"initial\",\n        \"stopReason\": \"\",\n    }\n    recompute(state)\n    return state\n\n\ndef _textured_domain(domain_id: str) -> dict[str, Any] | None:\n    try:\n        return domain_profile(domain_id)\n    except DomainRegistryError as exc:\n        raise WorkflowStateError(str(exc)) from exc\n\n\ndef _new_textured_state(reference, *, spec, max_per_pass, max_total, domain_id, max_generations) -> dict[str, Any]:\n    \"\"\"Generated, textured GLB path. Every generation row is `setup` scope and `deliver` is `final`,\n    with the pass phase pre-completed: the sculpt pass machinery has nothing to say about a model\n    that is not built from a spec, so it must never surface a pass row or an await-pass step.\"\"\"\n    if not isinstance(max_generations, int) or isinstance(max_generations, bool) or not MIN_GENERATIONS <= max_generations <= MAX_GENERATIONS:\n        raise WorkflowStateError(f\"max-generations must be an integer within {MIN_GENERATIONS}..{MAX_GENERATIONS}\")\n    domain = _textured_domain(domain_id)\n    rows = (\n        [_step(sid, cmd, scope=\"setup\") for sid, cmd in textured_rows(max_generations)]\n        + [_step(sid, cmd, scope=\"final\") for sid, cmd in DELIVER_STEPS]\n        # The domain's own checks that apply to a delivered GLB (rig track) stay the plugin's.\n        + [_step(*item, scope=\"rig\") for item in ((domain.get(\"rigSteps\") or ()) if domain else ())]\n    )\n    state = {\n        \"schemaVersion\": SCHEMA_VERSION,\n        \"status\": \"active\",\n        \"profile\": TEXTURED_PROFILE,\n        \"domain\": domain_id,\n        \"currentStep\": rows[0][\"id\"],\n        \"currentPass\": \"complete\",\n        \"checklist\": rows,\n        \"loops\": {\"perPass\": {}, \"total\": 0, \"maxPerPass\": max_per_pass, \"maxTotal\": max_total},\n        \"artifacts\": {\"reference\": reference, \"spec\": spec},\n        \"textured\": textured_block(1, max_generations),\n        \"passHistory\": [],\n        \"reviewCursor\": 0,\n        \"iterationAction\": \"initial\",\n        \"stopReason\": \"\",\n    }\n    recompute(state)\n    return state\n\n\ndef textured_apply_decision(\n    state: dict[str, Any],\n    *,\n    outcome: str,\n    generation: int,\n    evidence: list[str],\n    reason: str = \"\",\n    accepted_generation: int | None = None,\n) -> None:\n    \"\"\"The only writer of the `decide` row: deliver, open another generation, or hard-stop.\"\"\"\n    block = state.get(\"textured\")\n    if state.get(\"profile\") != TEXTURED_PROFILE or not isinstance(block, dict):\n        raise WorkflowStateError(\"not a textured workflow\")\n    if state.get(\"status\") == \"stopped\":\n        raise WorkflowStateError(\"state is hard-stopped; do not record more decisions\")\n    expected = next_entry(state)\n    if expected is None or expected[\"id\"] != \"decide\":\n        raise WorkflowStateError(f\"out-of-order decision: expected {expected['id'] if expected else 'complete'}\")\n    if generation != block[\"generation\"]:\n        raise WorkflowStateError(f\"decision is for generation {generation} but the current generation is {block['generation']}\")\n    if outcome not in {\"accept\", \"regenerate\", \"stop\"}:\n        raise WorkflowStateError(\"decision outcome must be accept, regenerate or stop\")\n    if not evidence:\n        raise WorkflowStateError(\"a decision needs at least one evidence value\")\n    if outcome == \"regenerate\" and generation >= block[\"maxGenerations\"]:\n        raise WorkflowStateError(f\"generation cap {block['maxGenerations']} reached; accept a passing generation or stop\")\n    rows = [entry for entry in state[\"checklist\"] if entry[\"id\"] in GENERATION_ROWS]\n    decide = next(entry for entry in rows if entry[\"id\"] == \"decide\")\n    decide.update(status=\"done\", evidence=list(evidence), reason=reason.strip())\n    block[\"history\"].append({\"generation\": generation, \"outcome\": outcome, \"reason\": reason.strip(),\n                             \"evidence\": list(evidence), \"rows\": deepcopy(rows)})\n    block.pop(\"accepted\", None)\n    block.pop(\"acceptedBinding\", None)\n    # A new decision invalidates the previously scheduled delivery and its dependent rig evidence.\n    for entry in state[\"checklist\"]:\n        if entry[\"scope\"] in {\"final\", \"rig\"}:\n            entry.update(status=\"pending\", evidence=[], reason=\"\")\n    if outcome == \"accept\":\n        block[\"accepted\"] = generation if accepted_generation is None else accepted_generation\n    elif outcome == \"stop\":\n        state.update(status=\"stopped\", stopReason=reason)\n    else:\n        for entry in rows:\n            entry.update(status=\"pending\", evidence=[], reason=\"\")\n        block[\"generation\"] = generation + 1\n    recompute(state)\n\n\ndef attach_lifecycle_steps(state: dict[str, Any]) -> None:\n    \"\"\"Opt a newly created routed child into base-owned decision boundaries.\n\n    Existing workspaces are never migrated implicitly. Native child workflows\n    without sculpt pass rows receive setup strategy and terminal quality gates.\n    Their integrated lifecycle commands are disabled in the routing-only release.\n    \"\"\"\n    child = state.get(\"routeChild\")\n    if (type(child) is not dict or type(child.get(\"revision\")) is not int\n            or child[\"revision\"] < 1 or state.get(\"decisionLifecycle\") is not None\n            or any(row[\"status\"] != \"pending\" for row in state[\"checklist\"])):\n        raise WorkflowStateError(\"lifecycle attachment requires a new routed child\")\n    rows = state[\"checklist\"]\n    ids = {row[\"id\"] for row in rows}\n    setup_anchor = \"spec-authoring\" if \"spec-authoring\" in ids else next(\n        (row[\"id\"] for row in rows if row[\"scope\"] == \"setup\"), rows[0][\"id\"])\n    def insert(step_id, command, scope, anchor):\n        at = next(index for index, row in enumerate(rows) if row[\"id\"] == anchor)\n        rows.insert(at, _step(step_id, command, scope=scope))\n    command = MESSAGES[ROUTING_ONLY]\n    if ROUTED_LIFECYCLE_ENABLED:\n        child_state = f\".img2threejs/objects/{child['objectId']}/rev-{child['revision']}/state.json\"\n        command = (\n            \"python3 forge/decision.py {command} --workspace <parent-workspace> --run-id \"\n            + shlex.quote(child[\"runId\"]) + \" --child-state \" + shlex.quote(child_state)\n            + \" --request <request.json> --policy-module <host-policy.py> --policy-sha256 <host-approved-sha256>\"\n            + \" --harness-root <host-harness> --harness-sha <host-commit>\"\n            + \" --harness-executable <host-launcher> --harness-sha256 <host-launcher-sha256>\")\n    insert(\"strategy-spec\", command.replace(\"{command}\", \"strategy-spec\"), \"setup\", setup_anchor)\n    if \"build-current-pass\" in ids:\n        insert(\"strategy-build\", command.replace(\"{command}\", \"strategy-build\"), \"pass\", \"build-current-pass\")\n        insert(\"quality-review\", command.replace(\"{command}\", \"quality\"), \"pass\", \"ai-review-recorded\")\n        insert(\"repair-decision\", command.replace(\"{command}\", \"repair\"), \"pass\", \"ai-review-recorded\")\n    else:\n        build_anchor = next((anchor for anchor in (\"interior-author-and-review\", \"pixi2d-evidence-produce\",\n                                              \"native-build\")\n                             if anchor in ids), None)\n        review_anchor = next((anchor for anchor in (\"interior-export-and-audit\", \"pixi2d-publish\",\n                                               \"native-publish\")\n                              if anchor in ids), None)\n        if build_anchor is None or review_anchor is None:\n            raise WorkflowStateError(\"native lifecycle requires known build and publication boundaries\")\n        insert(\"strategy-build\", command.replace(\"{command}\", \"strategy-build\"), \"setup\", build_anchor)\n        insert(\"quality-review\", command.replace(\"{command}\", \"quality\"), \"setup\", review_anchor)\n        insert(\"repair-decision\", command.replace(\"{command}\", \"repair\"), \"setup\", review_anchor)\n    state[\"decisionLifecycle\"] = {\"version\": 1, \"candidateRevision\": child[\"revision\"],\n                                  \"incumbentRevision\": child[\"revision\"]}\n    state[\"decisionRefs\"] = []\n    recompute(state)\n\n\ndef _validate_textured(state: dict[str, Any]) -> None:\n    block = state.get(\"textured\")\n    if (not isinstance(block, dict) or type(block.get(\"generation\")) is not int or type(block.get(\"maxGenerations\")) is not int\n            or not MIN_GENERATIONS <= block[\"maxGenerations\"] <= MAX_GENERATIONS\n            or not 1 <= block[\"generation\"] <= block[\"maxGenerations\"] or not isinstance(block.get(\"history\"), list)):\n        raise WorkflowStateError(f\"textured state needs generation, maxGenerations ({MIN_GENERATIONS}..{MAX_GENERATIONS}) and history\")\n    domain_id = state.get(\"domain\", \"generic\")\n    if not isinstance(domain_id, str):\n        raise WorkflowStateError(\"textured state domain must be a string\")\n    domain_profile(domain_id)\n\n\ndef validate_state(state: Any) -> dict[str, Any]:\n    if not isinstance(state, dict):\n        raise WorkflowStateError(\"state must be a JSON object\")\n    if state.get(\"schemaVersion\") != SCHEMA_VERSION:\n        raise WorkflowStateError(f\"unsupported state schemaVersion: {state.get('schemaVersion')!r}\")\n    # A state file written before its domain moved out must fail by naming the missing provider,\n    # never by silently downgrading the run to generic.\n    try:\n        if state.get(\"profile\") == TEXTURED_PROFILE:\n            _validate_textured(state)\n        else:\n            domain_profile(state.get(\"profile\"))\n    except DomainRegistryError as exc:\n        raise WorkflowStateError(str(exc)) from exc\n    checklist = state.get(\"checklist\")\n    if not isinstance(checklist, list) or not checklist:\n        raise WorkflowStateError(\"state checklist must be a non-empty list\")\n    seen: set[str] = set()\n    for entry in checklist:\n        if not isinstance(entry, dict) or not isinstance(entry.get(\"id\"), str):\n            raise WorkflowStateError(\"every checklist entry needs a string id\")\n        if entry[\"id\"] in seen:\n            raise WorkflowStateError(f\"duplicate checklist step: {entry['id']}\")\n        seen.add(entry[\"id\"])\n        if entry.get(\"scope\") not in {\"setup\", \"pass\", \"final\", \"rig\"}:\n            raise WorkflowStateError(f\"invalid checklist scope for {entry['id']}\")\n        if entry.get(\"status\") not in STEP_STATUSES:\n            raise WorkflowStateError(f\"invalid checklist status for {entry['id']}\")\n    loops = state.get(\"loops\")\n    if not isinstance(loops, dict):\n        raise WorkflowStateError(\"state loops must be an object\")\n    max_per_pass = loops.get(\"maxPerPass\")\n    max_total = loops.get(\"maxTotal\")\n    if not isinstance(max_per_pass, int) or not isinstance(max_total, int):\n        raise WorkflowStateError(\"loop limits must be integers\")\n    if max_per_pass < 1 or max_total < 1 or max_per_pass > max_total:\n        raise WorkflowStateError(\"loop limits require 1 <= maxPerPass <= maxTotal\")\n    artifacts = state.get(\"artifacts\")\n    if not isinstance(artifacts, dict) or not artifacts.get(\"reference\"):\n        raise WorkflowStateError(\"state artifacts.reference is required\")\n    review_cursor = state.get(\"reviewCursor\", 0)\n    if not isinstance(review_cursor, int) or review_cursor < 0:\n        raise WorkflowStateError(\"state reviewCursor must be a non-negative integer\")\n    lifecycle = state.get(\"decisionLifecycle\")\n    if lifecycle is not None and (\n            type(lifecycle) is not dict or set(lifecycle) != {\"version\", \"candidateRevision\", \"incumbentRevision\"}\n            or lifecycle[\"version\"] != 1\n            or any(type(lifecycle[key]) is not int or lifecycle[key] < 1\n                   for key in (\"candidateRevision\", \"incumbentRevision\"))\n            or lifecycle[\"candidateRevision\"] < lifecycle[\"incumbentRevision\"]\n            or type(state.get(\"decisionRefs\")) is not list):\n        raise WorkflowStateError(\"invalid decision lifecycle state\")\n    return state\n\n\ndef load_state(path: Path) -> dict[str, Any]:\n    try:\n        state = json.loads(path.expanduser().read_text(encoding=\"utf-8\"))\n    except FileNotFoundError as error:\n        raise WorkflowStateError(f\"state file does not exist: {path}\") from error\n    except json.JSONDecodeError as error:\n        raise WorkflowStateError(f\"state file is not valid JSON: {path}\") from error\n    return validate_state(state)\n\n\ndef save_state(path: Path, state: dict[str, Any]) -> None:\n    validate_state(state)\n    target = path.expanduser().resolve()\n    target.parent.mkdir(parents=True, exist_ok=True)\n    handle, temporary = tempfile.mkstemp(prefix=f\".{target.name}.\", suffix=\".tmp\", dir=target.parent)\n    try:\n        with os.fdopen(handle, \"w\", encoding=\"utf-8\") as stream:\n            json.dump(state, stream, indent=2, ensure_ascii=False)\n            stream.write(\"\\n\")\n            stream.flush()\n            os.fsync(stream.fileno())\n        os.replace(temporary, target)\n    finally:\n        if os.path.exists(temporary):\n            os.unlink(temporary)\n\n\ndef _entries(state: dict[str, Any], scope: str) -> list[dict[str, Any]]:\n    return [entry for entry in state[\"checklist\"] if entry[\"scope\"] == scope]\n\n\ndef _pending(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:\n    return [entry for entry in entries if entry[\"status\"] == \"pending\"]\n\n\ndef _is_legacy_generic_spec_authoring(state: dict[str, Any], entry: dict[str, Any]) -> bool:\n    return (entry[\"id\"] == \"spec-authoring\" and entry[\"scope\"] == \"setup\"\n            and state.get(\"profile\") == \"generic\" and \"routeChild\" not in state and \"routeDecision\" not in state\n            and entry.get(\"command\") == _LEGACY_GENERIC_SPEC_AUTHORING)\n\n\ndef _format_command(state: dict[str, Any], entry: dict[str, Any]) -> str:\n    artifacts = state.get(\"artifacts\", {})\n    # An interrupted run may already be at authoring with the legacy row. Report without writing.\n    command = _GENERIC_SPEC_AUTHORING if _is_legacy_generic_spec_authoring(state, entry) else str(entry[\"command\"])\n    if entry[\"id\"] == \"build-current-pass\":\n        action = state.get(\"iterationAction\")\n        if action == \"refine-code\":\n            return \"Refine the existing src/createObjectModel.ts from the latest review; do not regenerate it\"\n        if action in {\"new-pass\", \"refine-spec\"}:\n            command += \" --force\"\n    return command.format(\n        reference=shlex.quote(str(artifacts.get(\"reference\") or \"<reference>\")),\n        spec=shlex.quote(str(artifacts.get(\"spec\") or \"<spec>\")),\n        pass_id=shlex.quote(str(state.get(\"currentPass\") or \"<pass>\")),\n        gen=(state.get(\"textured\") or {}).get(\"generation\", 1),\n    )\n\n\ndef next_entry(state: dict[str, Any]) -> dict[str, Any] | None:\n    setup_pending = _pending(_entries(state, \"setup\"))\n    if setup_pending:\n        return setup_pending[0]\n    if state.get(\"currentPass\") != \"complete\":\n        pass_pending = _pending(_entries(state, \"pass\"))\n        if pass_pending:\n            return pass_pending[0]\n        return {\n            \"id\": \"await-pass-transition\",\n            \"scope\": \"pass\",\n            \"status\": \"pending\",\n            \"command\": \"python3 forge/next.py --state .img2threejs/state.json {spec}\",\n        }\n    final_pending = _pending(_entries(state, \"final\"))\n    if final_pending:\n        return final_pending[0]\n    # Stage R runs LAST, after the static model is complete and its coverage gates have passed:\n    # rigging is additive to a finished mesh, and binding a model whose parts are still moving\n    # would freeze geometry that has not settled. Dispatching it here is what makes the rig steps\n    # reachable at all -- a checklist entry no dispatcher returns is a step `next.py` never asks\n    # for, which is the same defect as a gate nothing invokes.\n    rig_pending = _pending(_entries(state, \"rig\"))\n    return rig_pending[0] if rig_pending else None\n\n\ndef recompute(state: dict[str, Any]) -> None:\n    entry = next_entry(state)\n    if state.get(\"status\") == \"stopped\":\n        state[\"currentStep\"] = \"stopped\"\n    elif entry is None:\n        state[\"status\"] = \"complete\"\n        state[\"currentStep\"] = \"complete\"\n        state[\"stopReason\"] = \"\"\n    else:\n        state[\"status\"] = \"active\"\n        state[\"currentStep\"] = entry[\"id\"]\n        state[\"stopReason\"] = \"\"\n\n\ndef mark_steps(\n    state: dict[str, Any],\n    step_ids: list[str],\n    *,\n    status: str,\n    evidence: list[str] | None = None,\n    reason: str = \"\",\n) -> None:\n    if state.get(\"status\") == \"stopped\":\n        raise WorkflowStateError(\"state is hard-stopped; do not mark more work complete\")\n    if status not in {\"done\", \"skipped\", \"pending\"}:\n        raise WorkflowStateError(\"mark status must be done, skipped, or pending\")\n    if status == \"done\" and not evidence:\n        raise WorkflowStateError(\"completing a mandatory step requires at least one --evidence value\")\n    if status == \"skipped\" and not reason.strip():\n        raise WorkflowStateError(\"skipping a mandatory step requires --reason\")\n    by_id = {entry[\"id\"]: entry for entry in state[\"checklist\"]}\n    if (state.get(\"decisionLifecycle\") is not None and status != \"pending\"\n            and any(step_id in {\"strategy-spec\", \"strategy-build\", \"quality-review\", \"repair-decision\"}\n                    for step_id in step_ids)):\n        raise WorkflowStateError(\"decision lifecycle steps require forge/decision.py\")\n    missing = [step_id for step_id in step_ids if step_id not in by_id]\n    if missing:\n        raise WorkflowStateError(f\"unknown checklist step(s): {', '.join(missing)}\")\n    if state.get(\"profile\") == TEXTURED_PROFILE and status != \"pending\" and \"decide\" in step_ids:\n        raise WorkflowStateError(\"the textured decision step requires forge/textured/decide.py\")\n    if status in {\"done\", \"skipped\"}:\n        for step_id in step_ids:\n            expected = next_entry(state)\n            if expected is None or expected[\"id\"] != step_id:\n                expected_id = expected[\"id\"] if expected else \"complete\"\n                raise WorkflowStateError(\n                    f\"out-of-order checklist update: expected {expected_id}, received {step_id}\"\n                )\n            entry = by_id[step_id]\n            entry[\"status\"] = status\n            entry[\"evidence\"] = list(evidence or [])\n            entry[\"reason\"] = reason.strip()\n            recompute(state)\n        # Preserve v1 init bytes. Persist the correction only upon reaching authoring after\n        # the entire ordered mark succeeds, not on reads or pending/reset updates.\n        if step_ids:\n            following = by_id.get(state[\"currentStep\"])\n            if following is not None and _is_legacy_generic_spec_authoring(state, following):\n                following[\"command\"] = _GENERIC_SPEC_AUTHORING\n        return\n    for step_id in step_ids:\n        entry = by_id[step_id]\n        entry[\"status\"] = status\n        entry[\"evidence\"] = list(evidence or [])\n        entry[\"reason\"] = reason.strip()\n    recompute(state)\n\n\ndef set_current_pass(state: dict[str, Any], pass_id: str) -> None:\n    normalized = pass_id.strip()\n    if not normalized:\n        raise WorkflowStateError(\"current pass cannot be empty\")\n    previous = str(state.get(\"currentPass\") or \"\")\n    if previous and previous != normalized:\n        state.setdefault(\"passHistory\", []).append(\n            {\n                \"passId\": previous,\n                \"checklist\": deepcopy(_entries(state, \"pass\")),\n            }\n        )\n    if previous != normalized:\n        for entry in _entries(state, \"pass\"):\n            entry[\"status\"] = \"pending\"\n            entry[\"evidence\"] = []\n            entry[\"reason\"] = \"\"\n        state[\"iterationAction\"] = \"new-pass\" if previous else \"initial\"\n    state[\"currentPass\"] = normalized\n    recompute(state)\n\n\ndef _unresolved_stop_pass(spec: dict[str, Any], history: list[Any], current_pass: str) -> str | None:\n    latest_in_sequence_by_pass: dict[str, Any] = {}\n    for entry in history:\n        if not isinstance(entry, dict) or entry.get(\"outOfSequence\") is True:\n            continue\n        pass_id = entry.get(\"passId\")\n        if isinstance(pass_id, str) and pass_id:\n            latest_in_sequence_by_pass[pass_id] = entry.get(\"action\")\n    ordered_pass_ids: list[str] = []\n    build_passes = spec.get(\"buildPasses\")\n    if isinstance(build_passes, list):\n        for item in build_passes:\n            if isinstance(item, dict) and isinstance(item.get(\"id\"), str) and item[\"id\"]:\n                ordered_pass_ids.append(item[\"id\"])\n    for pass_id in latest_in_sequence_by_pass:\n        if pass_id not in ordered_pass_ids:\n            ordered_pass_ids.append(pass_id)\n    for pass_id in ordered_pass_ids:\n        if latest_in_sequence_by_pass.get(pass_id) == \"stop\":\n            return pass_id\n    if current_pass != \"complete\" and latest_in_sequence_by_pass.get(current_pass) == \"stop\":\n        return current_pass\n    return None\n\n\ndef sync_from_spec(state: dict[str, Any], spec: dict[str, Any], current_pass: str) -> None:\n    history = spec.get(\"reviewHistory\", [])\n    if not isinstance(history, list):\n        history = []\n    # A persisted cursor may already have consumed a stop under an older workflow,\n    # and a later outOfSequence continuation can advance completed_passes() past a\n    # stopped pass. Resolve any outstanding in-sequence stop across the authoritative\n    # ledger before applying pass transitions so resume cannot quietly bypass it.\n    # Re-running `state.py init` also does not clear a ledger stop: a fresh state\n    # re-reads the same reviewHistory and stops again until a newer in-sequence\n    # review is appended.\n    stopped_pass = _unresolved_stop_pass(spec, history, current_pass)\n    effective_pass = stopped_pass if stopped_pass is not None else current_pass\n    set_current_pass(state, effective_pass)\n    review_cursor = min(int(state.get(\"reviewCursor\", 0)), len(history))\n    new_reviews = history[review_cursor:]\n    current_pass_reviews = [\n        entry\n        for entry in new_reviews\n        if isinstance(entry, dict) and entry.get(\"passId\") == effective_pass\n    ]\n    refinements = [\n        entry\n        for entry in current_pass_reviews\n        if entry.get(\"action\") in REFINE_ACTIONS\n    ]\n    if stopped_pass is None and effective_pass != \"complete\" and refinements:\n        state.setdefault(\"passHistory\", []).append(\n            {\n                \"passId\": effective_pass,\n                \"iteration\": \"refine\",\n                \"checklist\": deepcopy(_entries(state, \"pass\")),\n            }\n        )\n        for checklist_entry in _entries(state, \"pass\"):\n            checklist_entry[\"status\"] = \"pending\"\n            checklist_entry[\"evidence\"] = []\n            checklist_entry[\"reason\"] = \"\"\n        state[\"iterationAction\"] = refinements[-1][\"action\"]\n    state[\"reviewCursor\"] = len(history)\n    per_pass: dict[str, int] = {}\n    total = 0\n    for entry in history:\n        if not isinstance(entry, dict) or entry.get(\"action\") not in REFINE_ACTIONS:\n            continue\n        pass_id = str(entry.get(\"passId\") or \"unknown\")\n        per_pass[pass_id] = per_pass.get(pass_id, 0) + 1\n        total += 1\n    loops = state[\"loops\"]\n    loops[\"perPass\"] = per_pass\n    loops[\"total\"] = total\n    pass_count = per_pass.get(effective_pass, 0)\n    if stopped_pass is not None:\n        state[\"status\"] = \"stopped\"\n        state[\"currentStep\"] = \"stopped\"\n        state[\"stopReason\"] = f\"review-action-stop:{stopped_pass}\"\n    elif pass_count >= loops[\"maxPerPass\"]:\n        state[\"status\"] = \"stopped\"\n        state[\"currentStep\"] = \"stopped\"\n        state[\"stopReason\"] = f\"max-correction-loops-reached:{current_pass}:{pass_count}/{loops['maxPerPass']}\"\n    elif total >= loops[\"maxTotal\"]:\n        state[\"status\"] = \"stopped\"\n        state[\"currentStep\"] = \"stopped\"\n        state[\"stopReason\"] = f\"max-total-correction-loops-reached:{total}/{loops['maxTotal']}\"\n    else:\n        recompute(state)\n\n\ndef status_payload(state: dict[str, Any]) -> dict[str, Any]:\n    entry = next_entry(state)\n    current_pass = str(state.get(\"currentPass\") or \"\")\n    loops = state[\"loops\"]\n    visible_scopes = {\"setup\", \"final\", \"rig\"}\n    if current_pass != \"complete\":\n        visible_scopes.add(\"pass\")\n    can_suggest = ((ROUTED_LIFECYCLE_ENABLED or state.get(\"routeChild\") is None)\n                   and state[\"status\"] == \"active\" and entry is not None)\n    payload = {\n        \"status\": state[\"status\"],\n        \"currentStep\": state[\"currentStep\"],\n        \"currentPass\": current_pass,\n        \"loop\": {\n            \"passCount\": loops.get(\"perPass\", {}).get(current_pass, 0),\n            \"maxPerPass\": loops[\"maxPerPass\"],\n            \"totalCount\": loops[\"total\"],\n            \"maxTotal\": loops[\"maxTotal\"],\n        },\n        \"nextCommand\": _format_command(state, entry) if can_suggest else None,\n        \"stopReason\": state.get(\"stopReason\") or None,\n        \"pending\": [\n            entry[\"id\"]\n            for entry in state[\"checklist\"]\n            if entry[\"scope\"] in visible_scopes and entry[\"status\"] == \"pending\"\n        ],\n    }\n    block = state.get(\"textured\")\n    if state.get(\"profile\") == TEXTURED_PROFILE and isinstance(block, dict):\n        payload[\"textured\"] = {\"generation\": block[\"generation\"], \"maxGenerations\": block[\"maxGenerations\"],\n                               \"accepted\": block.get(\"accepted\")}\n    return payload\n","stdoutTruncated":false,"success":true,"timedOut":false}
+from __future__ import annotations
+
+import json
+import os
+import shlex
+import sys
+import tempfile
+from copy import deepcopy
+from pathlib import Path
+from typing import Any, Final
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from domains import DomainRegistryError, domain_profile  # noqa: E402
+from routing_release import MESSAGES, ROUTED_LIFECYCLE_ENABLED, ROUTING_ONLY  # noqa: E402
+from textured_profile import (  # noqa: E402
+    DEFAULT_MAX_GENERATIONS,
+    DELIVER_STEPS,
+    GENERATION_ROWS,
+    MAX_GENERATIONS,
+    MIN_GENERATIONS,
+    TEXTURED_PROFILE,
+    normalize_profile,
+    textured_block,
+    textured_rows,
+)
+
+
+SCHEMA_VERSION: Final = 1
+STEP_STATUSES: Final = {"pending", "done", "skipped"}
+REFINE_ACTIONS: Final = {"refine-spec", "refine-code"}
+
+_SPEC_AUTHORING_PREFIX: Final = (
+    'python3 forge/stage2_spec/new_sculpt_spec.py "<name>" --image {reference} --assessment assessment.json'
+)
+_GENERIC_SPEC_AUTHORING: Final = f"{_SPEC_AUTHORING_PREFIX} --out object-sculpt-spec.json"
+_DOMAIN_SPEC_AUTHORING: Final = (
+    f"{_SPEC_AUTHORING_PREFIX} --augmentation spec-augmentation.json --domain {{profile}} --out object-sculpt-spec.json"
+)
+_LEGACY_GENERIC_SPEC_AUTHORING: Final = _DOMAIN_SPEC_AUTHORING.replace("{profile}", "generic")
+
+
+SETUP_STEPS: Final = (
+    ("image-analysis", "Read grimoire/intake/image_analysis.md and analyze {reference}"),
+    (
+        "reference-suitability",
+        "Read grimoire/intake/validation_rubric.md and record a pass, conditional, or reject verdict for {reference}",
+    ),
+    ("reference-admission",
+     "python3 forge/stage1_intake/check_reference_admission.py {reference}"
+     " --out admission.json --probe-out probe.json"),
+    ("local-spec-search", "Run the local evidence search before authoring the assessment"),
+    ("pre-spec-assessment",
+     "python3 forge/stage2_spec/new_pre_spec_assessment.py \"<name>\" --image {reference}"
+     " --domain {profile} --out assessment.json"),
+    ("detail-inventory", "python3 forge/stage1_intake/build_detail_inventory.py {reference} --mode grid-3x3 --out-dir detail-inventory --out di.json"),
+    (
+        "projection-route",
+        "Record whether projection is required; if required run solve_camera_pose.py, delight_albedo.py, and bake_projected_texture.py, otherwise skip with a reason",
+    ),
+    ("spec-authoring", _DOMAIN_SPEC_AUTHORING),
+    (
+        "material-evidence",
+        "python3 forge/stage1_intake/material_region_analysis.py --manifest material-regions.json --out-dir material-evidence --out material-analysis.json"
+        " (single-crop route: analyze_texture.py + extract_pbr_evidence.py per verified crop; otherwise skip with a reason)",
+    ),
+    ("material-spec-wiring", "python3 forge/stage2_spec/apply_material_analysis.py {spec} material-analysis.json --in-place"),
+    ("strict-validation", "python3 forge/stage2_spec/validate_sculpt_spec.py {spec} --strict-quality"),
+)
+
+PASS_STEPS: Final = (
+    ("build-current-pass", "python3 forge/stage3_build/generate_threejs_factory.py {spec} --out src/createObjectModel.ts --pass-id {pass_id}"),
+    ("render-capture", "Render {pass_id} and capture the fixed review view plus meaningful orbit views"),
+    ("review-contract-read", "Read grimoire/review/gates_reference.md and grimoire/review/self_correction.md completely"),
+    ("tier1-diagnostics", "python3 forge/stage4_review/diagnose_render.py --reference {reference} --render <shot> --spec {spec} --pass-id {pass_id} --in-place"),
+    ("multi-angle-review", "python3 forge/stage4_review/diagnose_render_multi_angle.py --reference <fixed-shot> --orbit <orbit-shot> --orbit <orbit-shot>"),
+    ("pass-gate-check", "python3 forge/stage3_build/orchestrate_passes.py check {spec} --pass-id {pass_id}"),
+    ("ai-review-recorded", "Create the comparison sheet, inspect it with agent vision, and append exactly one review action"),
+    ("pipeline-sync", "python3 forge/stage3_build/orchestrate_passes.py sync {spec} --in-place"),
+)
+
+FINAL_STEPS: Final = (
+    ("part-coverage", "python3 forge/stage4_review/check_part_coverage.py --spec {spec} --manifest parts.json"),
+    ("action-ready", "Verify explodable/clickable hierarchy, pivots, sockets, and root.userData.sculptRuntime"),
+    # D4/task 3.8: base-owned, appended unconditionally -- no plugin ever splices this in (there is
+    # no `finalSteps` key in domains/__init__.py's _ALLOWED, deliberately: a plugin must never be
+    # able to change what runs at the terminal phase behind the user's back). An explicit
+    # `--target <kind>` is the only thing that ever populates this step: on a successful run,
+    # `emit_target.record_target_selection` marks it `done` and records which plugin ran (or
+    # `None` for the reference target) in the new `targetSelection` state field, which slice 4's
+    # gate-participation rule reads. With no `--target`, emit_target.py's no-op path (D2) never
+    # touches this file at all -- correcting an earlier claim in this comment that the no-op path
+    # marks the row "done"; it does not, and this row is left `pending` on that path (a stated,
+    # not-yet-resolved rough edge: forge/next.py will keep naming it as the next required step
+    # even though there is nothing further to do when no target will ever be selected). Round-3 H6:
+    # workspaces created before this change do not carry this row in their persisted checklist
+    # (new_state() materialises FINAL_STEPS once, at init) -- not breakage, since nothing crashes and
+    # SCHEMA_VERSION stays 1, but emit_target.py's own action-ready precondition still enforces
+    # terminal-only there directly, independent of whether this row exists in a given state file.
+    (
+        "emission-target",
+        "python3 forge/stage3_build/emit_target.py --spec {spec} --workspace . "
+        "[--target <kind> [--plugin <id>]]",
+    ),
+    # task 4.2's proposed hook point (see run_gates.py's module docstring for the full rationale):
+    # a distinct checklist step, not auto-chained inside emit_target.py, following the same
+    # discipline every other FINAL_STEPS/PASS_STEPS row already has -- the agent invokes it, it is
+    # not triggered by the step before it. Harmless with no plugin involved: the two-clause rule
+    # naturally yields zero gates to run, and this exits 0 having done nothing.
+    ("plugin-gates", "python3 forge/stage3_build/run_gates.py --workspace ."),
+)
+
+class WorkflowStateError(ValueError):
+    pass
+
+
+def _template_word(value: str) -> str:
+    """`value` as one shell word inside a command template; braces stay literal for str.format."""
+    return shlex.quote(value).replace("{", "{{").replace("}", "}}")
+
+
+def _domain_option(profile: str) -> str:
+    """`--domain <id>` for a setup row; an id a parser would read as an option is bound with `=`."""
+    word = _template_word(profile)
+    return f"--domain={word}" if profile.startswith("-") else f"--domain {word}"
+
+
+def _anchor_index(rows: list[Any], anchor: str, profile: str, key) -> int:
+    for index, row in enumerate(rows):
+        if key(row) == anchor:
+            return index
+    # An unknown anchor is a contribution the base cannot place. Failing loud beats appending at the
+    # end, which would put a domain's setup step after the steps that depend on it.
+    raise WorkflowStateError(f"profile {profile!r} anchors a step before unknown base step {anchor!r}")
+
+
+def _splice(rows: list[dict[str, Any]], steps, anchor: str | None, profile: str, *, scope: str) -> list[dict[str, Any]]:
+    if not steps:
+        return rows
+    at = _anchor_index(rows, anchor, profile, lambda r: r["id"])
+    return rows[:at] + [_step(*item, scope=scope) for item in steps] + rows[at:]
+
+
+def _splice_raw(rows: list[Any], steps, anchor: str | None, profile: str) -> list[Any]:
+    if not steps:
+        return rows
+    at = _anchor_index(rows, anchor, profile, lambda r: r[0])
+    return rows[:at] + list(steps) + rows[at:]
+
+
+def _step(step_id: str, command: str, *, scope: str) -> dict[str, Any]:
+    return {
+        "id": step_id,
+        "scope": scope,
+        "status": "pending",
+        "evidence": [],
+        "reason": "",
+        "command": command,
+    }
+
+
+def new_state(
+    reference: str,
+    *,
+    profile: str = "generic",
+    spec: str = "",
+    max_per_pass: int = 3,
+    max_total: int = 6,
+    domain_id: str = "generic",
+    max_generations: int = DEFAULT_MAX_GENERATIONS,
+) -> dict[str, Any]:
+    # `procedural-<id>` is the explicit spelling of the procedural pipeline for <id>; the stored
+    # profile is the plain id, so every downstream consumer of state["profile"] is unchanged.
+    profile = normalize_profile(profile)
+    if max_per_pass < 1 or max_total < 1 or max_per_pass > max_total:
+        raise WorkflowStateError("loop limits require 1 <= max-per-pass <= max-total")
+    if profile == TEXTURED_PROFILE:
+        return _new_textured_state(reference, spec=spec, max_per_pass=max_per_pass, max_total=max_total,
+                                   domain_id=domain_id, max_generations=max_generations)
+    if domain_id != "generic":
+        raise WorkflowStateError("--domain only applies to the textured profile")
+    try:
+        domain = domain_profile(profile)
+    except DomainRegistryError as exc:
+        raise WorkflowStateError(str(exc)) from exc
+
+    # A simple id quotes to itself, so its established command text is unchanged.
+    setup = [_step(sid, cmd.replace("--domain {profile}", _domain_option(profile)), scope="setup")
+             for sid, cmd in SETUP_STEPS]
+    pass_steps = list(PASS_STEPS)
+    if domain is not None:
+        setup = _splice(setup, domain.get("setupSteps"), domain.get("setupAnchorBefore"), profile, scope="setup")
+        pass_steps = _splice_raw(pass_steps, domain.get("passSteps"), domain.get("passAnchorBefore"), profile)
+    state = {
+        "schemaVersion": SCHEMA_VERSION,
+        "status": "active",
+        "profile": profile,
+        "currentStep": setup[0]["id"],
+        "currentPass": "",
+        "checklist": setup
+        + [_step(*item, scope="pass") for item in pass_steps]
+        + [_step(*item, scope="final") for item in FINAL_STEPS]
+        + [_step(*item, scope="rig") for item in ((domain.get("rigSteps") or ()) if domain else ())],
+        "loops": {
+            "perPass": {},
+            "total": 0,
+            "maxPerPass": max_per_pass,
+            "maxTotal": max_total,
+        },
+        "artifacts": {"reference": reference, "spec": spec},
+        "passHistory": [],
+        "reviewCursor": 0,
+        "iterationAction": "initial",
+        "stopReason": "",
+    }
+    recompute(state)
+    return state
+
+
+def _textured_domain(domain_id: str) -> dict[str, Any] | None:
+    try:
+        return domain_profile(domain_id)
+    except DomainRegistryError as exc:
+        raise WorkflowStateError(str(exc)) from exc
+
+
+def _new_textured_state(reference, *, spec, max_per_pass, max_total, domain_id, max_generations) -> dict[str, Any]:
+    """Generated, textured GLB path. Every generation row is `setup` scope and `deliver` is `final`,
+    with the pass phase pre-completed: the sculpt pass machinery has nothing to say about a model
+    that is not built from a spec, so it must never surface a pass row or an await-pass step."""
+    if not isinstance(max_generations, int) or isinstance(max_generations, bool) or not MIN_GENERATIONS <= max_generations <= MAX_GENERATIONS:
+        raise WorkflowStateError(f"max-generations must be an integer within {MIN_GENERATIONS}..{MAX_GENERATIONS}")
+    domain = _textured_domain(domain_id)
+    rows = (
+        [_step(sid, cmd, scope="setup") for sid, cmd in textured_rows(max_generations)]
+        + [_step(sid, cmd, scope="final") for sid, cmd in DELIVER_STEPS]
+        # The domain's own checks that apply to a delivered GLB (rig track) stay the plugin's.
+        + [_step(*item, scope="rig") for item in ((domain.get("rigSteps") or ()) if domain else ())]
+    )
+    state = {
+        "schemaVersion": SCHEMA_VERSION,
+        "status": "active",
+        "profile": TEXTURED_PROFILE,
+        "domain": domain_id,
+        "currentStep": rows[0]["id"],
+        "currentPass": "complete",
+        "checklist": rows,
+        "loops": {"perPass": {}, "total": 0, "maxPerPass": max_per_pass, "maxTotal": max_total},
+        "artifacts": {"reference": reference, "spec": spec},
+        "textured": textured_block(1, max_generations),
+        "passHistory": [],
+        "reviewCursor": 0,
+        "iterationAction": "initial",
+        "stopReason": "",
+    }
+    recompute(state)
+    return state
+
+
+def textured_apply_decision(
+    state: dict[str, Any],
+    *,
+    outcome: str,
+    generation: int,
+    evidence: list[str],
+    reason: str = "",
+    accepted_generation: int | None = None,
+) -> None:
+    """The only writer of the `decide` row: deliver, open another generation, or hard-stop."""
+    block = state.get("textured")
+    if state.get("profile") != TEXTURED_PROFILE or not isinstance(block, dict):
+        raise WorkflowStateError("not a textured workflow")
+    if state.get("status") == "stopped":
+        raise WorkflowStateError("state is hard-stopped; do not record more decisions")
+    expected = next_entry(state)
+    if expected is None or expected["id"] != "decide":
+        raise WorkflowStateError(f"out-of-order decision: expected {expected['id'] if expected else 'complete'}")
+    if generation != block["generation"]:
+        raise WorkflowStateError(f"decision is for generation {generation} but the current generation is {block['generation']}")
+    if outcome not in {"accept", "regenerate", "stop"}:
+        raise WorkflowStateError("decision outcome must be accept, regenerate or stop")
+    if not evidence:
+        raise WorkflowStateError("a decision needs at least one evidence value")
+    if outcome == "regenerate" and generation >= block["maxGenerations"]:
+        raise WorkflowStateError(f"generation cap {block['maxGenerations']} reached; accept a passing generation or stop")
+    rows = [entry for entry in state["checklist"] if entry["id"] in GENERATION_ROWS]
+    decide = next(entry for entry in rows if entry["id"] == "decide")
+    decide.update(status="done", evidence=list(evidence), reason=reason.strip())
+    block["history"].append({"generation": generation, "outcome": outcome, "reason": reason.strip(),
+                             "evidence": list(evidence), "rows": deepcopy(rows)})
+    block.pop("accepted", None)
+    block.pop("acceptedBinding", None)
+    # A new decision invalidates the previously scheduled delivery and its dependent rig evidence.
+    for entry in state["checklist"]:
+        if entry["scope"] in {"final", "rig"}:
+            entry.update(status="pending", evidence=[], reason="")
+    if outcome == "accept":
+        block["accepted"] = generation if accepted_generation is None else accepted_generation
+    elif outcome == "stop":
+        state.update(status="stopped", stopReason=reason)
+    else:
+        for entry in rows:
+            entry.update(status="pending", evidence=[], reason="")
+        block["generation"] = generation + 1
+    recompute(state)
+
+
+def attach_lifecycle_steps(state: dict[str, Any]) -> None:
+    """Opt a newly created routed child into base-owned decision boundaries.
+
+    Existing workspaces are never migrated implicitly. Native child workflows
+    without sculpt pass rows receive setup strategy and terminal quality gates.
+    Their integrated lifecycle commands are disabled in the routing-only release.
+    """
+    child = state.get("routeChild")
+    if (type(child) is not dict or type(child.get("revision")) is not int
+            or child["revision"] < 1 or state.get("decisionLifecycle") is not None
+            or any(row["status"] != "pending" for row in state["checklist"])):
+        raise WorkflowStateError("lifecycle attachment requires a new routed child")
+    rows = state["checklist"]
+    ids = {row["id"] for row in rows}
+    setup_anchor = "spec-authoring" if "spec-authoring" in ids else next(
+        (row["id"] for row in rows if row["scope"] == "setup"), rows[0]["id"])
+    def insert(step_id, command, scope, anchor):
+        at = next(index for index, row in enumerate(rows) if row["id"] == anchor)
+        rows.insert(at, _step(step_id, command, scope=scope))
+    command = MESSAGES[ROUTING_ONLY]
+    if ROUTED_LIFECYCLE_ENABLED:
+        child_state = f".img2threejs/objects/{child['objectId']}/rev-{child['revision']}/state.json"
+        command = (
+            "python3 forge/decision.py {command} --workspace <parent-workspace> --run-id "
+            + shlex.quote(child["runId"]) + " --child-state " + shlex.quote(child_state)
+            + " --request <request.json> --policy-module <host-policy.py> --policy-sha256 <host-approved-sha256>"
+            + " --harness-root <host-harness> --harness-sha <host-commit>"
+            + " --harness-executable <host-launcher> --harness-sha256 <host-launcher-sha256>")
+    insert("strategy-spec", command.replace("{command}", "strategy-spec"), "setup", setup_anchor)
+    if "build-current-pass" in ids:
+        insert("strategy-build", command.replace("{command}", "strategy-build"), "pass", "build-current-pass")
+        insert("quality-review", command.replace("{command}", "quality"), "pass", "ai-review-recorded")
+        insert("repair-decision", command.replace("{command}", "repair"), "pass", "ai-review-recorded")
+    else:
+        build_anchor = next((anchor for anchor in ("interior-author-and-review", "pixi2d-evidence-produce",
+                                              "native-build")
+                             if anchor in ids), None)
+        review_anchor = next((anchor for anchor in ("interior-export-and-audit", "pixi2d-publish",
+                                               "native-publish")
+                              if anchor in ids), None)
+        if build_anchor is None or review_anchor is None:
+            raise WorkflowStateError("native lifecycle requires known build and publication boundaries")
+        insert("strategy-build", command.replace("{command}", "strategy-build"), "setup", build_anchor)
+        insert("quality-review", command.replace("{command}", "quality"), "setup", review_anchor)
+        insert("repair-decision", command.replace("{command}", "repair"), "setup", review_anchor)
+    state["decisionLifecycle"] = {"version": 1, "candidateRevision": child["revision"],
+                                  "incumbentRevision": child["revision"]}
+    state["decisionRefs"] = []
+    recompute(state)
+
+
+def _validate_textured(state: dict[str, Any]) -> None:
+    block = state.get("textured")
+    if (not isinstance(block, dict) or type(block.get("generation")) is not int or type(block.get("maxGenerations")) is not int
+            or not MIN_GENERATIONS <= block["maxGenerations"] <= MAX_GENERATIONS
+            or not 1 <= block["generation"] <= block["maxGenerations"] or not isinstance(block.get("history"), list)):
+        raise WorkflowStateError(f"textured state needs generation, maxGenerations ({MIN_GENERATIONS}..{MAX_GENERATIONS}) and history")
+    domain_id = state.get("domain", "generic")
+    if not isinstance(domain_id, str):
+        raise WorkflowStateError("textured state domain must be a string")
+    domain_profile(domain_id)
+
+
+def validate_state(state: Any) -> dict[str, Any]:
+    if not isinstance(state, dict):
+        raise WorkflowStateError("state must be a JSON object")
+    if state.get("schemaVersion") != SCHEMA_VERSION:
+        raise WorkflowStateError(f"unsupported state schemaVersion: {state.get('schemaVersion')!r}")
+    # A state file written before its domain moved out must fail by naming the missing provider,
+    # never by silently downgrading the run to generic.
+    try:
+        if state.get("profile") == TEXTURED_PROFILE:
+            _validate_textured(state)
+        else:
+            domain_profile(state.get("profile"))
+    except DomainRegistryError as exc:
+        raise WorkflowStateError(str(exc)) from exc
+    checklist = state.get("checklist")
+    if not isinstance(checklist, list) or not checklist:
+        raise WorkflowStateError("state checklist must be a non-empty list")
+    seen: set[str] = set()
+    for entry in checklist:
+        if not isinstance(entry, dict) or not isinstance(entry.get("id"), str):
+            raise WorkflowStateError("every checklist entry needs a string id")
+        if entry["id"] in seen:
+            raise WorkflowStateError(f"duplicate checklist step: {entry['id']}")
+        seen.add(entry["id"])
+        if entry.get("scope") not in {"setup", "pass", "final", "rig"}:
+            raise WorkflowStateError(f"invalid checklist scope for {entry['id']}")
+        if entry.get("status") not in STEP_STATUSES:
+            raise WorkflowStateError(f"invalid checklist status for {entry['id']}")
+    loops = state.get("loops")
+    if not isinstance(loops, dict):
+        raise WorkflowStateError("state loops must be an object")
+    max_per_pass = loops.get("maxPerPass")
+    max_total = loops.get("maxTotal")
+    if not isinstance(max_per_pass, int) or not isinstance(max_total, int):
+        raise WorkflowStateError("loop limits must be integers")
+    if max_per_pass < 1 or max_total < 1 or max_per_pass > max_total:
+        raise WorkflowStateError("loop limits require 1 <= maxPerPass <= maxTotal")
+    artifacts = state.get("artifacts")
+    if not isinstance(artifacts, dict) or not artifacts.get("reference"):
+        raise WorkflowStateError("state artifacts.reference is required")
+    review_cursor = state.get("reviewCursor", 0)
+    if not isinstance(review_cursor, int) or review_cursor < 0:
+        raise WorkflowStateError("state reviewCursor must be a non-negative integer")
+    lifecycle = state.get("decisionLifecycle")
+    if lifecycle is not None and (
+            type(lifecycle) is not dict or set(lifecycle) != {"version", "candidateRevision", "incumbentRevision"}
+            or lifecycle["version"] != 1
+            or any(type(lifecycle[key]) is not int or lifecycle[key] < 1
+                   for key in ("candidateRevision", "incumbentRevision"))
+            or lifecycle["candidateRevision"] < lifecycle["incumbentRevision"]
+            or type(state.get("decisionRefs")) is not list):
+        raise WorkflowStateError("invalid decision lifecycle state")
+    return state
+
+
+def load_state(path: Path) -> dict[str, Any]:
+    try:
+        state = json.loads(path.expanduser().read_text(encoding="utf-8"))
+    except FileNotFoundError as error:
+        raise WorkflowStateError(f"state file does not exist: {path}") from error
+    except json.JSONDecodeError as error:
+        raise WorkflowStateError(f"state file is not valid JSON: {path}") from error
+    return validate_state(state)
+
+
+def save_state(path: Path, state: dict[str, Any]) -> None:
+    validate_state(state)
+    target = path.expanduser().resolve()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    handle, temporary = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent)
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            json.dump(state, stream, indent=2, ensure_ascii=False)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, target)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def _entries(state: dict[str, Any], scope: str) -> list[dict[str, Any]]:
+    return [entry for entry in state["checklist"] if entry["scope"] == scope]
+
+
+def _pending(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [entry for entry in entries if entry["status"] == "pending"]
+
+
+def _is_legacy_generic_spec_authoring(state: dict[str, Any], entry: dict[str, Any]) -> bool:
+    return (entry["id"] == "spec-authoring" and entry["scope"] == "setup"
+            and state.get("profile") == "generic" and "routeChild" not in state and "routeDecision" not in state
+            and entry.get("command") == _LEGACY_GENERIC_SPEC_AUTHORING)
+
+
+def _format_command(state: dict[str, Any], entry: dict[str, Any]) -> str:
+    artifacts = state.get("artifacts", {})
+    # An interrupted run may already be at authoring with the legacy row. Report without writing.
+    command = _GENERIC_SPEC_AUTHORING if _is_legacy_generic_spec_authoring(state, entry) else str(entry["command"])
+    if entry["id"] == "build-current-pass":
+        action = state.get("iterationAction")
+        if action == "refine-code":
+            return "Refine the existing src/createObjectModel.ts from the latest review; do not regenerate it"
+        if action in {"new-pass", "refine-spec"}:
+            command += " --force"
+    return command.format(
+        reference=shlex.quote(str(artifacts.get("reference") or "<reference>")),
+        spec=shlex.quote(str(artifacts.get("spec") or "<spec>")),
+        pass_id=shlex.quote(str(state.get("currentPass") or "<pass>")),
+        gen=(state.get("textured") or {}).get("generation", 1),
+    )
+
+
+def next_entry(state: dict[str, Any]) -> dict[str, Any] | None:
+    setup_pending = _pending(_entries(state, "setup"))
+    if setup_pending:
+        return setup_pending[0]
+    if state.get("currentPass") != "complete":
+        pass_pending = _pending(_entries(state, "pass"))
+        if pass_pending:
+            return pass_pending[0]
+        return {
+            "id": "await-pass-transition",
+            "scope": "pass",
+            "status": "pending",
+            "command": "python3 forge/next.py --state .img2threejs/state.json {spec}",
+        }
+    final_pending = _pending(_entries(state, "final"))
+    if final_pending:
+        return final_pending[0]
+    # Stage R runs LAST, after the static model is complete and its coverage gates have passed:
+    # rigging is additive to a finished mesh, and binding a model whose parts are still moving
+    # would freeze geometry that has not settled. Dispatching it here is what makes the rig steps
+    # reachable at all -- a checklist entry no dispatcher returns is a step `next.py` never asks
+    # for, which is the same defect as a gate nothing invokes.
+    rig_pending = _pending(_entries(state, "rig"))
+    return rig_pending[0] if rig_pending else None
+
+
+def recompute(state: dict[str, Any]) -> None:
+    entry = next_entry(state)
+    if state.get("status") == "stopped":
+        state["currentStep"] = "stopped"
+    elif entry is None:
+        state["status"] = "complete"
+        state["currentStep"] = "complete"
+        state["stopReason"] = ""
+    else:
+        state["status"] = "active"
+        state["currentStep"] = entry["id"]
+        state["stopReason"] = ""
+
+
+def mark_steps(
+    state: dict[str, Any],
+    step_ids: list[str],
+    *,
+    status: str,
+    evidence: list[str] | None = None,
+    reason: str = "",
+) -> None:
+    if state.get("status") == "stopped":
+        raise WorkflowStateError("state is hard-stopped; do not mark more work complete")
+    if status not in {"done", "skipped", "pending"}:
+        raise WorkflowStateError("mark status must be done, skipped, or pending")
+    if status == "done" and not evidence:
+        raise WorkflowStateError("completing a mandatory step requires at least one --evidence value")
+    if status == "skipped" and not reason.strip():
+        raise WorkflowStateError("skipping a mandatory step requires --reason")
+    by_id = {entry["id"]: entry for entry in state["checklist"]}
+    if (state.get("decisionLifecycle") is not None and status != "pending"
+            and any(step_id in {"strategy-spec", "strategy-build", "quality-review", "repair-decision"}
+                    for step_id in step_ids)):
+        raise WorkflowStateError("decision lifecycle steps require forge/decision.py")
+    missing = [step_id for step_id in step_ids if step_id not in by_id]
+    if missing:
+        raise WorkflowStateError(f"unknown checklist step(s): {', '.join(missing)}")
+    if state.get("profile") == TEXTURED_PROFILE and status != "pending" and "decide" in step_ids:
+        raise WorkflowStateError("the textured decision step requires forge/textured/decide.py")
+    if status in {"done", "skipped"}:
+        for step_id in step_ids:
+            expected = next_entry(state)
+            if expected is None or expected["id"] != step_id:
+                expected_id = expected["id"] if expected else "complete"
+                raise WorkflowStateError(
+                    f"out-of-order checklist update: expected {expected_id}, received {step_id}"
+                )
+            entry = by_id[step_id]
+            entry["status"] = status
+            entry["evidence"] = list(evidence or [])
+            entry["reason"] = reason.strip()
+            recompute(state)
+        # Preserve v1 init bytes. Persist the correction only upon reaching authoring after
+        # the entire ordered mark succeeds, not on reads or pending/reset updates.
+        if step_ids:
+            following = by_id.get(state["currentStep"])
+            if following is not None and _is_legacy_generic_spec_authoring(state, following):
+                following["command"] = _GENERIC_SPEC_AUTHORING
+        return
+    for step_id in step_ids:
+        entry = by_id[step_id]
+        entry["status"] = status
+        entry["evidence"] = list(evidence or [])
+        entry["reason"] = reason.strip()
+    recompute(state)
+
+
+def set_current_pass(state: dict[str, Any], pass_id: str) -> None:
+    normalized = pass_id.strip()
+    if not normalized:
+        raise WorkflowStateError("current pass cannot be empty")
+    previous = str(state.get("currentPass") or "")
+    if previous and previous != normalized:
+        state.setdefault("passHistory", []).append(
+            {
+                "passId": previous,
+                "checklist": deepcopy(_entries(state, "pass")),
+            }
+        )
+    if previous != normalized:
+        for entry in _entries(state, "pass"):
+            entry["status"] = "pending"
+            entry["evidence"] = []
+            entry["reason"] = ""
+        state["iterationAction"] = "new-pass" if previous else "initial"
+    state["currentPass"] = normalized
+    recompute(state)
+
+
+def _unresolved_stop_pass(spec: dict[str, Any], history: list[Any], current_pass: str) -> str | None:
+    latest_in_sequence_by_pass: dict[str, Any] = {}
+    for entry in history:
+        if not isinstance(entry, dict) or entry.get("outOfSequence") is True:
+            continue
+        pass_id = entry.get("passId")
+        if isinstance(pass_id, str) and pass_id:
+            latest_in_sequence_by_pass[pass_id] = entry.get("action")
+    ordered_pass_ids: list[str] = []
+    build_passes = spec.get("buildPasses")
+    if isinstance(build_passes, list):
+        for item in build_passes:
+            if isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"]:
+                ordered_pass_ids.append(item["id"])
+    for pass_id in latest_in_sequence_by_pass:
+        if pass_id not in ordered_pass_ids:
+            ordered_pass_ids.append(pass_id)
+    for pass_id in ordered_pass_ids:
+        if latest_in_sequence_by_pass.get(pass_id) == "stop":
+            return pass_id
+    if current_pass != "complete" and latest_in_sequence_by_pass.get(current_pass) == "stop":
+        return current_pass
+    return None
+
+
+def sync_from_spec(state: dict[str, Any], spec: dict[str, Any], current_pass: str) -> None:
+    history = spec.get("reviewHistory", [])
+    if not isinstance(history, list):
+        history = []
+    # A persisted cursor may already have consumed a stop under an older workflow,
+    # and a later outOfSequence continuation can advance completed_passes() past a
+    # stopped pass. Resolve any outstanding in-sequence stop across the authoritative
+    # ledger before applying pass transitions so resume cannot quietly bypass it.
+    # Re-running `state.py init` also does not clear a ledger stop: a fresh state
+    # re-reads the same reviewHistory and stops again until a newer in-sequence
+    # review is appended.
+    stopped_pass = _unresolved_stop_pass(spec, history, current_pass)
+    effective_pass = stopped_pass if stopped_pass is not None else current_pass
+    set_current_pass(state, effective_pass)
+    review_cursor = min(int(state.get("reviewCursor", 0)), len(history))
+    new_reviews = history[review_cursor:]
+    current_pass_reviews = [
+        entry
+        for entry in new_reviews
+        if isinstance(entry, dict) and entry.get("passId") == effective_pass
+    ]
+    refinements = [
+        entry
+        for entry in current_pass_reviews
+        if entry.get("action") in REFINE_ACTIONS
+    ]
+    if stopped_pass is None and effective_pass != "complete" and refinements:
+        state.setdefault("passHistory", []).append(
+            {
+                "passId": effective_pass,
+                "iteration": "refine",
+                "checklist": deepcopy(_entries(state, "pass")),
+            }
+        )
+        for checklist_entry in _entries(state, "pass"):
+            checklist_entry["status"] = "pending"
+            checklist_entry["evidence"] = []
+            checklist_entry["reason"] = ""
+        state["iterationAction"] = refinements[-1]["action"]
+    state["reviewCursor"] = len(history)
+    per_pass: dict[str, int] = {}
+    total = 0
+    for entry in history:
+        if not isinstance(entry, dict) or entry.get("action") not in REFINE_ACTIONS:
+            continue
+        pass_id = str(entry.get("passId") or "unknown")
+        per_pass[pass_id] = per_pass.get(pass_id, 0) + 1
+        total += 1
+    loops = state["loops"]
+    loops["perPass"] = per_pass
+    loops["total"] = total
+    pass_count = per_pass.get(effective_pass, 0)
+    if stopped_pass is not None:
+        state["status"] = "stopped"
+        state["currentStep"] = "stopped"
+        state["stopReason"] = f"review-action-stop:{stopped_pass}"
+    elif pass_count >= loops["maxPerPass"]:
+        state["status"] = "stopped"
+        state["currentStep"] = "stopped"
+        state["stopReason"] = f"max-correction-loops-reached:{current_pass}:{pass_count}/{loops['maxPerPass']}"
+    elif total >= loops["maxTotal"]:
+        state["status"] = "stopped"
+        state["currentStep"] = "stopped"
+        state["stopReason"] = f"max-total-correction-loops-reached:{total}/{loops['maxTotal']}"
+    else:
+        recompute(state)
+
+
+def status_payload(state: dict[str, Any]) -> dict[str, Any]:
+    entry = next_entry(state)
+    current_pass = str(state.get("currentPass") or "")
+    loops = state["loops"]
+    visible_scopes = {"setup", "final", "rig"}
+    if current_pass != "complete":
+        visible_scopes.add("pass")
+    can_suggest = ((ROUTED_LIFECYCLE_ENABLED or state.get("routeChild") is None)
+                   and state["status"] == "active" and entry is not None)
+    payload = {
+        "status": state["status"],
+        "currentStep": state["currentStep"],
+        "currentPass": current_pass,
+        "loop": {
+            "passCount": loops.get("perPass", {}).get(current_pass, 0),
+            "maxPerPass": loops["maxPerPass"],
+            "totalCount": loops["total"],
+            "maxTotal": loops["maxTotal"],
+        },
+        "nextCommand": _format_command(state, entry) if can_suggest else None,
+        "stopReason": state.get("stopReason") or None,
+        "pending": [
+            entry["id"]
+            for entry in state["checklist"]
+            if entry["scope"] in visible_scopes and entry["status"] == "pending"
+        ],
+    }
+    block = state.get("textured")
+    if state.get("profile") == TEXTURED_PROFILE and isinstance(block, dict):
+        payload["textured"] = {"generation": block["generation"], "maxGenerations": block["maxGenerations"],
+                               "accepted": block.get("accepted")}
+    return payload
