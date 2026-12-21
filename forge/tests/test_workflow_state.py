@@ -235,7 +235,7 @@ class WorkflowStateTest(unittest.TestCase):
         self.assertEqual(payload["status"], "active")
         self.assertIsNone(payload["stopReason"])
 
-    def test_latest_in_sequence_action_controls_stop_after_cursor_advance(self):
+    def test_later_continue_supersedes_stop_for_a_state_that_never_saw_the_stop(self):
         state = new_state("reference.png")
         set_current_pass(state, "blockout")
         history = [
@@ -248,6 +248,42 @@ class WorkflowStateTest(unittest.TestCase):
         payload = status_payload(state)
         self.assertEqual(payload["status"], "active")
         self.assertIsNone(payload["stopReason"])
+
+    def test_synced_stop_stays_stopped_even_if_later_continue_appended(self):
+        state = new_state("reference.png")
+        set_current_pass(state, "blockout")
+        history = [{"passId": "blockout", "action": "stop"}]
+        sync_from_spec(state, {"reviewHistory": history}, "blockout")
+        self.assertEqual(status_payload(state)["status"], "stopped")
+        history.append({"passId": "blockout", "action": "continue"})
+        sync_from_spec(state, {"reviewHistory": history}, "blockout")
+        payload = status_payload(state)
+        self.assertEqual(payload["status"], "stopped")
+        self.assertEqual(payload["stopReason"], "review-action-stop:blockout")
+
+    def test_refine_followed_by_out_of_sequence_stop_or_request_input_still_resets_pass(self):
+        for trailing in (
+            {"passId": "blockout", "action": "stop", "outOfSequence": True},
+            {"passId": "blockout", "action": "request-input"},
+        ):
+            with self.subTest(trailing=trailing):
+                state = new_state("reference.png")
+                set_current_pass(state, "blockout")
+                for entry in state["checklist"]:
+                    if entry["scope"] == "pass":
+                        entry["status"] = "completed"
+                history = [
+                    {"passId": "blockout", "action": "refine-spec"},
+                    trailing,
+                ]
+                sync_from_spec(state, {"reviewHistory": history}, "blockout")
+                payload = status_payload(state)
+                self.assertEqual(payload["status"], "active")
+                self.assertEqual(state["iterationAction"], "refine-spec")
+                self.assertEqual(payload["loop"]["passCount"], 1)
+                self.assertTrue(
+                    all(e["status"] == "pending" for e in state["checklist"] if e["scope"] == "pass")
+                )
 
     def test_next_cli_returns_stopped_for_stop_review(self):
         with tempfile.TemporaryDirectory() as directory:
