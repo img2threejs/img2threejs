@@ -11,7 +11,7 @@ import stat
 import tempfile
 import unicodedata
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Literal, NoReturn, TypeAlias, TypedDict
@@ -491,50 +491,52 @@ def _profile_cache_path(mapping: dict[str, JsonValue], path: Path) -> str:
     return configured
 
 
+def _read_profile_json(path: Path) -> JsonValue:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as error:
+        raise _profile_error(path, "unable to read UTF-8 profile") from error
+    try:
+        return json.loads(text)
+    except (ValueError, RecursionError) as error:  # Includes JSONDecodeError and parser limits.
+        raise _profile_error(path, "invalid JSON profile") from error
 
-def _installed_collection_profiles() -> list[tuple[Path, dict, str]]:
-    """Collections contributed by installed plugins, each with the root its paths resolve against.
 
-    Reads the harness registry rather than globbing the plugins directory, so a checkout left behind
-    by a removed plugin contributes nothing. Paths inside a contributed collection stay RELATIVE and
-    are resolved against that plugin's directory, which keeps the containment check in
-    _configured_project_path intact -- a contributed path still cannot escape its own root.
-    """
+def _has_profile_file(path: Path) -> bool:
+    try:
+        return path.is_file()
+    except OSError as error:
+        raise _profile_error(path, "unable to inspect profile file") from error
+
+
+def _installed_collection_profiles() -> Iterator[tuple[Path, dict[str, JsonValue], str]]:
+    """Discover only registered plugins. Their collection paths resolve against the plugin root."""
     home = Path(os.environ.get("IMG2_HOME") or Path.home() / ".img2")
     registry = home / "plugins.json"
-    if not registry.is_file():
-        return []
-    try:
-        rows = json.loads(registry.read_text(encoding="utf-8")).get("plugins") or []
-    except (OSError, json.JSONDecodeError):
-        return []
-    out: list[tuple[Path, dict, str]] = []
-    for row in rows:
-        plugin_id = (row or {}).get("id")
-        if not plugin_id:
-            continue
+    if not _has_profile_file(registry):
+        return
+    document = _mapping(_read_profile_json(registry), registry, "plugin registry")
+    rows = document.get("plugins")
+    if rows is None:
+        return
+    if type(rows) is not list:
+        raise _profile_error(registry, "plugins must be an array")
+    for index, row in enumerate(rows):
+        entry = _mapping(row, registry, f"plugins[{index}]")
+        plugin_id = _profile_string(entry, "id", registry)
+        if not plugin_id.strip() or plugin_id == ".." or Path(plugin_id).name != plugin_id or "\0" in plugin_id:
+            raise _profile_error(registry, f"plugins[{index}].id must name a single plugin directory")
         plugin_dir = home / "plugins" / plugin_id
         profile = plugin_dir / "spec_search_profile.json"
-        if not profile.is_file():
-            continue
-        try:
-            raw = json.loads(profile.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as error:
-            raise _profile_error(profile, "invalid JSON profile") from error
-        collections = raw.get("collections")
-        if isinstance(collections, dict):
-            out.append((profile, collections, str(plugin_dir)))
-    return out
+        if _has_profile_file(profile):
+            document = _mapping(_read_profile_json(profile), profile, "profile")
+            collections = _mapping(document.get("collections", {}), profile, "collections")
+            yield profile, collections, str(plugin_dir)
 
-def load_profiles(path: Path | None = None) -> dict[str, CollectionProfile]:
+
+def _load_profiles(path: Path | None, requested: str | None = None) -> dict[str, CollectionProfile]:
     profile_path = _DEFAULT_PROFILES_PATH if path is None else path
-    try:
-        raw: JsonValue = json.loads(profile_path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as error:
-        raise _profile_error(profile_path, "invalid JSON profile") from error
-    except (OSError, UnicodeError) as error:
-        raise _profile_error(profile_path, "unable to read UTF-8 profile") from error
-    root = _mapping(raw, profile_path, "profile")
+    root = _mapping(_read_profile_json(profile_path), profile_path, "profile")
     version = root.get("profile_schema_version")
     if type(version) is not int or version < 1:
         raise _profile_error(profile_path, "profile_schema_version must be a positive integer")
@@ -565,38 +567,39 @@ def load_profiles(path: Path | None = None) -> dict[str, CollectionProfile]:
         "k1": _profile_number(bm25_raw, "k1", profile_path),
         "b": _profile_number(bm25_raw, "b", profile_path),
     }
-    collections = dict(_mapping(root.get("collections"), profile_path, "collections"))
-    # A domain plugin contributes its evidence corpus the same way it contributes steps: the base
-    # pulls it. Without this a plugin's vocabulary sits on disk unread and a domain run silently
-    # searches only the generic corpus -- the quality loss is invisible, which is the worst kind.
-    plugin_roots: dict[str, str] = {}
-    for source, contributed, plugin_dir in _installed_collection_profiles():
-        for name, entry in contributed.items():
-            if name in collections:
-                raise _profile_error(source, f"collection {name!r} is already defined; refusing to override it")
-            collections[name] = entry
-            plugin_roots[name] = plugin_dir
+    collections = _mapping(root.get("collections"), profile_path, "collections")
+    plugin_origins: dict[str, tuple[Path, str]] = {}
+    if requested is not None and requested in collections:
+        # An explicitly configured profile is authoritative without discovering installed plugins.
+        collections = {requested: collections[requested]}
+    else:
+        for source, contributed, plugin_dir in _installed_collection_profiles():
+            for name, entry in contributed.items():
+                if name in collections:
+                    raise _profile_error(source, f"collection {name!r} is already defined; refusing to override it")
+                collections[name] = entry
+                plugin_origins[name] = source, plugin_dir
     parsed: dict[str, CollectionProfile] = {}
     for name in sorted(collections):
-        collection = _mapping(collections[name], profile_path, f"collections.{name}")
+        source, content_root = plugin_origins.get(name, (profile_path, ""))
+        collection = _mapping(collections[name], source, f"collections.{name}")
         term_aliases_raw = collection.get("term_aliases", {})
-        term_aliases_mapping = _mapping(term_aliases_raw, profile_path, f"collections.{name}.term_aliases")
+        term_aliases_mapping = _mapping(term_aliases_raw, source, f"collections.{name}.term_aliases")
         term_aliases = {
-            term: _profile_string_list(term_aliases_mapping, term, profile_path)
+            term: _profile_string_list(term_aliases_mapping, term, source)
             for term in sorted(term_aliases_mapping)
         }
         parsed[name] = {
-            # Base collections live in the project; a plugin's collection overrides this below.
-            "content_root": "",
-            "source_roots": _profile_string_list(collection, "source_roots", profile_path),
+            "content_root": content_root,
+            "source_roots": _profile_string_list(collection, "source_roots", source),
             "optional_source_roots": _profile_string_list(
                 collection,
                 "optional_source_roots",
-                profile_path,
+                source,
             ),
-            "distilled_records": _profile_string_list(collection, "distilled_records", profile_path),
-            "documentation": _profile_string(collection, "documentation", profile_path),
-            "cache": _profile_cache_path(collection, profile_path),
+            "distilled_records": _profile_string_list(collection, "distilled_records", source),
+            "documentation": _profile_string(collection, "documentation", source),
+            "cache": _profile_cache_path(collection, source),
             "encoding": _profile_string(defaults, "encoding", profile_path),
             "languages": _profile_string_list(defaults, "languages", profile_path),
             "source_extensions": _profile_string_list(defaults, "source_extensions", profile_path),
@@ -605,13 +608,17 @@ def load_profiles(path: Path | None = None) -> dict[str, CollectionProfile]:
             "bm25": bm25,
             "term_aliases": term_aliases,
         }
-        if name in plugin_roots:
-            parsed[name]["content_root"] = plugin_roots[name]
     return parsed
 
 
+def load_profiles(path: Path | None = None) -> dict[str, CollectionProfile]:
+    """Load and validate the combined configured and plugin collection catalog."""
+    return _load_profiles(path)
+
+
 def load_profile(collection: str, path: Path | None = None) -> CollectionProfile:
-    profiles = load_profiles(path)
+    """Load a configured collection independently; discover plugins only for other names."""
+    profiles = _load_profiles(path, requested=collection)
     if collection not in profiles:
         raise UnknownCollectionError(collection=collection)
     return profiles[collection]
