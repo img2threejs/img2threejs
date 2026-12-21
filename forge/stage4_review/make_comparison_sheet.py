@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import shutil
 import struct
 import subprocess
@@ -18,8 +19,11 @@ import tempfile
 import zlib
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+FORGE = Path(__file__).resolve().parent.parent
+sys.path[:0] = [str(FORGE / "_shared"), str(FORGE)]
 from jpeg import UnsupportedJpeg, decode_jpeg, is_jpeg  # noqa: E402
+from stage0_route.images import _jpeg_header, prepare_reference  # noqa: E402
+from stage0_route.storage import RouteError  # noqa: E402
 
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
@@ -134,6 +138,15 @@ def load_image(path: Path) -> tuple[int, int, list[tuple[int, int, int, int]]]:
         jpeg_bytes = path.read_bytes()
         if is_jpeg(jpeg_bytes):
             try:
+                if b"Exif\0\0" in jpeg_bytes:
+                    try:
+                        _, orientation = _jpeg_header(jpeg_bytes)
+                        if orientation != 1:
+                            (width, height, _, upright), _ = prepare_reference(jpeg_bytes)
+                            return width, height, list(zip(upright[0::4], upright[1::4], upright[2::4], upright[3::4]))
+                    except RouteError:
+                        # Keep the existing decoder fallback for JPEGs outside the route's stricter contract.
+                        pass
                 return decode_jpeg(jpeg_bytes)[:3]
             except UnsupportedJpeg:
                 pass
@@ -205,6 +218,50 @@ def sample_area(
     return round(red / opacity), round(green / opacity), round(blue / opacity), round(opacity / area)
 
 
+def grid_samples(source_size: int, scaled_size: int) -> list[list[list[int]]]:
+    scale = source_size / scaled_size
+    count = min(3, math.ceil(scale))
+    # Vary the phase along the other axis so a long, thin line cannot fall between every grid sample.
+    phases = math.ceil(scale / count)
+    return [
+        [[int((i + (j + (phase + 0.5) / phases) / count) * scale) for j in range(count)]
+         for i in range(scaled_size)]
+        for phase in range(phases)
+    ]
+
+
+def opaque_grid_rows(pixels, width, height, scaled_w, scaled_h):
+    horizontal = grid_samples(width, scaled_w)
+    vertical = grid_samples(height, scaled_h)
+    for y in range(scaled_h):
+        spans = horizontal[y % len(horizontal)]
+        row = []
+        for x, columns in enumerate(spans):
+            red = green = blue = 0
+            rows = vertical[x % len(vertical)][y]
+            for source_y in rows:
+                start = source_y * width
+                for source_x in columns:
+                    r, g, b, _ = pixels[start + source_x]
+                    red += r
+                    green += g
+                    blue += b
+            count = len(rows) * len(columns)
+            row.append((round(red / count), round(green / count), round(blue / count)))
+        yield row
+
+
+def area_rows(pixels, width, height, scaled_w, scaled_h, offset_x, offset_y):
+    source_columns = axis_samples(width, scaled_w)
+    source_rows = axis_samples(height, scaled_h)
+    area = sum(weight for _, weight in source_columns[0]) * sum(weight for _, weight in source_rows[0])
+    for target_y, rows in enumerate(source_rows, start=offset_y):
+        yield (
+            composite_over_checker(sample_area(pixels, width, columns, rows, area), target_x, target_y)
+            for target_x, columns in enumerate(source_columns, start=offset_x)
+        )
+
+
 def resize_contain(
     width: int,
     height: int,
@@ -221,17 +278,21 @@ def resize_contain(
     offset_y = (target_h - scaled_h) // 2
     # Flat grey bars keep the image bounds visible when the source itself is transparent.
     bar = (230, 230, 230)
-    source_columns = axis_samples(width, scaled_w)
-    source_rows = axis_samples(height, scaled_h)
-    area = sum(weight for _, weight in source_columns[0]) * sum(weight for _, weight in source_rows[0])
+    # shortcut: a phased 3x3 grid can miss isolated opaque detail on heavy downscales;
+    # use the full box for transparency or when the output is too thin to cycle through phases.
+    if ((width > 3 * scaled_w or height > 3 * scaled_h)
+            and width <= 3 * scaled_w * scaled_h and height <= 3 * scaled_h * scaled_w
+            and all(pixel[3] == 255 for pixel in pixels)):
+        fitted_rows = opaque_grid_rows(pixels, width, height, scaled_w, scaled_h)
+    else:
+        fitted_rows = area_rows(pixels, width, height, scaled_w, scaled_h, offset_x, offset_y)
     output = [bar] * (offset_y * target_w)
-    for target_y, rows in enumerate(source_rows, start=offset_y):
-        output.extend([bar] * offset_x)
-        output.extend(
-            composite_over_checker(sample_area(pixels, width, columns, rows, area), target_x, target_y)
-            for target_x, columns in enumerate(source_columns, start=offset_x)
-        )
-        output.extend([bar] * (target_w - scaled_w - offset_x))
+    left_bar = [bar] * offset_x
+    right_bar = [bar] * (target_w - scaled_w - offset_x)
+    for row in fitted_rows:
+        output.extend(left_bar)
+        output.extend(row)
+        output.extend(right_bar)
     output.extend([bar] * ((target_h - scaled_h - offset_y) * target_w))
     return output
 

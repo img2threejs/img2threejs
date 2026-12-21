@@ -7,8 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-- Fit reference and render images inside comparison-sheet panels without cropping, preserving their full framing.
-
 ### 2.5.0 — Editable procedural details
 
 - Add the single-image procedural entry: `SKILL.md` routes an editable, procedural or code request
@@ -55,6 +53,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   workflow script (`forge/preflight.py`, `forge/state.py`, `forge/next.py`). The no-augmentation
   generic authoring behavior above is from #210; the detail guide's missing-augmentation workaround
   applies only to release 2.0.1.
+
+### Fixed
+
+- Fit reference and render images inside comparison-sheet panels without cropping, preserving their full framing.
 
 ### Earlier changes
 

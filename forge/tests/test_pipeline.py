@@ -674,6 +674,20 @@ class PipelineTest(unittest.TestCase):
         for y in (115, 116):
             self.assertEqual(pixels[y * sheet_width + 24 + 64], (254, 16, 16, 255))
 
+    def test_comparison_sheet_capped_grid_keeps_long_one_pixel_lines(self):
+        script = "stage4_review/make_comparison_sheet.py"
+        resize = runpy.run_path(str(SCRIPTS / script))["resize_contain"]
+        width, height = 4000, 40
+        ink = (255, 0, 0, 255)
+        row = [(0, 0, 0, 255)] * width
+        columns = [0, 61, 117, 194, 250, width - 1]
+        for x in columns:
+            row[x] = ink
+        panel = resize(width, height, row * height, 720, 128)
+        for x in columns:
+            with self.subTest(source_column=x):
+                self.assertTrue(any(rgb[0] > 0 for rgb in panel[x * 720 // width::720]))
+
     def test_append_review_gate_and_record(self):
         run("stage2_spec/new_sculpt_spec.py", "Oak", "--out", self.spec)
         # GATE: continue on a visual pass WITHOUT screenshot evidence must be refused.
