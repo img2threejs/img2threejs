@@ -11,7 +11,7 @@ import stat
 import tempfile
 import unicodedata
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Literal, NoReturn, TypeAlias, TypedDict
@@ -50,6 +50,11 @@ class Bm25Settings(TypedDict):
 
 
 class CollectionProfile(TypedDict):
+    # Root that this collection's relative paths resolve against. Empty means the project root, which
+    # is every base collection. A collection contributed by an installed plugin sets it to that
+    # plugin's directory, so the containment check below applies unchanged -- just to a second root
+    # the harness registry vouched for, instead of an arbitrary absolute path in a config file.
+    content_root: str
     source_roots: list[str]
     optional_source_roots: list[str]
     distilled_records: list[str]
@@ -486,15 +491,52 @@ def _profile_cache_path(mapping: dict[str, JsonValue], path: Path) -> str:
     return configured
 
 
-def load_profiles(path: Path | None = None) -> dict[str, CollectionProfile]:
-    profile_path = _DEFAULT_PROFILES_PATH if path is None else path
+def _read_profile_json(path: Path) -> JsonValue:
     try:
-        raw: JsonValue = json.loads(profile_path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as error:
-        raise _profile_error(profile_path, "invalid JSON profile") from error
+        text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeError) as error:
-        raise _profile_error(profile_path, "unable to read UTF-8 profile") from error
-    root = _mapping(raw, profile_path, "profile")
+        raise _profile_error(path, "unable to read UTF-8 profile") from error
+    try:
+        return json.loads(text)
+    except (ValueError, RecursionError) as error:  # Includes JSONDecodeError and parser limits.
+        raise _profile_error(path, "invalid JSON profile") from error
+
+
+def _has_profile_file(path: Path) -> bool:
+    try:
+        return path.is_file()
+    except OSError as error:
+        raise _profile_error(path, "unable to inspect profile file") from error
+
+
+def _installed_collection_profiles() -> Iterator[tuple[Path, dict[str, JsonValue], str]]:
+    """Discover only registered plugins. Their collection paths resolve against the plugin root."""
+    home = Path(os.environ.get("IMG2_HOME") or Path.home() / ".img2")
+    registry = home / "plugins.json"
+    if not _has_profile_file(registry):
+        return
+    document = _mapping(_read_profile_json(registry), registry, "plugin registry")
+    rows = document.get("plugins")
+    if rows is None:
+        return
+    if type(rows) is not list:
+        raise _profile_error(registry, "plugins must be an array")
+    for index, row in enumerate(rows):
+        entry = _mapping(row, registry, f"plugins[{index}]")
+        plugin_id = _profile_string(entry, "id", registry)
+        if not plugin_id.strip() or plugin_id == ".." or Path(plugin_id).name != plugin_id or "\0" in plugin_id:
+            raise _profile_error(registry, f"plugins[{index}].id must name a single plugin directory")
+        plugin_dir = home / "plugins" / plugin_id
+        profile = plugin_dir / "spec_search_profile.json"
+        if _has_profile_file(profile):
+            document = _mapping(_read_profile_json(profile), profile, "profile")
+            collections = _mapping(document.get("collections", {}), profile, "collections")
+            yield profile, collections, str(plugin_dir)
+
+
+def _load_profiles(path: Path | None, requested: str | None = None) -> dict[str, CollectionProfile]:
+    profile_path = _DEFAULT_PROFILES_PATH if path is None else path
+    root = _mapping(_read_profile_json(profile_path), profile_path, "profile")
     version = root.get("profile_schema_version")
     if type(version) is not int or version < 1:
         raise _profile_error(profile_path, "profile_schema_version must be a positive integer")
@@ -526,25 +568,38 @@ def load_profiles(path: Path | None = None) -> dict[str, CollectionProfile]:
         "b": _profile_number(bm25_raw, "b", profile_path),
     }
     collections = _mapping(root.get("collections"), profile_path, "collections")
+    plugin_origins: dict[str, tuple[Path, str]] = {}
+    if requested is not None and requested in collections:
+        # An explicitly configured profile is authoritative without discovering installed plugins.
+        collections = {requested: collections[requested]}
+    else:
+        for source, contributed, plugin_dir in _installed_collection_profiles():
+            for name, entry in contributed.items():
+                if name in collections:
+                    raise _profile_error(source, f"collection {name!r} is already defined; refusing to override it")
+                collections[name] = entry
+                plugin_origins[name] = source, plugin_dir
     parsed: dict[str, CollectionProfile] = {}
     for name in sorted(collections):
-        collection = _mapping(collections[name], profile_path, f"collections.{name}")
+        source, content_root = plugin_origins.get(name, (profile_path, ""))
+        collection = _mapping(collections[name], source, f"collections.{name}")
         term_aliases_raw = collection.get("term_aliases", {})
-        term_aliases_mapping = _mapping(term_aliases_raw, profile_path, f"collections.{name}.term_aliases")
+        term_aliases_mapping = _mapping(term_aliases_raw, source, f"collections.{name}.term_aliases")
         term_aliases = {
-            term: _profile_string_list(term_aliases_mapping, term, profile_path)
+            term: _profile_string_list(term_aliases_mapping, term, source)
             for term in sorted(term_aliases_mapping)
         }
         parsed[name] = {
-            "source_roots": _profile_string_list(collection, "source_roots", profile_path),
+            "content_root": content_root,
+            "source_roots": _profile_string_list(collection, "source_roots", source),
             "optional_source_roots": _profile_string_list(
                 collection,
                 "optional_source_roots",
-                profile_path,
+                source,
             ),
-            "distilled_records": _profile_string_list(collection, "distilled_records", profile_path),
-            "documentation": _profile_string(collection, "documentation", profile_path),
-            "cache": _profile_cache_path(collection, profile_path),
+            "distilled_records": _profile_string_list(collection, "distilled_records", source),
+            "documentation": _profile_string(collection, "documentation", source),
+            "cache": _profile_cache_path(collection, source),
             "encoding": _profile_string(defaults, "encoding", profile_path),
             "languages": _profile_string_list(defaults, "languages", profile_path),
             "source_extensions": _profile_string_list(defaults, "source_extensions", profile_path),
@@ -556,8 +611,14 @@ def load_profiles(path: Path | None = None) -> dict[str, CollectionProfile]:
     return parsed
 
 
+def load_profiles(path: Path | None = None) -> dict[str, CollectionProfile]:
+    """Load and validate the combined configured and plugin collection catalog."""
+    return _load_profiles(path)
+
+
 def load_profile(collection: str, path: Path | None = None) -> CollectionProfile:
-    profiles = load_profiles(path)
+    """Load a configured collection independently; discover plugins only for other names."""
+    profiles = _load_profiles(path, requested=collection)
     if collection not in profiles:
         raise UnknownCollectionError(collection=collection)
     return profiles[collection]
@@ -1198,6 +1259,18 @@ def _hidden_source(relative: Path) -> bool:
     return any(part.startswith(".") or part == "__pycache__" for part in relative.parts)
 
 
+
+def _content_root(request: IndexRequest) -> Path:
+    """Root that this collection's relative paths resolve against.
+
+    Test the string, not the Path. `Path("")` is `PosixPath(".")`, which is truthy, so an
+    or-fallback on the Path silently resolves every base collection against the current working
+    directory instead of the project root -- and the symptom surfaces two steps away, as a source
+    file "not found" in a fixture that is plainly there.
+    """
+    configured = request.profile.get("content_root")
+    return Path(configured) if configured else request.project_root
+
 def _configured_project_path(
     request: IndexRequest,
     configured: str,
@@ -1206,10 +1279,11 @@ def _configured_project_path(
     if relative.is_absolute() or ".." in relative.parts:
         raise SourceIngestionError(
             path=relative,
-            reason="configured source path must be relative and stay within project_root",
+            reason="configured source path must be relative and stay within its content root",
         )
-    candidate = request.project_root / relative
-    current = request.project_root
+    root = _content_root(request)
+    candidate = root / relative
+    current = root
     for part in relative.parts:
         current /= part
         try:
@@ -1244,7 +1318,7 @@ def _configured_sources(request: IndexRequest) -> list[ConfiguredSource]:
         for path in _source_tree_files(root, optional=optional):
             if path.suffix.casefold() not in allowed:
                 continue
-            source_path = path.relative_to(request.project_root)
+            source_path = path.relative_to(_content_root(request))
             source_key = source_path.as_posix()
             sources[source_key] = ConfiguredSource(
                 path=path,
@@ -1264,7 +1338,7 @@ def _configured_sources(request: IndexRequest) -> list[ConfiguredSource]:
             raise SourceIngestionError(path=path, reason="symbolic links are not allowed")
         if not stat.S_ISREG(record_mode):
             raise SourceIngestionError(path=path, reason="configured distilled record source is not a file")
-        source_path = path.relative_to(request.project_root)
+        source_path = path.relative_to(_content_root(request))
         source_key = source_path.as_posix()
         sources[source_key] = ConfiguredSource(
             path=path,

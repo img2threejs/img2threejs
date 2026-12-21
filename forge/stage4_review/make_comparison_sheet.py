@@ -18,6 +18,9 @@ import tempfile
 import zlib
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+from jpeg import UnsupportedJpeg, decode_jpeg, is_jpeg  # noqa: E402
+
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
@@ -128,6 +131,12 @@ def load_image(path: Path) -> tuple[int, int, list[tuple[int, int, int, int]]]:
     try:
         return read_png(path)
     except Exception as direct_error:
+        jpeg_bytes = path.read_bytes()
+        if is_jpeg(jpeg_bytes):
+            try:
+                return decode_jpeg(jpeg_bytes)[:3]
+            except UnsupportedJpeg:
+                pass
         sips = shutil.which("sips")
         if not sips:
             raise ValueError(f"could not decode {path.name} as PNG and sips is unavailable: {direct_error}") from direct_error
@@ -146,6 +155,8 @@ def load_image(path: Path) -> tuple[int, int, list[tuple[int, int, int, int]]]:
 
 def composite_over_checker(pixel: tuple[int, int, int, int], x: int, y: int) -> tuple[int, int, int]:
     red, green, blue, alpha = pixel
+    if alpha == 255:
+        return red, green, blue
     background = 238 if ((x // 12 + y // 12) % 2 == 0) else 210
     mix = alpha / 255.0
     return (
@@ -153,6 +164,14 @@ def composite_over_checker(pixel: tuple[int, int, int, int], x: int, y: int) -> 
         round(green * mix + background * (1 - mix)),
         round(blue * mix + background * (1 - mix)),
     )
+
+
+def sample_indices(source_size: int, scaled_size: int) -> list[int]:
+    if scaled_size >= source_size or scaled_size == 1:
+        # Pixel centers keep the outer cells the same width as the interior on integer upscales.
+        return [int((i + 0.5) * source_size / scaled_size) for i in range(scaled_size)]
+    # Keep both ends on downscales even when a source endpoint is only one pixel wide.
+    return [round(i * (source_size - 1) / (scaled_size - 1)) for i in range(scaled_size)]
 
 
 def resize_contain(
@@ -163,25 +182,24 @@ def resize_contain(
     target_h: int,
 ) -> list[tuple[int, int, int]]:
     """Fit the full silhouette inside the panel without cropping acceptance evidence."""
+    # Keep the contain-fit rounding and centering consistent with forge/textured/sheet.py:fit_box.
     scale = min(target_w / width, target_h / height)
     scaled_w = max(1, round(width * scale))
     scaled_h = max(1, round(height * scale))
     offset_x = (target_w - scaled_w) // 2
     offset_y = (target_h - scaled_h) // 2
-    output = [
-        ((238, 238, 238) if ((x // 12 + y // 12) % 2 == 0) else (210, 210, 210))
-        for y in range(target_h)
-        for x in range(target_w)
-    ]
-    for y in range(scaled_h):
-        source_y = 0 if scaled_h == 1 else round(y * (height - 1) / (scaled_h - 1))
-        target_y = y + offset_y
-        for x in range(scaled_w):
-            source_x = 0 if scaled_w == 1 else round(x * (width - 1) / (scaled_w - 1))
-            target_x = x + offset_x
-            output[target_y * target_w + target_x] = composite_over_checker(
-                pixels[source_y * width + source_x], target_x, target_y
-            )
+    # Flat grey bars keep the image bounds visible when the source itself is transparent.
+    bar = (230, 230, 230)
+    source_columns = sample_indices(width, scaled_w)
+    output = [bar] * (offset_y * target_w)
+    for target_y, source_y in enumerate(sample_indices(height, scaled_h), start=offset_y):
+        output.extend([bar] * offset_x)
+        output.extend(
+            composite_over_checker(pixels[source_y * width + source_x], target_x, target_y)
+            for target_x, source_x in enumerate(source_columns, start=offset_x)
+        )
+        output.extend([bar] * (target_w - scaled_w - offset_x))
+    output.extend([bar] * ((target_h - scaled_h - offset_y) * target_w))
     return output
 
 
@@ -221,6 +239,10 @@ def blit(
                 canvas[target_y * width + target_x] = image[y * image_w + x]
 
 
+# WHOLE-IMAGE ONLY. This composites the full reference beside the full render, at which scale a
+# few-pixel tear is invisible to a human reviewer and to a VLM alike -- so a sheet that "looks right"
+# is not evidence about small features. Feature crops belong here eventually; until then treat this
+# as a macro-tier artifact. See grimoire/review/divine_eye_microscope.md.
 def create_sheet(
     reference: Path,
     render: Path,
@@ -239,8 +261,6 @@ def create_sheet(
     canvas = [(246, 242, 236)] * (canvas_w * canvas_h)
     fill_rect(canvas, canvas_w, gutter, gutter, panel_w, header_h, (40, 45, 48))
     fill_rect(canvas, canvas_w, gutter * 2 + panel_w, gutter, panel_w, header_h, (40, 45, 48))
-    fill_rect(canvas, canvas_w, gutter, gutter + header_h, panel_w, panel_h, (230, 230, 230))
-    fill_rect(canvas, canvas_w, gutter * 2 + panel_w, gutter + header_h, panel_w, panel_h, (230, 230, 230))
     ref_panel = resize_contain(ref_w, ref_h, ref_pixels, panel_w, panel_h)
     ren_panel = resize_contain(ren_w, ren_h, ren_pixels, panel_w, panel_h)
     blit(canvas, canvas_w, ref_panel, panel_w, gutter, gutter + header_h)

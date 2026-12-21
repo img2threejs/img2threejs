@@ -12,6 +12,7 @@ from typing import Final, TypedDict
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(PROJECT_ROOT))
 
+from forge._shared.domains import DomainRegistryError, domain_profile  # noqa: E402
 from forge._shared.spec_search import (  # noqa: E402
     CacheReadError,
     CacheValidationError,
@@ -29,6 +30,9 @@ from forge._shared.spec_search import (  # noqa: E402
     load_or_build_index,
     load_profile,
     serialize_search_results,
+)
+from forge._shared.pipeline_routing import (  # noqa: E402
+    resolve_pipeline_routing,
 )
 from forge.stage2_spec.new_sculpt_spec import (  # noqa: E402
     make_pre_spec_assessment,
@@ -83,18 +87,10 @@ DETAIL_MINIMUMS = {
 # wear layer, hardware, stitching/fasteners) than a generic object at the same structural
 # complexity tier -- so --cs2 defaults to the ultra-complex tier (targetMinDetails 16), and the
 # detail-count floor never drops below this even if --complexity is explicitly set lower.
+CS2_DOMAIN_ID = "cs2"
 CS2_DETAIL_MINIMUM = 9
 
 # Lightweight keyword heuristic, not exhaustive: catches the common phrasing ("CS2 skin",
-# "AK-47 | Redline", "Karambit Doppler") so --cs2 doesn't have to be typed by hand for the
-# obvious case. A miss here just means the agent (or the user) sets --cs2 explicitly --
-# vision/prompt-based detection beyond this heuristic is inherently the agent's judgment call.
-CS2_INTENT_KEYWORDS = (
-    "cs2", "csgo", "counter-strike", "counter strike", "weapon skin", "knife skin", "glove skin",
-    "doppler", "gamma doppler", "marble fade", "case hardened", "fade",
-    "karambit", "butterfly knife", "bayonet", "gut knife", "falchion", "bowie knife",
-    "classic knife",
-)
 
 DEFAULT_SPEC_SEARCH_LIMIT: Final = 3
 DEFAULT_SPEC_SEARCH_SNIPPET_CHARS: Final = 250
@@ -119,22 +115,37 @@ class PreSpecPayloadRequired(TypedDict):
     preSpecAssessment: dict[str, JsonValue]
     qualityContract: dict[str, JsonValue]
     authoringInstruction: str
-
-
 class PreSpecPayload(PreSpecPayloadRequired, total=False):
     localSpecSearch: LocalSpecSearchPayload
 
 
-def detect_cs2_intent(target_name: str) -> bool:
-    lowered = target_name.lower()
-    return " | " in target_name or any(keyword in lowered for keyword in CS2_INTENT_KEYWORDS)
+
+class BlankSelectorError(ValueError):
+    """An explicitly supplied selector names nothing; it is never read as omitted."""
 
 
-def select_spec_collection(target_name: str, requested_collection: str | None) -> str:
-    """Choose the local specification collection for a pipeline target."""
-    if requested_collection:
+def select_spec_collection(requested_collection: str | None, domain: str | None = None) -> str:
+    """Choose the local evidence collection for a run.
+
+    An explicit request wins. Otherwise a resolved domain's own collection is used if it declares
+    one, and the generic corpus if it does not. An unresolved domain is an error, not a generic
+    assessment, and so is an explicit selector that is blank: only an omitted one (None) falls back.
+    Never chosen from the target's name -- name similarity is not evidence
+    (PLUGIN_CONTRACT.md section 13).
+    """
+    if requested_collection is not None:
+        if not requested_collection.strip():
+            raise BlankSelectorError("--collection is blank; name a spec-search collection, "
+                                     "or omit --collection to use the domain's collection")
         return requested_collection
-    return "cs2" if detect_cs2_intent(target_name) else "core_3d"
+    if domain is not None and not domain.strip():
+        raise BlankSelectorError("--domain is blank; pass the domain ID shown by next, "
+                                 "or generic for a generic run")
+    if domain:
+        profile = domain_profile(domain)
+        if profile and profile.get("specCollection"):
+            return str(profile["specCollection"])
+    return "core_3d"
 
 
 def search_local_specs(
@@ -171,12 +182,12 @@ def make_payload(
     complexity: str,
     is_cs2: bool = False,
     manifest: dict | None = None,
+    is_character: bool = False,
 ) -> PreSpecPayload:
     assessment = make_pre_spec_assessment(target_name)
     contract = make_quality_contract()
-    is_cs2 = is_cs2 or detect_cs2_intent(target_name)
     if is_cs2:
-        assessment["objectClass"]["cs2"] = True
+        assessment["objectClass"]["domain"] = CS2_DOMAIN_ID
     assessment["sourceImage"] = image or ""
     assessment["complexity"]["tier"] = complexity
     assessment["specDepthDecision"]["requiredDepth"] = complexity
@@ -203,6 +214,34 @@ def make_payload(
         ),
     }
     if manifest is not None:
+        existing_routing = manifest.get("pipelineRouting")
+        if isinstance(existing_routing, dict):
+            routing = resolve_pipeline_routing(
+                classification=existing_routing.get("classification")
+            )
+        else:
+            routing = resolve_pipeline_routing(legacy_cs2=True)
+    elif is_character and is_cs2:
+        routing = resolve_pipeline_routing(
+            explicit_track="character-v1.5",
+            classification={
+                "kind": "weapon",
+                "confidence": 1.0,
+                "evidenceRefs": ["pipeline-routing:explicit:weapon-v1.4"],
+                "provider": "pipeline-routing-cli",
+                "version": "1",
+            },
+        )
+    elif is_character:
+        routing = resolve_pipeline_routing(explicit_track="character-v1.5")
+    elif is_cs2:
+        routing = resolve_pipeline_routing(explicit_track="weapon-v1.4")
+    else:
+        routing = None
+    if routing is not None:
+        payload["pipelineRouting"] = routing
+        payload["preSpecAssessment"]["pipelineRouting"] = routing
+    if manifest is not None:
         intake = {
             "schemaVersion": manifest.get("schemaVersion"),
             "itemFamily": manifest.get("itemFamily"),
@@ -220,6 +259,14 @@ def make_payload(
         payload["preSpecAssessment"]["objectClass"]["route"] = manifest.get("route")
         payload["preSpecAssessment"]["objectClass"]["exactnessTier"] = manifest.get("exactnessTier")
     return payload
+
+
+class _LiteralDomain(argparse.Action):
+    """Store --domain as given. Some argparse releases strip the bound literal of `--domain=--` to an
+    empty list, the one way a single-value option yields []; only that is restored to `--`."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        setattr(namespace, self.dest, "--" if values == [] else values)
 
 
 def main(argv: list[str]) -> int:
@@ -242,9 +289,18 @@ def main(argv: list[str]) -> int:
              f"never below the {CS2_DETAIL_MINIMUM} floor even if --complexity is set lower.",
     )
     parser.add_argument("--manifest", type=Path, help="CS2 intake manifest")
+    parser.add_argument("--character", action="store_true", help="Use the character-v1.5 authoring track")
     parser.add_argument(
         "--collection",
-        help="Spec-search collection; defaults to cs2 for CS2 targets and core_3d otherwise.",
+        help="Override the spec-search collection. By default, use the selected domain's collection "
+             "if declared, or core_3d for a generic run or a domain with no collection. "
+             "Never chosen from the target's name.",
+    )
+    parser.add_argument(
+        "--domain",
+        default=None,
+        action=_LiteralDomain,
+        help="Selected domain ID; it must resolve unless --collection is supplied.",
     )
     parser.add_argument(
         "--spec-query",
@@ -259,7 +315,7 @@ def main(argv: list[str]) -> int:
     )
     args = parser.parse_args(argv)
 
-    is_cs2 = args.cs2 or detect_cs2_intent(args.target_name)
+    is_cs2 = args.cs2
     complexity = args.complexity or ("ultra-complex" if is_cs2 else "moderate")
     manifest = None
     if args.manifest:
@@ -269,8 +325,21 @@ def main(argv: list[str]) -> int:
         if manifest.get("state") not in {"proceed", "fallback"}:
             parser.error(f"CS2 intake is not ready for assessment: {manifest.get('state', 'unknown')}")
         is_cs2 = True
-    payload_object = make_payload(args.target_name, args.image, complexity, is_cs2, manifest)
-    collection = select_spec_collection(args.target_name, args.collection)
+    payload_object = make_payload(
+        args.target_name,
+        args.image,
+        complexity,
+        is_cs2,
+        manifest,
+        args.character,
+    )
+    try:
+        collection = select_spec_collection(args.collection, args.domain)
+    except BlankSelectorError as error:
+        parser.error(str(error))
+    except DomainRegistryError as error:
+        parser.error(f"cannot resolve assessment domain {args.domain!r}; "
+                     f"restore its registration or declaration before retrying: {error}")
     try:
         payload_object["localSpecSearch"] = search_local_specs(
             args.target_name,

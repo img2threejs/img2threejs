@@ -1,0 +1,47 @@
+{
+  "name": "img2threejs",
+  "version": "0.3.0",
+  "description": "Install and update the img2threejs skill into agent hosts (Hermes, Claude Code, Codex, OpenCode).",
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "img2threejs": "bin/img2threejs.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node --test bin/img2threejs.mjs-test.mjs",
+    "test:mesh-export": "node --test tests/mesh-export.test.mjs",
+    "package:check": "npm pack --dry-run"
+  },
+  "files": [
+    "bin/img2threejs.mjs",
+    "runtime/scripts/export_mesh_geometry.mjs",
+    "runtime/scripts/export_mesh_buffers.mjs",
+    "runtime/scripts/mesh_export.mjs"
+  ],
+  "devDependencies": {
+    "playwright-core": "1.57.0",
+    "three": "0.186.1"
+  },
+  "keywords": [
+    "img2threejs",
+    "threejs",
+    "image-to-3d",
+    "skill",
+    "ai-agent"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/img2threejs/img2threejs.git"
+  },
+  "bugs": {
+    "url": "https://github.com/img2threejs/img2threejs/issues"
+  },
+  "homepage": "https://github.com/img2threejs/img2threejs#readme"
+}

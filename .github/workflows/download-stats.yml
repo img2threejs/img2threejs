@@ -1,0 +1,73 @@
+name: download-stats
+# Records npm downloads, git clones/views and release asset downloads once a day, so all-time
+# totals survive GitHub's 14-day traffic window. Data lives on the `download-stats` branch
+# (daily.csv, summary.json, shields.io badge files), never on main.
+#
+# Clones and views need the STATS_TOKEN secret: a fine-grained token for this repository with
+# "Administration: Read-only". Without it the run still records npm, stars, forks and assets.
+
+on:
+  schedule:
+    - cron: '23 2 * * *'   # 09:23 in Asia/Ho_Chi_Minh, after npm publishes the previous day
+  workflow_dispatch:
+
+permissions:
+  contents: write   # push to the download-stats branch only
+
+concurrency:
+  group: download-stats
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    if: github.repository == 'img2threejs/img2threejs'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      DATA_BRANCH: download-stats
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: src
+          persist-credentials: false
+
+      - name: Check out the data branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if git ls-remote --exit-code --heads "$remote" "$DATA_BRANCH" >/dev/null; then
+            git clone --quiet --depth 1 --branch "$DATA_BRANCH" "$remote" data
+          else
+            git init --quiet -b "$DATA_BRANCH" data
+            git -C data remote add origin "$remote"
+            cp src/scripts/stats/DATA_BRANCH_README.md data/README.md
+          fi
+
+      - name: Collect
+        env:
+          STATS_TOKEN: ${{ secrets.STATS_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 src/scripts/stats/download_stats.py --out data
+
+      - name: Commit
+        working-directory: data
+        run: |
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No change"
+            exit 0
+          fi
+          git -c user.name='github-actions[bot]' \
+              -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit --quiet -m "stats: $(date -u +%F)"
+          git push --quiet origin "HEAD:$DATA_BRANCH"
+
+      - name: Summary
+        run: |
+          {
+            echo '### img2threejs downloads'
+            echo '```json'
+            cat data/summary.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
