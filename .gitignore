@@ -19,7 +19,7 @@ docs/PLAN_*.md
 .omc/
 .omo/
 
-# npm / Node — kept out of the repo. The tarball ships only bin/img2threejs.mjs.
+# npm / Node — local dependencies and generated manifests stay out of the repo.
 node_modules/
 package-lock.json
 npm-debug.log*
@@ -45,7 +45,12 @@ assets/*
 # Sponsor brand marks are referenced by the README, so they ship too.
 !assets/sponsors/
 openspec/
-runtime/
+/runtime/*
+!/runtime/scripts/
+/runtime/scripts/*
+!/runtime/scripts/export_mesh_geometry.mjs
+!/runtime/scripts/export_mesh_buffers.mjs
+!/runtime/scripts/mesh_export.mjs
 
 # Run-time capture output: review renders, focus shots, comparison sheets.
 # These are produced by every capture and gate run, are large, and are never inputs to a build.

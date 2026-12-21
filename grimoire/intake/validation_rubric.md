@@ -2,6 +2,16 @@
 
 Use this reference when the suitability decision is unclear.
 
+For the [standalone one-image lane](../../SKILL.md#single-image-procedural-entry), assess only the
+supplied original: no catalogue lookup, no product-specific sources and no additional images.
+The additional-reference and catalogue instructions below do not apply in this lane. Record
+unsupported details as unknown; stop only the step that needs missing essential evidence. The
+catalogue rule still applies to the domain routes it serves.
+
+[Measure-only](procedural_decisions.md#measure-only-private-image) takes precedence before any
+image access or script. Use only explicitly approved local measurements; leave any
+vision-dependent suitability criterion `unmeasured` rather than opening or cropping the image.
+
 ## Pass
 
 - one obvious target object
