@@ -674,7 +674,7 @@ class PipelineTest(unittest.TestCase):
         for y in (115, 116):
             self.assertEqual(pixels[y * sheet_width + 24 + 64], (254, 16, 16, 255))
 
-    def test_comparison_sheet_capped_grid_keeps_long_one_pixel_lines(self):
+    def test_comparison_sheet_downscale_keeps_long_one_pixel_lines(self):
         script = "stage4_review/make_comparison_sheet.py"
         resize = runpy.run_path(str(SCRIPTS / script))["resize_contain"]
         width, height = 4000, 40
@@ -687,6 +687,21 @@ class PipelineTest(unittest.TestCase):
         for x in columns:
             with self.subTest(source_column=x):
                 self.assertTrue(any(rgb[0] > 0 for rgb in panel[x * 720 // width::720]))
+
+    def test_comparison_sheet_downscale_keeps_an_offset_diagonal(self):
+        script = "stage4_review/make_comparison_sheet.py"
+        resize = runpy.run_path(str(SCRIPTS / script))["resize_contain"]
+        width, height, panel_width = 768, 96, 128
+        pixels = [(0, 0, 0, 255)] * (width * height)
+        for x in range(height - 6):
+            pixels[(x + 6) * width + x] = (255, 255, 255, 255)
+
+        panel = resize(width, height, pixels, panel_width, panel_width)
+        top = (panel_width - height // 6) // 2
+        # Six white samples in a 6x6 footprint produce grey 42 with round-to-even.
+        for x in range(height // 6 - 1):
+            self.assertEqual(panel[(top + x + 1) * panel_width + x], (42, 42, 42))
+        self.assertEqual(panel[(top + 1) * panel_width + 1], (0, 0, 0))
 
     def test_append_review_gate_and_record(self):
         run("stage2_spec/new_sculpt_spec.py", "Oak", "--out", self.spec)

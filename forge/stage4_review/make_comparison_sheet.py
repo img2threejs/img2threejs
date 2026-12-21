@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
 import shutil
 import struct
 import subprocess
@@ -218,37 +217,39 @@ def sample_area(
     return round(red / opacity), round(green / opacity), round(blue / opacity), round(opacity / area)
 
 
-def grid_samples(source_size: int, scaled_size: int) -> list[list[list[int]]]:
-    scale = source_size / scaled_size
-    count = min(3, math.ceil(scale))
-    # Vary the phase along the other axis so a long, thin line cannot fall between every grid sample.
-    phases = math.ceil(scale / count)
-    return [
-        [[int((i + (j + (phase + 0.5) / phases) / count) * scale) for j in range(count)]
-         for i in range(scaled_size)]
-        for phase in range(phases)
-    ]
+def opaque_box_rows(pixels, width, height, scaled_w, scaled_h):
+    columns = axis_samples(width, scaled_w)
+    rows = axis_samples(height, scaled_h)
+    area = sum(weight for _, weight in columns[0]) * sum(weight for _, weight in rows[0])
+    # Sum all three channels together. Each field can hold the maximum weighted
+    # channel sum, so the additions and multiplications cannot carry into its neighbor.
+    bits = (255 * area).bit_length()
+    mask = (1 << bits) - 1
+    red = [value << (2 * bits) for value in range(256)]
+    green = [value << bits for value in range(256)]
+    spans = []
+    for samples in columns:
+        first, first_weight = samples[0]
+        last, last_weight = samples[-1]
+        spans.append((first, first_weight, slice(first + 1, last), last, last_weight if last != first else 0))
 
-
-def opaque_grid_rows(pixels, width, height, scaled_w, scaled_h):
-    horizontal = grid_samples(width, scaled_w)
-    vertical = grid_samples(height, scaled_h)
-    for y in range(scaled_h):
-        spans = horizontal[y % len(horizontal)]
-        row = []
-        for x, columns in enumerate(spans):
-            red = green = blue = 0
-            rows = vertical[x % len(vertical)][y]
-            for source_y in rows:
-                start = source_y * width
-                for source_x in columns:
-                    r, g, b, _ = pixels[start + source_x]
-                    red += r
-                    green += g
-                    blue += b
-            count = len(rows) * len(columns)
-            row.append((round(red / count), round(green / count), round(blue / count)))
-        yield row
+    cached_y, horizontal = -1, []
+    for source_rows in rows:
+        totals = [0] * scaled_w
+        for y, weight in source_rows:
+            if y != cached_y:
+                start = y * width
+                packed = [red[r] + green[g] + b for r, g, b, _ in pixels[start:start + width]]
+                # Only the two boundary pixels can have partial horizontal coverage.
+                horizontal = [
+                    packed[first] * first_weight + scaled_w * sum(packed[interior]) + packed[last] * last_weight
+                    for first, first_weight, interior, last, last_weight in spans
+                ]
+                cached_y = y
+            totals = [total + value * weight for total, value in zip(totals, horizontal)]
+        yield [(round((value >> (2 * bits)) / area),
+                round(((value >> bits) & mask) / area),
+                round((value & mask) / area)) for value in totals]
 
 
 def area_rows(pixels, width, height, scaled_w, scaled_h, offset_x, offset_y):
@@ -278,12 +279,8 @@ def resize_contain(
     offset_y = (target_h - scaled_h) // 2
     # Flat grey bars keep the image bounds visible when the source itself is transparent.
     bar = (230, 230, 230)
-    # shortcut: a phased 3x3 grid can miss isolated opaque detail on heavy downscales;
-    # use the full box for transparency or when the output is too thin to cycle through phases.
-    if ((width > 3 * scaled_w or height > 3 * scaled_h)
-            and width <= 3 * scaled_w * scaled_h and height <= 3 * scaled_h * scaled_w
-            and all(pixel[3] == 255 for pixel in pixels)):
-        fitted_rows = opaque_grid_rows(pixels, width, height, scaled_w, scaled_h)
+    if (width > scaled_w or height > scaled_h) and all(pixel[3] == 255 for pixel in pixels):
+        fitted_rows = opaque_box_rows(pixels, width, height, scaled_w, scaled_h)
     else:
         fitted_rows = area_rows(pixels, width, height, scaled_w, scaled_h, offset_x, offset_y)
     output = [bar] * (offset_y * target_w)
