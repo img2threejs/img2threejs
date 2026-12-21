@@ -44,10 +44,11 @@ sys.path[:0] = [str(_FORGE_ROOT), str(_FORGE_ROOT / "_shared")]
 
 from domains import DomainRegistryError, domain_profile  # noqa: E402
 from emit_target import EmitTargetError, assert_action_ready, run_bounded  # noqa: E402
-from workflow_state import WorkflowStateError, load_state  # noqa: E402
+from workflow_state import POST_RIG_STEPS, WorkflowStateError, load_state, status_payload  # noqa: E402
 
 KIND_RUN = "img2.gate-run"
 GATE_TIMEOUT_SECONDS = 300  # same default as gate_runner.py's own DEFAULT_GATE_TIMEOUT_SECONDS
+_POST_RIG_IDS = frozenset(step_id for step_id, _ in POST_RIG_STEPS)
 
 
 class GateExecutionError(RuntimeError):
@@ -265,19 +266,52 @@ def run_plugin_gates(
     return doc
 
 
-def run_gates_for_workspace(
-    workspace: Path, *, home: Path | None = None, gate_timeout: int | None = None
-) -> dict[str, Any]:
-    """Refuses the same `action-ready` precondition `emit_target.py` enforces (nothing stops an
-    agent invoking this out of checklist order either), then runs every INVOLVED installed
-    plugin's gates in registry order, stopping the whole run at the first blocking failure."""
-    home = home or _img2_home()
-    assert_action_ready(workspace)
+def _assert_gates_ready(workspace: Path) -> dict[str, Any]:
+    """Refuse out-of-order gate runs before executing any plugin gate.
+
+    Procedural builds enforce `assert_action_ready` (same precondition as `emit_target.py`).
+    Textured builds replace `action-ready` with `deliver`, followed by any domain rig steps and
+    `post-rig-plugin-gates`, so they require completed `deliver` and a resolved rig track.
+    """
     state_path = workspace / ".img2threejs" / "state.json"
+    if not state_path.is_file():
+        assert_action_ready(workspace)
     try:
         state = load_state(state_path)
     except WorkflowStateError as exc:
-        raise GateExecutionError(str(exc)) from exc
+        raise EmitTargetError(f"target run refused: {exc}") from exc
+    if state.get("profile") != "textured":
+        assert_action_ready(workspace)
+        return state
+    by_id = {entry["id"]: entry for entry in state["checklist"]}
+    deliver = by_id.get("deliver")
+    if deliver is None or deliver.get("status") != "done":
+        unmet = status_payload(state)["currentStep"]
+        raise GateExecutionError(
+            f"gate run refused: deliver is not recorded yet (next required step: {unmet!r})"
+        )
+    pending_rig = [
+        entry["id"]
+        for entry in state["checklist"]
+        if entry.get("scope") == "rig"
+        and entry["id"] not in _POST_RIG_IDS
+        and entry.get("status") not in {"done", "skipped"}
+    ]
+    if pending_rig:
+        raise GateExecutionError(
+            f"gate run refused: rig track is not resolved yet (next required step: {pending_rig[0]!r})"
+        )
+    return state
+
+
+def run_gates_for_workspace(
+    workspace: Path, *, home: Path | None = None, gate_timeout: int | None = None
+) -> dict[str, Any]:
+    """Refuses out-of-order gate invocations (`action-ready` on procedural builds, or `deliver`
+    plus resolved rig rows on textured builds), then runs every INVOLVED installed plugin's gates
+    in registry order, stopping the whole run at the first blocking failure."""
+    home = home or _img2_home()
+    state = _assert_gates_ready(workspace)
 
     per_plugin: dict[str, Any] = {}
     for plugin_id, plugin_dir in _installed_plugins_with_gates(home):
