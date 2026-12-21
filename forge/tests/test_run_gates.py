@@ -269,6 +269,60 @@ class RigDomainsAreNotDueUntilTheRigTrackBegins(RunGatesTestBase):
         save_state(self.workspace / ".img2threejs" / "state.json", state)
         self.assertTrue(run_gates.plugin_contributed_a_step(state, "plain", self.home))
 
+    def test_skipping_every_rig_step_still_makes_the_rig_domain_due(self):
+        _write_gated_plugin(
+            self.home, "rigged",
+            gate_body=PASS_GATE.format(gate_id="rigged-gate", plugin_id="rigged"),
+        )
+        self._write_rig_domain("rigged")
+        state = self._state_with(["rig-dom-setup", "action-ready"])
+        for entry in state["checklist"]:
+            if entry["id"] == "rig-dom-track":
+                entry["status"] = "skipped"
+                entry["reason"] = "agent skipped rig track"
+        self.assertTrue(run_gates.plugin_contributed_a_step(state, "rigged", self.home))
+
+    def test_new_state_and_textured_state_tie_post_rig_sweep_to_participation(self):
+        from workflow_state import POST_RIG_STEPS, new_state, next_entry, recompute
+
+        post_rig_id = POST_RIG_STEPS[0][0]
+        _write_gated_plugin(
+            self.home, "rigged",
+            gate_body=PASS_GATE.format(gate_id="rigged-gate", plugin_id="rigged"),
+        )
+        self._write_rig_domain("rigged")
+
+        # Procedural path: not due at FINAL plugin-gates, due at post-rig-plugin-gates.
+        state = new_state("subject.glb", profile="rig-dom", spec="spec.json")
+        state["currentPass"] = "complete"
+        for entry in state["checklist"]:
+            if entry["scope"] in {"setup", "pass"} or entry["id"] in {"part-coverage", "action-ready", "emission-target"}:
+                entry["status"] = "done"
+        recompute(state)
+        self.assertEqual(next_entry(state)["id"], "plugin-gates")
+        self.assertFalse(run_gates.plugin_contributed_a_step(state, "rigged", self.home))
+
+        for entry in state["checklist"]:
+            if entry["id"] in {"plugin-gates", "rig-dom-track"}:
+                entry["status"] = "done"
+        recompute(state)
+        self.assertEqual(next_entry(state)["id"], post_rig_id)
+        self.assertTrue(run_gates.plugin_contributed_a_step(state, "rigged", self.home))
+
+        # Textured path: also appends post-rig-plugin-gates and resolves state["domain"].
+        tex = new_state("subject.png", profile="textured", domain_id="rig-dom")
+        for entry in tex["checklist"]:
+            if entry["scope"] != "rig":
+                entry["status"] = "done"
+        recompute(tex)
+        self.assertFalse(run_gates.plugin_contributed_a_step(tex, "rigged", self.home))
+        for entry in tex["checklist"]:
+            if entry["id"] == "rig-dom-track":
+                entry["status"] = "done"
+        recompute(tex)
+        self.assertEqual(next_entry(tex)["id"], post_rig_id)
+        self.assertTrue(run_gates.plugin_contributed_a_step(tex, "rigged", self.home))
+
 
 class ParticipationLookupFailureFailsLoudNotOpen(RunGatesTestBase):
     """A DomainRegistryError during the participation check used to be swallowed as "uninvolved",

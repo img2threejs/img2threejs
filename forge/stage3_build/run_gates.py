@@ -173,17 +173,18 @@ def plugin_contributed_a_step(state: dict[str, Any], plugin_id: str, home: Path)
     (written by `emit_target.record_target_selection`, added in this same slice) equals
     `plugin_id`.
     """
-    profile = state.get("profile")
+    profile = state.get("domain") if state.get("profile") == "textured" else state.get("profile")
     if profile and domain_owner_plugin(profile, home) == plugin_id:
         by_id = {entry["id"]: entry for entry in state.get("checklist", [])}
         rig_ids = domain_rig_step_ids(profile, home)
         if rig_ids:
             # Rig-aware participation (extract-animated-character, D1): a domain that declares a
-            # rig track is not DUE until that track has begun. The first plugin-gates sweep runs in
-            # FINAL, strictly before rig evidence exists; workflow_state appends the base-owned
-            # post-rig-plugin-gates row after all declared rig steps, where this condition becomes
-            # true and the gate can enforce the finished rig.
-            if any(by_id.get(step_id, {}).get("status") == "done" for step_id in rig_ids):
+            # rig track is not DUE during the FINAL sweep while its rig steps are still pending.
+            # Once any rig step is `done` -- or once every declared rig step is resolved (`done`
+            # or `skipped`) -- the domain becomes due so skipping every rig step cannot bypass a
+            # blocking rig gate at `post-rig-plugin-gates`.
+            statuses = [by_id.get(step_id, {}).get("status") for step_id in rig_ids]
+            if any(s == "done" for s in statuses) or all(s in {"done", "skipped"} for s in statuses):
                 return True
         elif any(
             by_id.get(step_id, {}).get("status") == "done"
