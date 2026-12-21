@@ -166,12 +166,43 @@ def composite_over_checker(pixel: tuple[int, int, int, int], x: int, y: int) -> 
     )
 
 
-def sample_indices(source_size: int, scaled_size: int) -> list[int]:
-    if scaled_size >= source_size or scaled_size == 1:
+def axis_samples(source_size: int, scaled_size: int) -> list[list[tuple[int, int]]]:
+    if scaled_size >= source_size:
         # Pixel centers keep the outer cells the same width as the interior on integer upscales.
-        return [int((i + 0.5) * source_size / scaled_size) for i in range(scaled_size)]
-    # Keep both ends on downscales even when a source endpoint is only one pixel wide.
-    return [round(i * (source_size - 1) / (scaled_size - 1)) for i in range(scaled_size)]
+        return [[(int((i + 0.5) * source_size / scaled_size), 1)] for i in range(scaled_size)]
+    samples = []
+    for i in range(scaled_size):
+        # Integer coordinates in units of 1/scaled_size source pixels.
+        start, end = i * source_size, (i + 1) * source_size
+        samples.append([
+            (p, min(end, (p + 1) * scaled_size) - max(start, p * scaled_size))
+            for p in range(start // scaled_size, (end - 1) // scaled_size + 1)
+        ])
+    return samples
+
+
+def sample_area(
+    pixels: list[tuple[int, int, int, int]],
+    width: int,
+    columns: list[tuple[int, int]],
+    rows: list[tuple[int, int]],
+    area: int,
+) -> tuple[int, int, int, int]:
+    if len(columns) == len(rows) == 1:
+        return pixels[rows[0][0] * width + columns[0][0]]
+    red = green = blue = opacity = 0
+    for y, y_weight in rows:
+        for x, x_weight in columns:
+            r, g, b, alpha = pixels[y * width + x]
+            # Weight RGB by coverage so hidden colors cannot tint visible edges.
+            coverage = x_weight * y_weight * alpha
+            red += r * coverage
+            green += g * coverage
+            blue += b * coverage
+            opacity += coverage
+    if not opacity:
+        return 0, 0, 0, 0
+    return round(red / opacity), round(green / opacity), round(blue / opacity), round(opacity / area)
 
 
 def resize_contain(
@@ -190,13 +221,15 @@ def resize_contain(
     offset_y = (target_h - scaled_h) // 2
     # Flat grey bars keep the image bounds visible when the source itself is transparent.
     bar = (230, 230, 230)
-    source_columns = sample_indices(width, scaled_w)
+    source_columns = axis_samples(width, scaled_w)
+    source_rows = axis_samples(height, scaled_h)
+    area = sum(weight for _, weight in source_columns[0]) * sum(weight for _, weight in source_rows[0])
     output = [bar] * (offset_y * target_w)
-    for target_y, source_y in enumerate(sample_indices(height, scaled_h), start=offset_y):
+    for target_y, rows in enumerate(source_rows, start=offset_y):
         output.extend([bar] * offset_x)
         output.extend(
-            composite_over_checker(pixels[source_y * width + source_x], target_x, target_y)
-            for target_x, source_x in enumerate(source_columns, start=offset_x)
+            composite_over_checker(sample_area(pixels, width, columns, rows, area), target_x, target_y)
+            for target_x, columns in enumerate(source_columns, start=offset_x)
         )
         output.extend([bar] * (target_w - scaled_w - offset_x))
     output.extend([bar] * ((target_h - scaled_h - offset_y) * target_w))

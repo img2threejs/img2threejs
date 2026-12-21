@@ -34,19 +34,22 @@ def run(script, *args):
     )
 
 
-def write_png(path, w=64, h=64):
-    """Write a minimal valid RGB PNG with a simple gradient (no PIL)."""
+def write_png(path, w=64, h=64, *, rgba=None):
+    """Write a minimal PNG from RGBA bytes or an RGB gradient (no PIL)."""
     raw = bytearray()
     for y in range(h):
         raw.append(0)  # filter type 0 per scanline
-        for x in range(w):
-            raw += bytes(((x * 4) % 256, (y * 4) % 256, ((x + y) * 2) % 256))
+        if rgba is not None:
+            raw += rgba[y * w * 4:(y + 1) * w * 4]
+        else:
+            for x in range(w):
+                raw += bytes(((x * 4) % 256, (y * 4) % 256, ((x + y) * 2) % 256))
 
     def chunk(tag, data):
         c = struct.pack(">I", len(data)) + tag + data
         return c + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
 
-    ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 6 if rgba is not None else 2, 0, 0, 0)
     png = (b"\x89PNG\r\n\x1a\n"
            + chunk(b"IHDR", ihdr)
            + chunk(b"IDAT", zlib.compress(bytes(raw), 9))
@@ -654,6 +657,22 @@ class PipelineTest(unittest.TestCase):
                 render_x = panel_size + 2 * gutter
                 self.assertEqual({pixel(render_x, x, y) for y in range(128) for x in range(128)},
                                  {(*render_color, 255)})
+
+    def test_comparison_sheet_cli_preserves_thin_subject_when_downscaled(self):
+        script = "stage4_review/make_comparison_sheet.py"
+        image_io = runpy.run_path(str(SCRIPTS / script))
+        out = self.dir / "thin.png"
+        width = 1920
+        border = bytes((0, 255, 0, 0)) * width
+        subject = bytes((255, 0, 0, 255)) * (width * 28)
+        write_png(self.ref, width, 30, rgba=border + subject + border)
+        result = run(script, "--reference", self.ref, "--render", self.render,
+                     "--out", out, "--panel-width", 128, "--panel-height", 128)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        sheet_width, _, pixels = image_io["read_png"](out)
+        # Both fitted rows contain the subject. Hidden green must not tint the checker.
+        for y in (115, 116):
+            self.assertEqual(pixels[y * sheet_width + 24 + 64], (254, 16, 16, 255))
 
     def test_append_review_gate_and_record(self):
         run("stage2_spec/new_sculpt_spec.py", "Oak", "--out", self.spec)
