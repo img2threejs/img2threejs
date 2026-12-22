@@ -2291,6 +2291,42 @@ def _rig_weight_function_lines(spec: dict[str, Any], ordered: list[dict[str, Any
     ]
 
 
+def _realised_part_ids(components: list[dict[str, Any]]) -> set[str]:
+    """Ids that already exist as built geometry: components in their own right, plus the SDF
+    primitives that make up an implicit component. A repetition system naming these is describing
+    parts that have already been authored, not asking for new ones."""
+    realised_ids = {str(c.get("id")) for c in components if isinstance(c, dict)}
+    for component in components:
+        if not isinstance(component, dict):
+            continue
+        descriptor = component.get("geometryDescriptor")
+        sdf = descriptor.get("sdf") if isinstance(descriptor, dict) else None
+        for primitive in (sdf or {}).get("primitives", []) or []:
+            if isinstance(primitive, dict) and primitive.get("id"):
+                realised_ids.add(str(primitive["id"]))
+    return realised_ids
+
+
+def _repetition_already_built(system: dict[str, Any], realised_ids: set[str]) -> bool:
+    element_ids = [str(e) for e in (system.get("elementComponentIds") or []) if e]
+    return bool(element_ids) and all(e in realised_ids for e in element_ids)
+
+
+def _instanced_repetition_primitive(
+    system: dict[str, Any], allowed_levels: set[str], realised_ids: set[str]
+) -> str | None:
+    """The primitive a repetition system is instanced with in this pass, or None if it is skipped.
+
+    Shared by the helper gate and the emitter in generate(), so they cannot disagree about which
+    build*() helpers the output calls."""
+    if _repetition_already_built(system, realised_ids):
+        return None
+    if str(system.get("level") or "meso") not in allowed_levels or int(system.get("count") or 0) <= 0:
+        return None
+    primitive = str(system.get("primitive") or "box")
+    return primitive if primitive in VALID_PRIMITIVES else "box"
+
+
 def generate(spec: dict[str, Any], pass_id: str) -> str:
     errors, _warnings = validate_spec(spec)
     if errors:
@@ -2382,6 +2418,14 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
     used_primitives = {
         _emitted_primitive(component) for component in components if _calls_geometry_for(component)
     }
+    # Repetition systems call geometry_for() too, without being components.
+    allowed_levels = PASS_LEVELS.get(pass_id, {"macro"})
+    realised_ids = _realised_part_ids(all_components)
+    for system in spec.get("repetitionSystems", []):
+        if isinstance(system, dict):
+            repetition_primitive = _instanced_repetition_primitive(system, allowed_levels, realised_ids)
+            if repetition_primitive is not None:
+                used_primitives.add(repetition_primitive)
     implicit_components = [
         component
         for component in components
@@ -3765,21 +3809,7 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
     # as a count + placement + instanceScale rather than N hand-authored components.
     # They are emitted here, parented to the referenced node, and pass-gated by the
     # same macro/meso/micro levels as componentTree so blockout stays clay-macro.
-    allowed_levels = PASS_LEVELS.get(pass_id, {"macro"})
     known_ids = {str(c.get("id")) for c in all_components if isinstance(c, dict)}
-    # Ids that already exist as built geometry: components in their own right, plus the SDF
-    # primitives that make up an implicit component. A repetition system naming these is describing
-    # parts that have already been authored, not asking for new ones.
-    realised_ids = set(known_ids)
-    for component in all_components:
-        if not isinstance(component, dict):
-            continue
-        descriptor = component.get("geometryDescriptor")
-        sdf = descriptor.get("sdf") if isinstance(descriptor, dict) else None
-        for primitive in (sdf or {}).get("primitives", []) or []:
-            if isinstance(primitive, dict) and primitive.get("id"):
-                realised_ids.add(str(primitive["id"]))
-
     for rep_index, system in enumerate(spec.get("repetitionSystems", [])):
         if not isinstance(system, dict):
             continue
@@ -3801,27 +3831,23 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
         #
         # Skipping requires ALL members to be realised, so a genuine instancing system — whose
         # members are deliberately not authored one by one — still emits.
-        element_ids = [str(e) for e in (system.get("elementComponentIds") or []) if e]
-        if element_ids and all(e in realised_ids for e in element_ids):
+        if _repetition_already_built(system, realised_ids):
+            element_ids = [str(e) for e in system["elementComponentIds"] if e]
             lines.append(
                 f"  // repetition system {json.dumps(str(system.get('id') or f'rep_{rep_index}'))} "
                 f"describes {len(element_ids)} parts that are already built individually; "
                 "not instanced."
             )
             continue
-        level = str(system.get("level") or "meso")
-        if level not in allowed_levels:
+        primitive = _instanced_repetition_primitive(system, allowed_levels, realised_ids)
+        if primitive is None:
             continue
+        level = str(system.get("level") or "meso")
         parent_id = str(system.get("parent") or "root")
         if parent_id not in known_ids and parent_id != "root":
             parent_id = "root"
         placement = system.get("placement", {}) if isinstance(system.get("placement"), dict) else {}
-        count = int(system.get("count") or 0)
-        if count <= 0:
-            continue
-        primitive = str(system.get("primitive") or "box")
-        if primitive not in VALID_PRIMITIVES:
-            primitive = "box"
+        count = int(system["count"])
         rep_material = str(system.get("material") or next(iter(materials.keys()), "base"))
         scale = system.get("instanceScale", [0.1, 0.1, 0.1])
         axis = placement.get("axis", [0, 0, 1])
