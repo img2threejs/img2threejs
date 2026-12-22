@@ -9,6 +9,7 @@ Run: python3 forge/tests/test_pipeline.py   (from skill root)
   or: python3 -m unittest discover -s forge/tests
 """
 import json
+import re
 import struct
 import subprocess
 import sys
@@ -452,6 +453,45 @@ class PipelineTest(unittest.TestCase):
         r = run("stage3_build/generate_threejs_factory.py", self.spec, "--out", out)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("BoxGeometry", out.read_text())
+
+    def test_instanced_cluster_base_geometry_emits_its_helper(self):
+        # Regression: geometry_for() resolves an instanced-cluster to its baseGeometry and
+        # emits that primitive's call, but the helper-emission gate only read the top-level
+        # "primitive", so the helper was called and never defined (tsc fails downstream).
+        # Generic check: every build*( call in the output must have a function build*( definition.
+        run("stage2_spec/new_sculpt_spec.py", "Oak", "--out", self.spec)
+        spec = json.loads(self.spec.read_text())
+        component = spec["componentTree"][0]
+        component["primitive"] = "instanced-cluster"
+        out = self.dir / "createOakModel.ts"
+        for base in ("tube", "lathe", "extrude", "curve-sweep", "ground-blade", "tapered-sweep", "capsule"):
+            with self.subTest(base=base):
+                component["geometryDescriptor"]["baseGeometry"] = base
+                self.spec.write_text(json.dumps(spec))
+                r = run("stage3_build/generate_threejs_factory.py", self.spec, "--out", out, "--force")
+                self.assertEqual(r.returncode, 0, r.stderr)
+                ts = out.read_text()
+                calls = set(re.findall(r"\b(build\w+)\(", ts))
+                defined = set(re.findall(r"function (build\w+)\(", ts))
+                self.assertTrue(calls, f"base {base} emitted no build*() call; test is not exercising a helper")
+                self.assertEqual(calls - defined, set(), f"base {base}: called but never defined")
+
+    def test_instanced_cluster_still_omits_unrelated_helpers(self):
+        # The gate exists to keep noUnusedLocals builds passing; resolving the cluster's base
+        # must widen it by exactly that base's helper, not disable it.
+        run("stage2_spec/new_sculpt_spec.py", "Oak", "--out", self.spec)
+        spec = json.loads(self.spec.read_text())
+        component = spec["componentTree"][0]
+        component["primitive"] = "instanced-cluster"
+        component["geometryDescriptor"]["baseGeometry"] = "tube"
+        self.spec.write_text(json.dumps(spec))
+        out = self.dir / "createOakModel.ts"
+        r = run("stage3_build/generate_threejs_factory.py", self.spec, "--out", out)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        ts = out.read_text()
+        self.assertIn("function buildTubeGeometry", ts)
+        self.assertNotIn("function buildLatheGeometry", ts)
+        self.assertNotIn("function buildCurveSweepGeometry", ts)
 
     def test_repetition_system_emits_instanced_mesh(self):
         # Repeated parts (teeth/fasteners/spokes) must render as ONE THREE.InstancedMesh
