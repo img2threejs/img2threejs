@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """Gate execution (D9, tasks 4.1-4.3, `establish-the-emission-target-contract`).
 
-**Hook point (proposed, per the lead's invitation to propose rather than guess silently):** a new
-`FINAL_STEPS` row, `"plugin-gates"`, appended after `"emission-target"` -- not auto-chained inside
-`emit_target.py` itself. Every other checklist step in this pipeline (`build-current-pass`,
-`render-capture`, ...) is a distinct command the agent invokes one at a time, never auto-triggered
-by the step before it; gate execution follows that same discipline. This still satisfies "gates run
-after domain steps complete" (a FINAL step runs only once every setup/pass step is done) and "as
-part of the emission-target step's post-run" in the sense that it is the very next thing the
-checklist asks for, immediately following target selection -- just not chained in-process.
+**Hook points:** the base owns a `FINAL_STEPS` row, `"plugin-gates"`, appended after
+`"emission-target"`, and -- for a domain that declares `rigSteps` -- a second base-owned
+`"post-rig-plugin-gates"` row appended after those rig steps. Neither is auto-chained inside
+another command. Every checklist row is a distinct command the agent invokes one at a time.
+
+The second sweep exists because rig-aware participation deliberately keeps a rig plugin out of the
+FINAL sweep until its rig track has produced evidence. Appending the re-sweep in the base, rather
+than exposing a plugin-controlled terminal hook, preserves the same ordering discipline while
+allowing a blocking rig gate to enforce the completed rig.
 
 The runner argv is constructed here in Python (task 4.1) -- reusing `_img2_home()`, no `img2`
 binary at runtime -- and mirrors `img2.mjs`'s `gateRunnerArgv` (`bin/img2.mjs:807-809`) exactly: the
@@ -43,10 +44,11 @@ sys.path[:0] = [str(_FORGE_ROOT), str(_FORGE_ROOT / "_shared")]
 
 from domains import DomainRegistryError, domain_profile  # noqa: E402
 from emit_target import EmitTargetError, assert_action_ready, run_bounded  # noqa: E402
-from workflow_state import WorkflowStateError, load_state  # noqa: E402
+from workflow_state import POST_RIG_STEPS, WorkflowStateError, load_state, status_payload  # noqa: E402
 
 KIND_RUN = "img2.gate-run"
 GATE_TIMEOUT_SECONDS = 300  # same default as gate_runner.py's own DEFAULT_GATE_TIMEOUT_SECONDS
+_POST_RIG_IDS = frozenset(step_id for step_id, _ in POST_RIG_STEPS)
 
 
 class GateExecutionError(RuntimeError):
@@ -172,17 +174,18 @@ def plugin_contributed_a_step(state: dict[str, Any], plugin_id: str, home: Path)
     (written by `emit_target.record_target_selection`, added in this same slice) equals
     `plugin_id`.
     """
-    profile = state.get("profile")
+    profile = state.get("domain") if state.get("profile") == "textured" else state.get("profile")
     if profile and domain_owner_plugin(profile, home) == plugin_id:
         by_id = {entry["id"]: entry for entry in state.get("checklist", [])}
         rig_ids = domain_rig_step_ids(profile, home)
         if rig_ids:
             # Rig-aware participation (extract-animated-character, D1): a domain that declares a
-            # rig track is not DUE until that track has begun. The gate sweep at plugin-gates runs
-            # in the FINAL scope, strictly before the rig scope, and a rig domain's gate inputs are
-            # produced by rig steps -- sweeping it on the strength of done SETUP steps fired the
-            # gate one whole phase early, against a payload nothing had produced yet.
-            if any(by_id.get(step_id, {}).get("status") == "done" for step_id in rig_ids):
+            # rig track is not DUE during the FINAL sweep while its rig steps are still pending.
+            # Once any rig step is `done` -- or once every declared rig step is resolved (`done`
+            # or `skipped`) -- the domain becomes due so skipping every rig step cannot bypass a
+            # blocking rig gate at `post-rig-plugin-gates`.
+            statuses = [by_id.get(step_id, {}).get("status") for step_id in rig_ids]
+            if any(s == "done" for s in statuses) or all(s in {"done", "skipped"} for s in statuses):
                 return True
         elif any(
             by_id.get(step_id, {}).get("status") == "done"
@@ -263,19 +266,52 @@ def run_plugin_gates(
     return doc
 
 
-def run_gates_for_workspace(
-    workspace: Path, *, home: Path | None = None, gate_timeout: int | None = None
-) -> dict[str, Any]:
-    """Refuses the same `action-ready` precondition `emit_target.py` enforces (nothing stops an
-    agent invoking this out of checklist order either), then runs every INVOLVED installed
-    plugin's gates in registry order, stopping the whole run at the first blocking failure."""
-    home = home or _img2_home()
-    assert_action_ready(workspace)
+def _assert_gates_ready(workspace: Path) -> dict[str, Any]:
+    """Refuse out-of-order gate runs before executing any plugin gate.
+
+    Procedural builds enforce `assert_action_ready` (same precondition as `emit_target.py`).
+    Textured builds replace `action-ready` with `deliver`, followed by any domain rig steps and
+    `post-rig-plugin-gates`, so they require completed `deliver` and a resolved rig track.
+    """
     state_path = workspace / ".img2threejs" / "state.json"
+    if not state_path.is_file():
+        assert_action_ready(workspace)
     try:
         state = load_state(state_path)
     except WorkflowStateError as exc:
-        raise GateExecutionError(str(exc)) from exc
+        raise EmitTargetError(f"target run refused: {exc}") from exc
+    if state.get("profile") != "textured":
+        assert_action_ready(workspace)
+        return state
+    by_id = {entry["id"]: entry for entry in state["checklist"]}
+    deliver = by_id.get("deliver")
+    if deliver is None or deliver.get("status") != "done":
+        unmet = status_payload(state)["currentStep"]
+        raise GateExecutionError(
+            f"gate run refused: deliver is not recorded yet (next required step: {unmet!r})"
+        )
+    pending_rig = [
+        entry["id"]
+        for entry in state["checklist"]
+        if entry.get("scope") == "rig"
+        and entry["id"] not in _POST_RIG_IDS
+        and entry.get("status") not in {"done", "skipped"}
+    ]
+    if pending_rig:
+        raise GateExecutionError(
+            f"gate run refused: rig track is not resolved yet (next required step: {pending_rig[0]!r})"
+        )
+    return state
+
+
+def run_gates_for_workspace(
+    workspace: Path, *, home: Path | None = None, gate_timeout: int | None = None
+) -> dict[str, Any]:
+    """Refuses out-of-order gate invocations (`action-ready` on procedural builds, or `deliver`
+    plus resolved rig rows on textured builds), then runs every INVOLVED installed plugin's gates
+    in registry order, stopping the whole run at the first blocking failure."""
+    home = home or _img2_home()
+    state = _assert_gates_ready(workspace)
 
     per_plugin: dict[str, Any] = {}
     for plugin_id, plugin_dir in _installed_plugins_with_gates(home):

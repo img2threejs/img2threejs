@@ -51,6 +51,41 @@ _ALLOWED: Final = {
 }
 # What Path.is_file() reads as "not a file": absence keeps meaning "contributes nothing".
 _ABSENT_ERRNOS: Final = frozenset({errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP})
+# Base-owned workflow step ids that a domain declaration cannot claim (they would otherwise collide
+# at checklist validation time with a confusing duplicate-step error or shadow base enforcement).
+RESERVED_BASE_STEP_IDS: Final = frozenset({
+    "image-analysis",
+    "reference-suitability",
+    "reference-admission",
+    "local-spec-search",
+    "pre-spec-assessment",
+    "detail-inventory",
+    "projection-route",
+    "spec-authoring",
+    "material-evidence",
+    "material-spec-wiring",
+    "strict-validation",
+    "build-current-pass",
+    "render-capture",
+    "review-contract-read",
+    "tier1-diagnostics",
+    "multi-angle-review",
+    "pass-gate-check",
+    "ai-review-recorded",
+    "pipeline-sync",
+    "part-coverage",
+    "action-ready",
+    "emission-target",
+    "plugin-gates",
+    "post-rig-plugin-gates",
+    "generate",
+    "inspect",
+    "normalize",
+    "render",
+    "likeness",
+    "decide",
+    "deliver",
+})
 
 
 class DomainRegistryError(ValueError):
@@ -89,6 +124,13 @@ def _validate(entry: Any, source: str) -> str:
     for steps_key, anchor_key in (("setupSteps", "setupAnchorBefore"), ("passSteps", "passAnchorBefore")):
         if entry.get(steps_key) and not entry.get(anchor_key):
             raise DomainRegistryError(f"{source}: {steps_key} needs {anchor_key}")
+    for key in ("setupSteps", "passSteps", "rigSteps"):
+        for step in (entry.get(key) or ()):
+            step_id = step[0] if isinstance(step, (list, tuple)) and step else None
+            if step_id in RESERVED_BASE_STEP_IDS:
+                raise DomainRegistryError(
+                    f"{source}: {key} cannot use reserved base step id {step_id!r}"
+                )
     if "specCollection" in entry:
         # Absent means "no collection of its own"; a present value that names nothing must not read
         # the same way, or the selected domain is silently assessed against the generic corpus.

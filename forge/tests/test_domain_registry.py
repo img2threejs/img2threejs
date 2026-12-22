@@ -426,7 +426,7 @@ class UntrustedSources(unittest.TestCase):
             "passSteps": ["review  pass", "  Check the local  pass evidence  "],
             "rigSteps": ["review  rig", "  Check the local  rig evidence  "],
         }
-        for contribute, expected in ((True, 26), (False, 23)):
+        for contribute, expected in ((True, 27), (False, 23)):
             declaration = {"id": "fixture", "setupAnchorBefore": "image-analysis", "passAnchorBefore": "render-capture",
                            **{key: [row] if contribute else [] for key, row in rows.items()}}
             with self.subTest(contribute=contribute), self.home(self.VALID, {"fixture": declaration}) as home:
@@ -482,6 +482,30 @@ class UntrustedSources(unittest.TestCase):
 
 def as_bytes(value) -> bytes:
     return value if isinstance(value, bytes) else json.dumps(value).encode("utf-8")
+
+    def test_reserved_base_step_ids_are_rejected_at_load(self) -> None:
+        from workflow_state import FINAL_STEPS, PASS_STEPS, POST_RIG_STEPS, SETUP_STEPS
+        from textured_profile import DELIVER_STEPS, TEXTURED_STEPS
+        from domains import RESERVED_BASE_STEP_IDS
+
+        expected_base = {
+            step_id
+            for group in (SETUP_STEPS, PASS_STEPS, FINAL_STEPS, POST_RIG_STEPS, TEXTURED_STEPS, DELIVER_STEPS)
+            for step_id, _ in group
+        }
+        self.assertEqual(RESERVED_BASE_STEP_IDS, expected_base)
+
+        for key, extra in (
+            ("rigSteps", {}),
+            ("setupSteps", {"setupAnchorBefore": "local-spec-search"}),
+            ("passSteps", {"passAnchorBefore": "build-current-pass"}),
+        ):
+            for reserved_id in ("post-rig-plugin-gates", "plugin-gates"):
+                declaration = {"id": "fixture", **extra, key: [[reserved_id, "echo hi"]]}
+                with self.subTest(key=key, reserved_id=reserved_id), self.home(self.VALID, {"fixture": declaration}):
+                    message = self.refusal(registered_domains)
+                    self.assertIn(reserved_id, message)
+                    self.assertIn("reserved base step id", message)
 
 
 if __name__ == "__main__":

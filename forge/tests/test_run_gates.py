@@ -269,6 +269,60 @@ class RigDomainsAreNotDueUntilTheRigTrackBegins(RunGatesTestBase):
         save_state(self.workspace / ".img2threejs" / "state.json", state)
         self.assertTrue(run_gates.plugin_contributed_a_step(state, "plain", self.home))
 
+    def test_skipping_every_rig_step_still_makes_the_rig_domain_due(self):
+        _write_gated_plugin(
+            self.home, "rigged",
+            gate_body=PASS_GATE.format(gate_id="rigged-gate", plugin_id="rigged"),
+        )
+        self._write_rig_domain("rigged")
+        state = self._state_with(["rig-dom-setup", "action-ready"])
+        for entry in state["checklist"]:
+            if entry["id"] == "rig-dom-track":
+                entry["status"] = "skipped"
+                entry["reason"] = "agent skipped rig track"
+        self.assertTrue(run_gates.plugin_contributed_a_step(state, "rigged", self.home))
+
+    def test_new_state_and_textured_state_tie_post_rig_sweep_to_participation(self):
+        from workflow_state import POST_RIG_STEPS, new_state, next_entry, recompute
+
+        post_rig_id = POST_RIG_STEPS[0][0]
+        _write_gated_plugin(
+            self.home, "rigged",
+            gate_body=PASS_GATE.format(gate_id="rigged-gate", plugin_id="rigged"),
+        )
+        self._write_rig_domain("rigged")
+
+        # Procedural path: not due at FINAL plugin-gates, due at post-rig-plugin-gates.
+        state = new_state("subject.glb", profile="rig-dom", spec="spec.json")
+        state["currentPass"] = "complete"
+        for entry in state["checklist"]:
+            if entry["scope"] in {"setup", "pass"} or entry["id"] in {"part-coverage", "action-ready", "emission-target"}:
+                entry["status"] = "done"
+        recompute(state)
+        self.assertEqual(next_entry(state)["id"], "plugin-gates")
+        self.assertFalse(run_gates.plugin_contributed_a_step(state, "rigged", self.home))
+
+        for entry in state["checklist"]:
+            if entry["id"] in {"plugin-gates", "rig-dom-track"}:
+                entry["status"] = "done"
+        recompute(state)
+        self.assertEqual(next_entry(state)["id"], post_rig_id)
+        self.assertTrue(run_gates.plugin_contributed_a_step(state, "rigged", self.home))
+
+        # Textured path: also appends post-rig-plugin-gates and resolves state["domain"].
+        tex = new_state("subject.png", profile="textured", domain_id="rig-dom")
+        for entry in tex["checklist"]:
+            if entry["scope"] != "rig":
+                entry["status"] = "done"
+        recompute(tex)
+        self.assertFalse(run_gates.plugin_contributed_a_step(tex, "rigged", self.home))
+        for entry in tex["checklist"]:
+            if entry["id"] == "rig-dom-track":
+                entry["status"] = "done"
+        recompute(tex)
+        self.assertEqual(next_entry(tex)["id"], post_rig_id)
+        self.assertTrue(run_gates.plugin_contributed_a_step(tex, "rigged", self.home))
+
 
 class ParticipationLookupFailureFailsLoudNotOpen(RunGatesTestBase):
     """A DomainRegistryError during the participation check used to be swallowed as "uninvolved",
@@ -513,6 +567,118 @@ class ArgvDriftGuard(unittest.TestCase):
 
             python_argv = run_gates.gate_runner_argv(home, plugin_dir)
             self.assertEqual(python_argv, js_argv)
+
+
+class TexturedPostRigSweepStandalone(unittest.TestCase):
+    """Runs without a sibling `img2-harness` checkout so CI always exercises the textured
+    `post-rig-plugin-gates` precondition, participation check, and CLI blocking-stop verdict."""
+
+    def _setup_textured_rig_workspace(self, *, gate_blocks: bool) -> tuple[Path, Path, dict]:
+        from workflow_state import new_state, recompute, save_state
+
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        home = tmp / "img2home"
+        workspace = tmp / "workspace"
+        (workspace / ".img2threejs").mkdir(parents=True)
+
+        # Minimal stub gate runner emitting a valid img2.gate-run envelope.
+        runner = home / "harness" / "img2_core" / "gate_runner.py"
+        runner.parent.mkdir(parents=True)
+        verdict = "fail" if gate_blocks else "pass"
+        runner.write_text(textwrap.dedent(f"""
+            import json, sys
+            stopped = {gate_blocks!r}
+            print(json.dumps({{
+                "kind": "img2.gate-run", "version": 1, "plugin": "rigged", "stopped": stopped,
+                "results": [{{"gate": "rigged-gate", "blocking": True, "status": {verdict!r}, "reasons": ["bad rig"] if stopped else []}}],
+            }}))
+            sys.exit(1 if stopped else 0)
+        """), encoding="utf-8")
+
+        plugin_dir = home / "plugins" / "rigged"
+        plugin_dir.mkdir(parents=True)
+        (home / "plugins.json").write_text(json.dumps({"version": 1, "plugins": [
+            {"id": "rigged", "repo": "x", "ref": "v1", "resolvedSha": "x", "addedAt": "2026-01-01"}
+        ]}), encoding="utf-8")
+        (plugin_dir / "domain.json").write_text(json.dumps({
+            "id": "rig-dom",
+            "rigSteps": [["rig-dom-track", "Run rig checks for {plugin_dir}"]],
+        }), encoding="utf-8")
+        (plugin_dir / "gates.json").write_text(json.dumps([
+            {"id": "rigged-gate", "command": "python3 gate.py", "blocking": True, "after": []}
+        ]), encoding="utf-8")
+
+        old_home = os.environ.get("IMG2_HOME")
+        os.environ["IMG2_HOME"] = str(home)
+        self.addCleanup(
+            lambda: os.environ.pop("IMG2_HOME", None) if old_home is None else os.environ.__setitem__("IMG2_HOME", old_home)
+        )
+        state = new_state("subject.png", profile="textured", domain_id="rig-dom")
+        recompute(state)
+        save_state(workspace / ".img2threejs" / "state.json", state)
+        return home, workspace, state
+
+    def test_textured_post_rig_sweep_refuses_until_deliver_and_rig_resolved_then_enforces_blocking_gate(self):
+        from workflow_state import POST_RIG_STEPS, next_entry, recompute, save_state
+
+        home, workspace, state = self._setup_textured_rig_workspace(gate_blocks=True)
+        state_path = workspace / ".img2threejs" / "state.json"
+
+        # Before deliver is done, run_gates refuses naming deliver.
+        with self.assertRaises(run_gates.GateExecutionError) as ctx:
+            run_gates.run_gates_for_workspace(workspace, home=home)
+        self.assertIn("deliver", str(ctx.exception))
+
+        # After deliver is done but while rig-dom-track is pending, run_gates refuses naming rig-dom-track.
+        for entry in state["checklist"]:
+            if entry["scope"] != "rig":
+                entry["status"] = "done"
+        recompute(state)
+        save_state(state_path, state)
+        with self.assertRaises(run_gates.GateExecutionError) as ctx:
+            run_gates.run_gates_for_workspace(workspace, home=home)
+        self.assertIn("rig-dom-track", str(ctx.exception))
+
+        # Once rig-dom-track is done, next_entry is post-rig-plugin-gates and invoking the scheduled
+        # CLI reaches the rig plugin gate and surfaces its blocking-stop verdict.
+        for entry in state["checklist"]:
+            if entry["id"] == "rig-dom-track":
+                entry["status"] = "done"
+        recompute(state)
+        save_state(state_path, state)
+        self.assertEqual(next_entry(state)["id"], POST_RIG_STEPS[0][0])
+        self.assertTrue(run_gates.plugin_contributed_a_step(state, "rigged", home))
+
+        proc = subprocess.run(
+            [sys.executable, str(ROOT / "forge" / "stage3_build" / "run_gates.py"), "--workspace", str(workspace)],
+            env={**os.environ, "IMG2_HOME": str(home)},
+            capture_output=True, text=True,
+        )
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("blocking-stop", proc.stderr)
+        self.assertIn("rigged-gate", proc.stderr)
+
+    def test_textured_post_rig_sweep_passes_when_rig_gate_passes_even_if_rig_steps_skipped(self):
+        from workflow_state import recompute, save_state
+
+        home, workspace, state = self._setup_textured_rig_workspace(gate_blocks=False)
+        for entry in state["checklist"]:
+            if entry["scope"] != "rig":
+                entry["status"] = "done"
+            elif entry["id"] == "rig-dom-track":
+                entry["status"] = "skipped"
+                entry["reason"] = "agent skipped rig track"
+        recompute(state)
+        save_state(workspace / ".img2threejs" / "state.json", state)
+
+        proc = subprocess.run(
+            [sys.executable, str(ROOT / "forge" / "stage3_build" / "run_gates.py"), "--workspace", str(workspace)],
+            env={**os.environ, "IMG2_HOME": str(home)},
+            capture_output=True, text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        doc = json.loads(proc.stdout)
+        self.assertEqual(doc["rigged"]["results"][0]["status"], "pass")
 
 
 if __name__ == "__main__":

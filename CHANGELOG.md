@@ -53,6 +53,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   workflow script (`forge/preflight.py`, `forge/state.py`, `forge/next.py`). The no-augmentation
   generic authoring behavior above is from #210; the detail guide's missing-augmentation workaround
   applies only to release 2.0.1.
+- Rig domains get a base-owned post-rig plugin-gate sweep after their declared `rigSteps`, so
+  rig-aware participation can avoid the premature FINAL sweep without leaving completed rig gates
+  unenforced. Existing persisted checklists are unchanged; re-init to adopt the new row.
 
 ### Earlier changes
 

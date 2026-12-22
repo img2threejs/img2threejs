@@ -110,6 +110,15 @@ FINAL_STEPS: Final = (
     ("plugin-gates", "python3 forge/stage3_build/run_gates.py --workspace ."),
 )
 
+# #125: rig-aware participation prevents the FINAL sweep above from firing a rig gate before
+# the rig track has produced its evidence. The base therefore owns one terminal re-sweep that is
+# appended only when a domain declares rigSteps. It deliberately uses the existing "rig" scope:
+# the dispatcher already runs that scope after FINAL, so no schema migration or plugin-controlled
+# terminal hook is needed.
+POST_RIG_STEPS: Final = (
+    ("post-rig-plugin-gates", "python3 forge/stage3_build/run_gates.py --workspace ."),
+)
+
 class WorkflowStateError(ValueError):
     pass
 
@@ -159,6 +168,13 @@ def _step(step_id: str, command: str, *, scope: str) -> dict[str, Any]:
     }
 
 
+def _rig_rows(domain: dict[str, Any] | None) -> list[dict[str, Any]]:
+    rig_steps = (domain.get("rigSteps") or ()) if domain else ()
+    if not rig_steps:
+        return []
+    return [_step(*item, scope="rig") for item in (*rig_steps, *POST_RIG_STEPS)]
+
+
 def new_state(
     reference: str,
     *,
@@ -200,7 +216,7 @@ def new_state(
         "checklist": setup
         + [_step(*item, scope="pass") for item in pass_steps]
         + [_step(*item, scope="final") for item in FINAL_STEPS]
-        + [_step(*item, scope="rig") for item in ((domain.get("rigSteps") or ()) if domain else ())],
+        + _rig_rows(domain),
         "loops": {
             "perPass": {},
             "total": 0,
@@ -234,8 +250,9 @@ def _new_textured_state(reference, *, spec, max_per_pass, max_total, domain_id, 
     rows = (
         [_step(sid, cmd, scope="setup") for sid, cmd in textured_rows(max_generations)]
         + [_step(sid, cmd, scope="final") for sid, cmd in DELIVER_STEPS]
-        # The domain's own checks that apply to a delivered GLB (rig track) stay the plugin's.
-        + [_step(*item, scope="rig") for item in ((domain.get("rigSteps") or ()) if domain else ())]
+        # The domain's own checks that apply to a delivered GLB (rig track) stay the plugin's,
+        # followed by the same base-owned post-rig gate sweep as the procedural path.
+        + _rig_rows(domain)
     )
     state = {
         "schemaVersion": SCHEMA_VERSION,
