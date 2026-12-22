@@ -598,24 +598,61 @@ def set_current_pass(state: dict[str, Any], pass_id: str) -> None:
     recompute(state)
 
 
+def _unresolved_stop_pass(spec: dict[str, Any], history: list[Any], current_pass: str) -> str | None:
+    latest_in_sequence_by_pass: dict[str, Any] = {}
+    for entry in history:
+        if not isinstance(entry, dict) or entry.get("outOfSequence") is True:
+            continue
+        pass_id = entry.get("passId")
+        if isinstance(pass_id, str) and pass_id:
+            latest_in_sequence_by_pass[pass_id] = entry.get("action")
+    ordered_pass_ids: list[str] = []
+    build_passes = spec.get("buildPasses")
+    if isinstance(build_passes, list):
+        for item in build_passes:
+            if isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"]:
+                ordered_pass_ids.append(item["id"])
+    for pass_id in latest_in_sequence_by_pass:
+        if pass_id not in ordered_pass_ids:
+            ordered_pass_ids.append(pass_id)
+    for pass_id in ordered_pass_ids:
+        if latest_in_sequence_by_pass.get(pass_id) == "stop":
+            return pass_id
+    if current_pass != "complete" and latest_in_sequence_by_pass.get(current_pass) == "stop":
+        return current_pass
+    return None
+
+
 def sync_from_spec(state: dict[str, Any], spec: dict[str, Any], current_pass: str) -> None:
-    set_current_pass(state, current_pass)
     history = spec.get("reviewHistory", [])
     if not isinstance(history, list):
         history = []
+    # A persisted cursor may already have consumed a stop under an older workflow,
+    # and a later outOfSequence continuation can advance completed_passes() past a
+    # stopped pass. Resolve any outstanding in-sequence stop across the authoritative
+    # ledger before applying pass transitions so resume cannot quietly bypass it.
+    # Re-running `state.py init` also does not clear a ledger stop: a fresh state
+    # re-reads the same reviewHistory and stops again until a newer in-sequence
+    # review is appended.
+    stopped_pass = _unresolved_stop_pass(spec, history, current_pass)
+    effective_pass = stopped_pass if stopped_pass is not None else current_pass
+    set_current_pass(state, effective_pass)
     review_cursor = min(int(state.get("reviewCursor", 0)), len(history))
     new_reviews = history[review_cursor:]
-    refinements = [
+    current_pass_reviews = [
         entry
         for entry in new_reviews
-        if isinstance(entry, dict)
-        and entry.get("passId") == current_pass
-        and entry.get("action") in REFINE_ACTIONS
+        if isinstance(entry, dict) and entry.get("passId") == effective_pass
     ]
-    if current_pass != "complete" and refinements:
+    refinements = [
+        entry
+        for entry in current_pass_reviews
+        if entry.get("action") in REFINE_ACTIONS
+    ]
+    if stopped_pass is None and effective_pass != "complete" and refinements:
         state.setdefault("passHistory", []).append(
             {
-                "passId": current_pass,
+                "passId": effective_pass,
                 "iteration": "refine",
                 "checklist": deepcopy(_entries(state, "pass")),
             }
@@ -637,8 +674,12 @@ def sync_from_spec(state: dict[str, Any], spec: dict[str, Any], current_pass: st
     loops = state["loops"]
     loops["perPass"] = per_pass
     loops["total"] = total
-    pass_count = per_pass.get(current_pass, 0)
-    if pass_count >= loops["maxPerPass"]:
+    pass_count = per_pass.get(effective_pass, 0)
+    if stopped_pass is not None:
+        state["status"] = "stopped"
+        state["currentStep"] = "stopped"
+        state["stopReason"] = f"review-action-stop:{stopped_pass}"
+    elif pass_count >= loops["maxPerPass"]:
         state["status"] = "stopped"
         state["currentStep"] = "stopped"
         state["stopReason"] = f"max-correction-loops-reached:{current_pass}:{pass_count}/{loops['maxPerPass']}"

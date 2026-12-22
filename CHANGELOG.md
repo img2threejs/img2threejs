@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Propagate in-sequence `reviewHistory` `action: "stop"` entries to local workflow state during `sync_from_spec` so `forge/next.py` halts with `STOP: review-action-stop:<pass>` even when `reviewCursor` already advanced (#92).
+
 ### 2.5.0 — Editable procedural details
 
 - Add the single-image procedural entry: `SKILL.md` routes an editable, procedural or code request
