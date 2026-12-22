@@ -180,6 +180,11 @@ tests.
 | `_shared/pipeline_routing.py` | Fail-closed weapon/character routing; below `0.82` confidence it resolves to `request-input`. |
 | `_shared/workflow_state.py`, `state.py`, `next.py` | The resumable ordered checklist and the next-action reporter. |
 
+For a live M4 opinion on an existing cup render, set `MINIMAX_API_KEY` and run
+`python3 forge/stage4_review/vlm_gate.py --eye eye.json --provider minimax --image render.png --target-class cup --model MiniMax-M4 --max-tokens 4096 --json`.
+Provide the independently measured class via `--geometry-class` when available. Only the intended class is sent to the model. The model reports the observed class and independently judges whether it matches the intended class, allowing equivalent names such as “mug” and “coffee mug”. When a geometry descriptor uses a known equivalent label, pass it via `--target-alias` (e.g. `--target-class "coffee mug" --target-alias mug`). A positive model vote cannot override an unrecognized measured class. Conflicting geometry or mixed target judgments yield an uncertain verdict.
+The per-sample output budget includes reasoning and the final score JSON.
+
 This table is a curated selection, not an inventory — `forge/` holds around ninety modules. The
 executable reference, with every flag and the measurement behind each threshold, is
 `grimoire/scripts.md`; the gate-by-gate contract is `grimoire/review/gates_reference.md`. The rest of
