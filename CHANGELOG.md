@@ -54,6 +54,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   generic authoring behavior above is from #210; the detail guide's missing-augmentation workaround
   applies only to release 2.0.1.
 
+### Fixed
+
+- Fit reference and render images inside comparison-sheet panels without cropping, preserving their full framing.
+
 ### Earlier changes
 
 - Make named host-model likeness review and candidate comparison available without installing or

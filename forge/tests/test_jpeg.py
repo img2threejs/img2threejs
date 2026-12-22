@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import shutil
+import struct
 import sys
 import tempfile
 import unittest
@@ -102,6 +103,23 @@ class JpegPortabilityTest(unittest.TestCase):
         "delight_albedo",
         "make_comparison_sheet",
     ]
+
+    def test_comparison_sheet_applies_jpeg_exif_orientation(self):
+        from make_comparison_sheet import load_image
+
+        app1 = FIXTURE.index(b"\xff\xe1")
+        app1_end = app1 + 2 + int.from_bytes(FIXTURE[app1 + 2:app1 + 4], "big")
+        tiff = b"MM" + struct.pack(">HIHHHIH2xI", 42, 8, 1, 274, 3, 1, 6, 0)
+        exif = b"Exif\0\0" + tiff
+        segment = b"\xff\xe1" + struct.pack(">H", len(exif) + 2) + exif
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "rotated.jpg"
+            path.write_bytes(FIXTURE[:app1] + segment + FIXTURE[app1_end:])
+            width, height, upright = load_image(path)
+        _, _, stored = decode_jpeg(FIXTURE)
+        self.assertEqual((width, height), (32, 32))
+        self.assertEqual(upright[:width], stored[(height - 1) * width::-width])
+        self.assertEqual(upright[-width:], stored[-1::-width])
 
     def test_every_load_image_reads_jpeg_without_sips(self):
         directory = Path(tempfile.mkdtemp())

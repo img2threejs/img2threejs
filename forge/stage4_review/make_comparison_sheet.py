@@ -18,8 +18,11 @@ import tempfile
 import zlib
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+FORGE = Path(__file__).resolve().parent.parent
+sys.path[:0] = [str(FORGE / "_shared"), str(FORGE)]
 from jpeg import UnsupportedJpeg, decode_jpeg, is_jpeg  # noqa: E402
+from stage0_route.images import _jpeg_header, prepare_reference  # noqa: E402
+from stage0_route.storage import RouteError  # noqa: E402
 
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
@@ -134,6 +137,15 @@ def load_image(path: Path) -> tuple[int, int, list[tuple[int, int, int, int]]]:
         jpeg_bytes = path.read_bytes()
         if is_jpeg(jpeg_bytes):
             try:
+                if b"Exif\0\0" in jpeg_bytes:
+                    try:
+                        _, orientation = _jpeg_header(jpeg_bytes)
+                        if orientation != 1:
+                            (width, height, _, upright), _ = prepare_reference(jpeg_bytes)
+                            return width, height, list(zip(upright[0::4], upright[1::4], upright[2::4], upright[3::4]))
+                    except RouteError:
+                        # Keep the existing decoder fallback for JPEGs outside the route's stricter contract.
+                        pass
                 return decode_jpeg(jpeg_bytes)[:3]
             except UnsupportedJpeg:
                 pass
@@ -155,6 +167,8 @@ def load_image(path: Path) -> tuple[int, int, list[tuple[int, int, int, int]]]:
 
 def composite_over_checker(pixel: tuple[int, int, int, int], x: int, y: int) -> tuple[int, int, int]:
     red, green, blue, alpha = pixel
+    if alpha == 255:
+        return red, green, blue
     background = 238 if ((x // 12 + y // 12) % 2 == 0) else 210
     mix = alpha / 255.0
     return (
@@ -164,24 +178,119 @@ def composite_over_checker(pixel: tuple[int, int, int, int], x: int, y: int) -> 
     )
 
 
-def resize_cover(
+def axis_samples(source_size: int, scaled_size: int) -> list[list[tuple[int, int]]]:
+    if scaled_size >= source_size:
+        # Pixel centers keep the outer cells the same width as the interior on integer upscales.
+        return [[(int((i + 0.5) * source_size / scaled_size), 1)] for i in range(scaled_size)]
+    samples = []
+    for i in range(scaled_size):
+        # Integer coordinates in units of 1/scaled_size source pixels.
+        start, end = i * source_size, (i + 1) * source_size
+        samples.append([
+            (p, min(end, (p + 1) * scaled_size) - max(start, p * scaled_size))
+            for p in range(start // scaled_size, (end - 1) // scaled_size + 1)
+        ])
+    return samples
+
+
+def sample_area(
+    pixels: list[tuple[int, int, int, int]],
+    width: int,
+    columns: list[tuple[int, int]],
+    rows: list[tuple[int, int]],
+    area: int,
+) -> tuple[int, int, int, int]:
+    if len(columns) == len(rows) == 1:
+        return pixels[rows[0][0] * width + columns[0][0]]
+    red = green = blue = opacity = 0
+    for y, y_weight in rows:
+        for x, x_weight in columns:
+            r, g, b, alpha = pixels[y * width + x]
+            # Weight RGB by coverage so hidden colors cannot tint visible edges.
+            coverage = x_weight * y_weight * alpha
+            red += r * coverage
+            green += g * coverage
+            blue += b * coverage
+            opacity += coverage
+    if not opacity:
+        return 0, 0, 0, 0
+    return round(red / opacity), round(green / opacity), round(blue / opacity), round(opacity / area)
+
+
+def opaque_box_rows(pixels, width, height, scaled_w, scaled_h):
+    columns = axis_samples(width, scaled_w)
+    rows = axis_samples(height, scaled_h)
+    area = sum(weight for _, weight in columns[0]) * sum(weight for _, weight in rows[0])
+    # Sum all three channels together. Each field can hold the maximum weighted
+    # channel sum, so the additions and multiplications cannot carry into its neighbor.
+    bits = (255 * area).bit_length()
+    mask = (1 << bits) - 1
+    red = [value << (2 * bits) for value in range(256)]
+    green = [value << bits for value in range(256)]
+    spans = []
+    for samples in columns:
+        first, first_weight = samples[0]
+        last, last_weight = samples[-1]
+        spans.append((first, first_weight, slice(first + 1, last), last, last_weight if last != first else 0))
+
+    cached_y, horizontal = -1, []
+    for source_rows in rows:
+        totals = [0] * scaled_w
+        for y, weight in source_rows:
+            if y != cached_y:
+                start = y * width
+                packed = [red[r] + green[g] + b for r, g, b, _ in pixels[start:start + width]]
+                # Only the two boundary pixels can have partial horizontal coverage.
+                horizontal = [
+                    packed[first] * first_weight + scaled_w * sum(packed[interior]) + packed[last] * last_weight
+                    for first, first_weight, interior, last, last_weight in spans
+                ]
+                cached_y = y
+            totals = [total + value * weight for total, value in zip(totals, horizontal)]
+        yield [(round((value >> (2 * bits)) / area),
+                round(((value >> bits) & mask) / area),
+                round((value & mask) / area)) for value in totals]
+
+
+def area_rows(pixels, width, height, scaled_w, scaled_h, offset_x, offset_y):
+    source_columns = axis_samples(width, scaled_w)
+    source_rows = axis_samples(height, scaled_h)
+    area = sum(weight for _, weight in source_columns[0]) * sum(weight for _, weight in source_rows[0])
+    for target_y, rows in enumerate(source_rows, start=offset_y):
+        yield (
+            composite_over_checker(sample_area(pixels, width, columns, rows, area), target_x, target_y)
+            for target_x, columns in enumerate(source_columns, start=offset_x)
+        )
+
+
+def resize_contain(
     width: int,
     height: int,
     pixels: list[tuple[int, int, int, int]],
     target_w: int,
     target_h: int,
 ) -> list[tuple[int, int, int]]:
-    scale = max(target_w / width, target_h / height)
+    """Fit the full silhouette inside the panel without cropping acceptance evidence."""
+    # Keep the contain-fit rounding and centering consistent with forge/textured/sheet.py:fit_box.
+    scale = min(target_w / width, target_h / height)
     scaled_w = max(1, round(width * scale))
     scaled_h = max(1, round(height * scale))
-    offset_x = max(0, (scaled_w - target_w) // 2)
-    offset_y = max(0, (scaled_h - target_h) // 2)
-    output: list[tuple[int, int, int]] = []
-    for y in range(target_h):
-        source_y = min(height - 1, max(0, int((y + offset_y) / scale)))
-        for x in range(target_w):
-            source_x = min(width - 1, max(0, int((x + offset_x) / scale)))
-            output.append(composite_over_checker(pixels[source_y * width + source_x], x, y))
+    offset_x = (target_w - scaled_w) // 2
+    offset_y = (target_h - scaled_h) // 2
+    # Flat grey bars keep the image bounds visible when the source itself is transparent.
+    bar = (230, 230, 230)
+    if (width > scaled_w or height > scaled_h) and all(pixel[3] == 255 for pixel in pixels):
+        fitted_rows = opaque_box_rows(pixels, width, height, scaled_w, scaled_h)
+    else:
+        fitted_rows = area_rows(pixels, width, height, scaled_w, scaled_h, offset_x, offset_y)
+    output = [bar] * (offset_y * target_w)
+    left_bar = [bar] * offset_x
+    right_bar = [bar] * (target_w - scaled_w - offset_x)
+    for row in fitted_rows:
+        output.extend(left_bar)
+        output.extend(row)
+        output.extend(right_bar)
+    output.extend([bar] * ((target_h - scaled_h - offset_y) * target_w))
     return output
 
 
@@ -243,10 +352,8 @@ def create_sheet(
     canvas = [(246, 242, 236)] * (canvas_w * canvas_h)
     fill_rect(canvas, canvas_w, gutter, gutter, panel_w, header_h, (40, 45, 48))
     fill_rect(canvas, canvas_w, gutter * 2 + panel_w, gutter, panel_w, header_h, (40, 45, 48))
-    fill_rect(canvas, canvas_w, gutter, gutter + header_h, panel_w, panel_h, (230, 230, 230))
-    fill_rect(canvas, canvas_w, gutter * 2 + panel_w, gutter + header_h, panel_w, panel_h, (230, 230, 230))
-    ref_panel = resize_cover(ref_w, ref_h, ref_pixels, panel_w, panel_h)
-    ren_panel = resize_cover(ren_w, ren_h, ren_pixels, panel_w, panel_h)
+    ref_panel = resize_contain(ref_w, ref_h, ref_pixels, panel_w, panel_h)
+    ren_panel = resize_contain(ren_w, ren_h, ren_pixels, panel_w, panel_h)
     blit(canvas, canvas_w, ref_panel, panel_w, gutter, gutter + header_h)
     blit(canvas, canvas_w, ren_panel, panel_w, gutter * 2 + panel_w, gutter + header_h)
     fill_rect(canvas, canvas_w, panel_w + gutter + gutter // 2, gutter, max(2, gutter // 5), canvas_h - gutter * 2, (170, 146, 92))

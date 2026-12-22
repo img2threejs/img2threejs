@@ -10,6 +10,7 @@ Run: python3 forge/tests/test_pipeline.py   (from skill root)
 """
 import json
 import re
+import runpy
 import struct
 import subprocess
 import sys
@@ -34,19 +35,22 @@ def run(script, *args):
     )
 
 
-def write_png(path, w=64, h=64):
-    """Write a minimal valid RGB PNG with a simple gradient (no PIL)."""
+def write_png(path, w=64, h=64, *, rgba=None):
+    """Write a minimal PNG from RGBA bytes or an RGB gradient (no PIL)."""
     raw = bytearray()
     for y in range(h):
         raw.append(0)  # filter type 0 per scanline
-        for x in range(w):
-            raw += bytes(((x * 4) % 256, (y * 4) % 256, ((x + y) * 2) % 256))
+        if rgba is not None:
+            raw += rgba[y * w * 4:(y + 1) * w * 4]
+        else:
+            for x in range(w):
+                raw += bytes(((x * 4) % 256, (y * 4) % 256, ((x + y) * 2) % 256))
 
     def chunk(tag, data):
         c = struct.pack(">I", len(data)) + tag + data
         return c + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
 
-    ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 6 if rgba is not None else 2, 0, 0, 0)
     png = (b"\x89PNG\r\n\x1a\n"
            + chunk(b"IHDR", ihdr)
            + chunk(b"IDAT", zlib.compress(bytes(raw), 9))
@@ -652,6 +656,92 @@ class PipelineTest(unittest.TestCase):
                 "--render", self.render, "--out", cmp, "--json")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue(cmp.exists() and cmp.stat().st_size > 0)
+
+    def test_comparison_sheet_cli_preserves_full_framing(self):
+        script = "stage4_review/make_comparison_sheet.py"
+        image_io = runpy.run_path(str(SCRIPTS / script))
+        out = self.dir / "framing.png"
+        colors = [(255, 0, 0), (0, 255, 0), (255, 255, 0), (0, 0, 255)]
+        bar = (230, 230, 230, 255)
+        panel_size, gutter, header = 128, 12, 28
+        render_color = (19, 43, 91)
+        image_io["write_png_rgb"](self.render, 4, 4, [render_color] * 16)
+
+        for ref_w, ref_h in [(4, 1), (1, 4), (4, 4)]:
+            with self.subTest(size=(ref_w, ref_h)):
+                pixels = [colors[y if ref_w == 1 else x] for y in range(ref_h) for x in range(ref_w)]
+                image_io["write_png_rgb"](self.ref, ref_w, ref_h, pixels)
+                result = run(script, "--reference", self.ref, "--render", self.render,
+                             "--out", out, "--panel-width", panel_size, "--panel-height", panel_size,
+                             "--gutter", gutter, "--json")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                payload = json.loads(result.stdout)
+                self.assertEqual((payload["panelWidth"], payload["panelHeight"]), (128, 128))
+                width, height, pixels = image_io["read_png"](out)
+                self.assertEqual((width, height), (2 * panel_size + 3 * gutter, panel_size + header + 2 * gutter))
+
+                def pixel(panel_x, x, y):
+                    return pixels[(gutter + header + y) * width + panel_x + x]
+
+                # The four source colors must be scaled uniformly, including the two ends.
+                expected = [(*color, 255) for color in colors for _ in range(32)]
+                if ref_w == 1:
+                    self.assertEqual([pixel(gutter, 64, y) for y in range(128)], expected)
+                    self.assertEqual([pixel(gutter, x, 0) for x in range(128)],
+                                     [bar] * 48 + [expected[0]] * 32 + [bar] * 48)
+                else:
+                    self.assertEqual([pixel(gutter, x, 64) for x in range(128)], expected)
+                    vertical = [expected[0]] * 128 if ref_h == 4 else [bar] * 48 + [expected[0]] * 32 + [bar] * 48
+                    self.assertEqual([pixel(gutter, 0, y) for y in range(128)], vertical)
+                # A render matching the panel aspect ratio has no bars, even beside a narrow reference.
+                render_x = panel_size + 2 * gutter
+                self.assertEqual({pixel(render_x, x, y) for y in range(128) for x in range(128)},
+                                 {(*render_color, 255)})
+
+    def test_comparison_sheet_cli_preserves_thin_subject_when_downscaled(self):
+        script = "stage4_review/make_comparison_sheet.py"
+        image_io = runpy.run_path(str(SCRIPTS / script))
+        out = self.dir / "thin.png"
+        width = 1920
+        border = bytes((0, 255, 0, 0)) * width
+        subject = bytes((255, 0, 0, 255)) * (width * 28)
+        write_png(self.ref, width, 30, rgba=border + subject + border)
+        result = run(script, "--reference", self.ref, "--render", self.render,
+                     "--out", out, "--panel-width", 128, "--panel-height", 128)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        sheet_width, _, pixels = image_io["read_png"](out)
+        # Both fitted rows contain the subject. Hidden green must not tint the checker.
+        for y in (115, 116):
+            self.assertEqual(pixels[y * sheet_width + 24 + 64], (254, 16, 16, 255))
+
+    def test_comparison_sheet_downscale_keeps_long_one_pixel_lines(self):
+        script = "stage4_review/make_comparison_sheet.py"
+        resize = runpy.run_path(str(SCRIPTS / script))["resize_contain"]
+        width, height = 4000, 40
+        ink = (255, 0, 0, 255)
+        row = [(0, 0, 0, 255)] * width
+        columns = [0, 61, 117, 194, 250, width - 1]
+        for x in columns:
+            row[x] = ink
+        panel = resize(width, height, row * height, 720, 128)
+        for x in columns:
+            with self.subTest(source_column=x):
+                self.assertTrue(any(rgb[0] > 0 for rgb in panel[x * 720 // width::720]))
+
+    def test_comparison_sheet_downscale_keeps_an_offset_diagonal(self):
+        script = "stage4_review/make_comparison_sheet.py"
+        resize = runpy.run_path(str(SCRIPTS / script))["resize_contain"]
+        width, height, panel_width = 768, 96, 128
+        pixels = [(0, 0, 0, 255)] * (width * height)
+        for x in range(height - 6):
+            pixels[(x + 6) * width + x] = (255, 255, 255, 255)
+
+        panel = resize(width, height, pixels, panel_width, panel_width)
+        top = (panel_width - height // 6) // 2
+        # Six white samples in a 6x6 footprint produce grey 42 with round-to-even.
+        for x in range(height // 6 - 1):
+            self.assertEqual(panel[(top + x + 1) * panel_width + x], (42, 42, 42))
+        self.assertEqual(panel[(top + 1) * panel_width + 1], (0, 0, 0))
 
     def test_append_review_gate_and_record(self):
         run("stage2_spec/new_sculpt_spec.py", "Oak", "--out", self.spec)
