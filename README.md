@@ -128,9 +128,9 @@ Generic objects and the static `procedural-character` profile are built in. Anim
 |---|---|---|---|
 | [character](https://github.com/img2threejs/plugin-character) | Character rigging and animation: skeleton from a GLB, skin conditioning, clip measurement, action design, and a twelve-check rig gate. | Public | `img2 add character --yes` |
 | [cs2](https://github.com/img2threejs/plugin-cs2) | Counter-Strike 2 weapon and glove skin reconstruction: intake contract, authoritative classification, finish/material recipes, and a blocking review gate. | Public | `img2 add cs2 --yes` |
-| [environment](https://github.com/img2threejs/plugin-environment) | Install and manage the private img2 environment plugin through the img2 harness. Authorized GitHub access is required. | **Private — authorized Git access required** | `img2 add environment --yes` |
-| [hello-cube](https://github.com/img2threejs/plugin-hello-cube) | Turn an image into a deterministic Three.js cube (contract exerciser) | Public | `img2 add hello-cube --yes` |
-| [img2glb](https://github.com/img2threejs/plugin-img2glb) | Turn an image into a GLB 3D mesh via the hosted TRELLIS space | Public | `img2 add img2glb --yes` |
+| [interior](https://github.com/img2threejs/plugin-interior) | Agent-operated image/reference analysis, Poly Haven acquisition, Blender/Python authoring and PBR, render/repair, bake/export, Three.js interaction and verified native/runtime/portable delivery. | Public | `img2 add interior --yes` |
+| [jev](https://github.com/img2threejs/plugin-jev) | Bounded four-purpose image-aware decision advisories plus legacy Environment checkpoint and repair advice; never acceptance authority. | Public | `img2 add jev --yes` |
+| [pixi2d](https://github.com/img2threejs/plugin-pixi2d) | Explicit 2D image reconstruction in the existing PixiJS host with editable nodes and a blocking, evidence-bound review gate. | Public | `img2 add pixi2d --yes` |
 <!-- plugins:end -->
 
 The table above is generated from the live catalog (`scripts/ci/plugin_table.py`). `img2 plugins` lists all plugins. Open each plugin's linked README for its input requirements, dependencies and tool setup.
@@ -158,7 +158,7 @@ Host usage of `0/0` means unavailable or unverified, not measured zero, and posi
 | `pixi2d` | Editable artwork in an existing PixiJS host | `2d-scene` | explicitly `--expected-output 2d`; never a downgrade from 3D |
 | `jev` | Optional image-aware routing advice | none; advice only | explicit login and per-run four-purpose disclosure/paid-call consent |
 
-`interior`, `pixi2d` and `jev` are absent from the generated catalog table above. Confirm local availability with `img2 plugins` and `img2 doctor`, because routing installs nothing. Jev is optional. Only if you choose Jev, you rather than the agent sign in and grant its per-run consent for image disclosure and paid calls, with the commands in the [routing guide](grimoire/intake/routing.md). Never paste a key into chat. Missing consent suspends explicit Jev routing, and an authenticated decline is distinct from an outage. Neither permits disclosure to another recipient. Executable fallback commands are refused before any fallback work, and the standalone OMP fallback adapter also refuses.
+Confirm local availability with `img2 plugins` and `img2 doctor`, because routing installs nothing. Jev is optional. Only if you choose Jev, you rather than the agent sign in and grant its per-run consent for image disclosure and paid calls, with the commands in the [routing guide](grimoire/intake/routing.md). Never paste a key into chat. Missing consent suspends explicit Jev routing, and an authenticated decline is distinct from an outage. Neither permits disclosure to another recipient. Executable fallback commands are refused before any fallback work, and the standalone OMP fallback adapter also refuses.
 
 CS2 0.3.0 uses a paired, incompatible terminal-request gate ABI. Core binds an immutable per-run descriptor into the authenticated review, and the global locator is discovery only. The CS2 evidence helper returns `routing-only` before policy loading or capture. The retained [CS2 evidence protocol](docs/PLUGINS.md#cs2-run-request-protocol) is not a supported CLI workflow or a terminal acceptance path in this release.
 
