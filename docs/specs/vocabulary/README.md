@@ -84,3 +84,30 @@ external identifiers, or review artifacts, but do not replace `source_refs`.
 `unverified` means useful terminology or a candidate claim that still needs
 confirmation. Do not encode unsupported certainty: lower `confidence`, select
 the appropriate status, and record the qualifying assumption instead.
+
+## Method cards (`core_3d_procedural.jsonl`)
+
+`core_3d_procedural.jsonl` holds method cards: what to measure, when a method does not apply and what
+to do instead, for single-image procedural work. They use the canonical row above with these
+conventions, so no field is added:
+
+- `observation_status` is `inferred` and `confidence` stays at or below 0.6. A card is never
+  `observed`: it describes a method, and an observation of an object comes only from marks on that
+  object's image.
+- `content` starts with `Use when` (the trigger), then the method, then a short Vietnamese gist.
+- `constraints` carry the labelled entries `Contraindicated:`, `Fallback:` and `Not object evidence:`.
+- `source_refs` name the guide section that holds the full procedure; `evidence_refs` with kind `tool`
+  name the executable path. Measurements are working defaults from that section, not results.
+- Only `title`, `aliases` and `content` are searched; `constraints` are read after a hit, so a
+  trigger or exclusion that must be found has to appear in `content` or `aliases`.
+
+Record ids are stable (`core.procedural.camera-pose`, `axial-fit`, `fastener-seat`, `hinge`,
+`thin-solid`, `surface-print`). The profile registers this file next to the other `core_3d` records;
+changing it changes the index fingerprint and rebuilds the local cache.
+
+Provenance: two different things share these six ids. The design-stage draft cards that preceded
+this file were `unverified` with confidence 0 and were never registered or indexed; they are not
+import-ready evidence and stay out of `core_3d`. The registered cards in this file were rewritten
+against the cited guide sections and ship as `inferred` with confidence 0.5. That confidence is in
+the method statement, not in any object, and it is not search relevance. Neither kind ever records
+a measurement of a photographed object.

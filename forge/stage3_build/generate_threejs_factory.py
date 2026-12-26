@@ -2369,8 +2369,18 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
         is_visual_hull = isinstance(geometry_descriptor.get("visualHull"), dict)
         return not is_implicit and not is_visual_hull
 
+    def _emitted_primitive(component: dict[str, Any]) -> str:
+        # An instanced-cluster emits its baseGeometry's call (see geometry_for()), so the
+        # helper that call needs is the base primitive's, not the cluster's.
+        descriptor = component.get("geometryDescriptor")
+        return resolve_instanced_cluster_base(
+            str(component.get("primitive")),
+            descriptor if isinstance(descriptor, dict) else {},
+            VALID_PRIMITIVES,
+        )
+
     used_primitives = {
-        str(component.get("primitive")) for component in components if _calls_geometry_for(component)
+        _emitted_primitive(component) for component in components if _calls_geometry_for(component)
     }
     implicit_components = [
         component

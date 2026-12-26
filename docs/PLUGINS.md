@@ -89,7 +89,7 @@ Run against a throwaway `$IMG2_HOME` (nothing of an existing setup touched), in 
    `permissions.additionalDirectories` to `~/.claude/settings.json` regardless of whether Claude
    Code is installed; the message `Claude Code not detected; settings left unchanged` means only
    that the directory is absent. Side-effect contract and how to suppress it:
-   [`docs/INSTALL.md` §3](INSTALL.md#3-add-a-plugin-only-if-you-need-one).
+   [`docs/INSTALL.md` §3](INSTALL.md#3-required-plugins-and-runtime-preflight).
 
 ## What a run sees depends on `$IMG2_HOME`
 
@@ -167,6 +167,76 @@ the review record with `--domain-review-json <report>.json --review-scene-json <
 checklist step carries the resolved paths, and a failed domain gate blocks `continue` even when the
 global fidelity score passes.
 
+### CS2 run-request protocol
+
+CS2 0.3.0 and the matching core deliberately replace the old `--terminal-inputs/--scene/--out`
+gate contract; old/new pairs fail closed. The reviewed single blocking declaration is:
+
+```text
+python3 {plugin_dir}/tools/cs2_review.py --terminal-request .img2/cs2-terminal/gate-request.json
+```
+
+Core creates `.img2/cs2-terminal/run-<32hex>/gate-request.json` with exactly `kind` =
+`img2.cs2-terminal-request`, integer `version` = 1, and `inputs`/`scene` path/SHA256 bindings
+inside that same run. Its immutable binding is in the authenticated quality context. The global
+file copies its bytes for generic discovery, never selects the host's authoritative attempt.
+Final verification invokes the explicit per-run descriptor, rechecks all evidence, independently
+captures routed deliveries, verifies every gate-envelope binding and consumes the held journal
+review. Plugin-owned `gate-review.json` is immutable; conflicting output refuses instead of overwriting.
+The gate envelope is `scope: mechanical-replay-only`, `terminalAuthority: false`, even on PASS.
+
+`forge/cs2_evidence.py prepare|consult` returns `routing-only` in this release, even in a non-routed
+workspace. The library protocol below is reference only, not an operational CLI workflow. It uses
+a separate `CS2EvidencePolicy` wrapping the full host-reviewed source/runtime admission. The
+SHA256-pinned external policy module defines `build_cs2_evidence_policy(workspace, run_id)`;
+it must be outside the workspace, core, selected plugin and selected harness. It is trusted
+host Python code, including its ambient imports, not a sandbox or a source-approval inference.
+`--plugin-root`, `--policy-module` and `--policy-sha256` are explicit host selections.
+`prepare` captures only after complete live admission and returns an immutable context binding.
+`consult` requires that binding (`--context/--context-sha256`), the same run/object, the four
+existing harness pins, and current Jev consent or explicit no-account attestation. It uses the
+actual controller journal; a pending review resumes the same binding without implicit recapture.
+No provider or paid inference is called by `prepare`.
+
+Host evidence receipts always retain `terminalAuthority: false`, `terminalAcceptance: false`
+and `deliverable: false`. They cannot satisfy routed workspace/held-verifier rules, and this API
+does not provide a standalone acceptance capability. Missing live host policy, calibrated material
+sources, source annotations, runtime/source approval or current authenticated quality refuses;
+authored metrics, workspace approval flags and a callable alone are not substitutes. Synthetic
+protocol tests are not production classifier/material/source/visual qualification.
+
+
+## Routed plugins and the advisory boundary
+
+`python3 forge/route.py` is a second way to reach a plugin: instead of naming a profile, the base
+discovers which installed plugins can serve each object, filters them by their own `route.json`
+card, and records a decision. Host-model routing is the default; Jev is optional. Either can
+choose only among eligible candidates, not grant acceptance. Integrated review, repair and
+completion are unavailable for everyone in this release. See the
+[routing and consent contract](../grimoire/intake/routing.md).
+
+A route card is `route.json` at the plugin root: `outputKind`, `costClass`, `requires`, `notFor`,
+`deps` and a `display` summary. The base reads it as data from a pinned checkout; it never runs a
+card's commands, and display text never decides eligibility.
+
+| Plugin | Edge (`from` to `to`) | Route card `outputKind` | Terminal output | Cost |
+|---|---|---|---|---|
+| `interior` | `image` to `interior-scene-candidate` | `3d-scene` | `3d-scene` | heavy |
+| `character` | `character-mesh` to `rigged-character` | `rigged-3d` | `rigged-3d` | heavy |
+| `cs2` | `image` to `cs2-skin-spec` | `spec-augmentation` | `3d-object` (consumed inside a base child) | local |
+| `pixi2d` | `image` to `pixi2d-scene` | `2d-scene` | `2d-scene` | local |
+| `jev` | four typed context-to-advisory edges | none | none; advice only | paid per call, after consent |
+
+- `pixi2d` is eligible only for an explicit 2D request (`--expected-output 2d`). A 3D request is never
+  downgraded to it, and a 2D request never reaches a 3D plugin.
+- `jev` is an optional advisory capability, not a subject domain or emission target. Only
+  explicit Jev use requires login and separate consent for image disclosure and paid calls.
+- Routed children remain pending in this release. The owning plugin's blocking gates and
+  authenticated semantic review are separate requirements, not unlocked by choosing a decider.
+- Discovery reads the harness registry and the pinned checkout only. It installs nothing, so a plugin
+  that is not installed in the active `$IMG2_HOME` is rejected with `provider-unavailable`; see
+  [what a run sees](#what-a-run-sees-depends-on-img2_home).
+
 ## Host skills
 
 The harness's `HOSTS` table (`~/.img2/harness/bin/img2.mjs`) names **Claude Code, Codex and
@@ -213,11 +283,15 @@ harness, not in a local patch.
 | `capabilities` → `data-fault`, exit 1 | a manifest failed to validate, or `argv[0]` does not resolve | read `problems[]`; `doctor` and `capabilities` must agree |
 | A domain step's command crashes the checklist | a placeholder from the wrong file's vocabulary | fix the plugin; `doctor` catches it first |
 | A prose row executed as a command | missing `actor: agent\|human` | declare `actor` on that row |
+| Explicit `--decider jev` prints `capability-unavailable` or `availability-unproven` | the optional Jev provider was missing or could not be pinned | check `img2 list` and the active `$IMG2_HOME`, or start a fresh host-model routing request |
+| Explicit `--decider jev` prints `requestedCommand: "img2-jev login"` | Jev credentials are missing or rejected | if still opting into Jev, the user runs the command personally; never ask for the key in chat |
 
 ## Where to read next
 
-- This pipeline's README — the plugin table (what each adds, its access level, its install command)
-  and the harness setup steps.
+- This pipeline's README: the plugin table (what each adds, its access level, its install command),
+  the routed-plugin summary and the harness setup steps.
+- [`grimoire/intake/routing.md`](../grimoire/intake/routing.md): the routing, consent, fallback and
+  terminal-ownership contract.
 - Harness `docs/PLUGIN_CONTRACT.md` — every normative rule (manifest schema, steps, gates,
   `domain.json`, the gate runner envelope, the emission-target socket).
 - Harness `docs/WRITING_A_PLUGIN.md` and `docs/plugin-wiki/` — authoring, worked scenarios, and the

@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Construction studies</title>
+<link rel="icon" href="data:,">
+<script>
+  if (new URLSearchParams(location.search).get('clean') === '1') document.documentElement.classList.add('clean');
+</script>
+<script type="importmap">
+  {"imports": {
+    "three": "./node_modules/three/build/three.module.js",
+    "three/addons/": "./node_modules/three/examples/jsm/",
+    "three/examples/jsm/": "./node_modules/three/examples/jsm/"
+  }}
+</script>
+<style>
+  :root { color-scheme: light; color: #27251f; background: #efede7; font: 100%/1.5 system-ui, sans-serif; }
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+  main { max-width: 86rem; margin: auto; padding: clamp(.75rem, 2vw, 1.5rem); }
+  header { display: flex; justify-content: space-between; align-items: end; flex-wrap: wrap; gap: .75rem; margin-bottom: .75rem; }
+  h1 { font: 400 clamp(1.5rem, 3vw, 2.1rem)/1.1 Georgia, serif; letter-spacing: -.02em; margin: 0 0 .15rem; }
+  p { margin: 0; }
+  header p, #orbit-help, #note { color: #5e584b; font-size: .9rem; }
+  label, legend { font-size: .83rem; font-weight: 650; }
+  select { display: block; margin-top: .3rem; min-width: 10rem; }
+  button, select {
+    background: #f7f5ef; color: inherit; border: 1px solid #b4ab99; border-radius: .3rem;
+    font: inherit; font-size: .88rem; padding: .42rem .65rem; cursor: pointer; min-height: 2.75rem;
+  }
+  button:hover, select:hover { border-color: #68573d; }
+  button[aria-pressed="true"] { background: #322c23; color: #f7f5ef; border-color: #322c23; }
+  :focus-visible { outline: 2px solid #704b2b; outline-offset: 3px; }
+  #stage { position: relative; height: clamp(19rem, 66svh, 48rem); background: #f7f5ef; border: 1px solid #d3cbbd; }
+  #status { position: absolute; inset: 1rem; margin: auto; height: max-content; text-align: center; }
+  canvas { display: block; width: 100%; height: 100%; cursor: grab; }
+  canvas:active { cursor: grabbing; }
+  canvas:focus-visible { outline-offset: -3px; }
+  footer { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: .9rem 2rem; padding-top: .85rem; }
+  fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+  legend { padding: 0; margin-bottom: .3rem; }
+  .buttons, .sliders { display: flex; flex-wrap: wrap; gap: .35rem; }
+  .sliders { gap: .75rem 1.5rem; }
+  input[type="range"] { display: block; accent-color: #6b4928; width: 9rem; min-height: 2.75rem; margin: 0; }
+  #orbit-help { flex-basis: 100%; padding-top: .7rem; border-top: 1px solid #d3cbbd; }
+  .clean main { padding: 0; max-width: none; }
+  .clean header, .clean footer { display: none; }
+  .clean #stage { height: 100dvh; border: 0; }
+</style>
+<main>
+  <header>
+    <div>
+      <h1>Construction studies</h1>
+      <p>Two original objects, built from editable geometry.</p>
+    </div>
+    <label for="model">Object
+      <select id="model">
+        <option value="lens">Lens</option>
+        <option value="radio">Pocket radio</option>
+      </select>
+    </label>
+  </header>
+  <div id="stage">
+    <p id="status" role="status">Loading local study modules…</p>
+  </div>
+  <footer>
+    <fieldset>
+      <legend>View</legend>
+      <div class="buttons">
+        <button type="button" data-view="fixed" aria-pressed="true">Fixed</button>
+        <button type="button" data-view="front" aria-pressed="false">Front</button>
+        <button type="button" data-view="right" aria-pressed="false">Right</button>
+        <button type="button" data-view="rear" aria-pressed="false">Rear</button>
+        <button type="button" data-view="left" aria-pressed="false">Left</button>
+        <button type="button" data-view="macro" aria-pressed="false">Close-up</button>
+        <button type="button" data-view="inspect" aria-pressed="false" id="inspect">Optics</button>
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend>Surface</legend>
+      <button type="button" id="clay" aria-pressed="false" title="Hide colour and print to check the real relief">Clay</button>
+    </fieldset>
+    <div class="sliders">
+      <div>
+        <label><span id="detail-label">Lift the cap</span>
+          <input id="detail" type="range" min="0" max="1" step="0.01" value="0">
+        </label>
+        <p id="note" role="status"></p>
+      </div>
+      <label>Move the key light
+        <input id="light" type="range" min="0" max="1" step="0.01" value="0.35">
+      </label>
+    </div>
+    <p id="orbit-help">Drag or use arrow keys to orbit. Scroll, pinch, or press + / − to zoom.</p>
+  </footer>
+</main>
+<!-- Only a failed fetch fires error. A module that throws while starting still fires load. -->
+<script type="module" src="./viewer.mjs"
+  onerror="document.querySelector('#status').textContent = 'Could not load the studies. See README.md for local setup.'"
+  onload="const line = document.querySelector('#status');
+    if (!window.__IMG2THREEJS_READY__ &amp;&amp; line.textContent === 'Loading local study modules…') {
+      line.textContent = 'The studies failed to start. See README.md for local setup.';
+    }"></script>
