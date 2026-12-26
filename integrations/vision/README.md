@@ -11,6 +11,15 @@ python3 forge/stage1_intake/run_vision_adapter.py prefetch
 python3 forge/stage1_intake/run_vision_adapter.py health
 ```
 
+Behind a proxy with its own certificate authority, set `SSL_CERT_FILE` to that CA bundle before `prefetch`.
+huggingface-hub 1.x uses httpx, which ignores `REQUESTS_CA_BUNDLE`.
+
+To run the adapters end to end after changing this environment:
+
+```bash
+IMG2THREEJS_VISION_SMOKE=1 python3 -m unittest discover -s forge/tests -p 'test_optional_vision_adapter_smoke.py'
+```
+
 Use:
 
 ```bash

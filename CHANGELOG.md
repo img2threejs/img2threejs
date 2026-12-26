@@ -54,6 +54,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   generic authoring behavior above is from #210; the detail guide's missing-augmentation workaround
   applies only to release 2.0.1.
 
+### Optional vision adapters
+
+- Security: `integrations/vision` now needs `transformers>=5.10.1,<6` (locked at 5.10.1) instead of `>=4.56,<5`. 4.57.6 is
+  listed in six advisories, four of them code execution. `forge/` is unchanged and still stdlib-only. If you already have
+  `integrations/vision/.venv`, run `uv sync --project integrations/vision --python 3.11` again. That moves huggingface-hub
+  to 1.x; models you already downloaded keep working, so no new `prefetch` is needed.
+- Tests: `test_optional_vision_adapter_smoke.py` runs `health`, `segment` and `depth` against the real weights when
+  `IMG2THREEJS_VISION_SMOKE=1` is set. It skips otherwise.
+
 ### Earlier changes
 
 - Make named host-model likeness review and candidate comparison available without installing or
