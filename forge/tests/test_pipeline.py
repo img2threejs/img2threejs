@@ -514,6 +514,22 @@ class PipelineTest(unittest.TestCase):
         self.assertIn("setMatrixAt", ts)
         self.assertNotIn("new THREE.Mesh(geo, mat)", ts)  # no leftover clone loop
 
+    def test_repetition_system_rejects_primitives_that_would_become_a_box(self):
+        # The factory silently swapped both of these for a plain box.
+        run("stage2_spec/new_sculpt_spec.py", "Oak", "--out", self.spec)
+        spec = json.loads(self.spec.read_text())
+        system = {"id": "bolts", "level": "macro", "count": 6, "parent": "root"}
+        for primitive, ok in (
+            ("instanced-cluster", False), ("not-a-primitive", False), (["box"], False),
+            ("cylinder", True), (None, True),
+        ):
+            with self.subTest(primitive=primitive):
+                spec["repetitionSystems"] = [{**system, "primitive": primitive}]
+                self.spec.write_text(json.dumps(spec))
+                r = run("stage2_spec/validate_sculpt_spec.py", self.spec, "--json")
+                errors = [e for e in json.loads(r.stdout)["errors"] if "repetitionSystems[0]" in e]
+                self.assertEqual(not errors, ok, errors)
+
     def test_geometry_for_raises_for_unimplemented_primitive(self):
         # The GeometryNotImplementedError guard still protects any FUTURE primitive added to
         # VALID_PRIMITIVES without a geometry_for() branch (never a silent box fallback).

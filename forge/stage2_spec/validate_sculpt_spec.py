@@ -1637,6 +1637,31 @@ def validate_components(
         warnings.append("only one component found; this is likely still blockout quality")
 
 
+def validate_repetition_systems(spec: dict[str, Any], errors: list[str]) -> None:
+    """Reject repetition primitives the factory would silently replace with a box.
+
+    A repetition system has no geometryDescriptor, so an instanced-cluster here has no
+    baseGeometry to resolve. An omitted primitive stays valid: the factory defaults it to box."""
+    systems = spec.get("repetitionSystems")
+    if not isinstance(systems, list):
+        return
+    allowed = VALID_PRIMITIVES - {"instanced-cluster"}
+    for index, system in enumerate(systems):
+        if not isinstance(system, dict) or system.get("primitive") is None:
+            continue
+        primitive = system["primitive"]
+        if isinstance(primitive, str) and primitive in allowed:
+            continue
+        label = f"repetitionSystems[{index}] {system.get('id')!r}"
+        if primitive == "instanced-cluster":
+            errors.append(
+                f"{label} primitive must not be 'instanced-cluster': a repetition system is already "
+                "instanced, so set primitive to the repeated shape itself (for example 'cylinder')"
+            )
+        else:
+            errors.append(f"{label} primitive must be one of: {', '.join(sorted(allowed))}")
+
+
 def validate_quality_targets(spec: dict[str, Any], errors: list[str], warnings: list[str]) -> None:
     targets = spec.get("qualityTargets")
     if targets is None:
@@ -2830,6 +2855,7 @@ def validate_spec(spec: dict[str, Any]) -> tuple[list[str], list[str]]:
     validate_pipeline_routing_contract(spec, errors)
     validate_cs2_view_dependent_environment(spec, errors)
     validate_components(spec, material_ids, evidence_ids, errors, warnings)
+    validate_repetition_systems(spec, errors)
     lod_plan = spec.get("lodPlan")
     if lod_plan is not None and not isinstance(lod_plan, list):
         errors.append("lodPlan must be an array")
