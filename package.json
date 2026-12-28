@@ -35,7 +35,7 @@
   ],
   "devDependencies": {
     "playwright-core": "1.57.0",
-    "three": "0.186.1"
+    "three": "0.188.0"
   },
   "keywords": [
     "img2threejs",

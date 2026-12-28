@@ -4,7 +4,8 @@ These ES modules are independent of the reconstruction pipeline. Import them fro
 from `img2threejs/runtime/scripts/detail-budget.mjs` and `img2threejs/runtime/scripts/action-fx.mjs`
 in the npm package that includes them. Supply your application's Three.js instance and, for sound,
 its own `AudioContext`. Neither module imports Three.js, accesses browser globals on import, or
-loads assets. The examples and checks use Three.js r186 and Chromium/WebGL 2.
+loads assets. The example and checks use Three.js 0.188.0 (r188) and Chromium/WebGL 2.
+The example was also checked against the previous pin, 0.186.1 (r186).
 
 ## Count and reduce detail
 
