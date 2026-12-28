@@ -54,7 +54,10 @@ playButton.onclick = () => skill.play(performance.now() / 1000);
 enableSoundButton.onclick = async () => {
   playButton.disabled = true;           // wait for the mixes, so the first hit cannot stall
   try { if (await skill.unlockSound()) await skill.prepareSound(); }
-  finally { playButton.disabled = false; }
+  catch (error) {
+    // Tell the user. This button stays enabled to try again, and Play works without the missing sounds.
+    console.warn('Sound is not ready', error);
+  } finally { playButton.disabled = false; }
 };
 muteButton.onclick = () => skill.setMuted(true);
 let last = performance.now() / 1000;
@@ -75,9 +78,12 @@ Use the same monotonic host clock for transport commands and `advance`. A frame 
 older than the last command, such as a `requestAnimationFrame` timestamp taken just before a click,
 holds the current position; anything older is treated as a different clock and throws. Commands can
 come straight from input events, between frames: they never move the camera, and the next `advance`
-shows their kick. Call `advance` before every render, also while paused or after a `seek`; it then
-only repeats the kick of the frozen frame. `pause(now)` freezes the sampled pose and cuts voices;
-`seek(actionSeconds, now)` draws the exact pose without replaying sounds. `stop()` rewinds and
+shows their kick. Call `advance` before every render, also while paused or stopped; it then only
+repeats the kick of the frozen frame. `pause(now)` freezes the sampled pose and cuts voices;
+`seek(actionSeconds, now)` draws the exact pose without replaying sounds. A `seek` during play keeps
+playing from the new position; a `seek` while paused stays paused. If you draw several passes per
+animation frame, pass the frame duration to `advance` once per animation frame and leave it out of
+any further call: adaptive quality counts every duration it gets as one more frame. `stop()` rewinds and
 clears; play after natural completion restarts. Hit-stop freezes the visual position without
 delaying the contact sound. `duration` is in action seconds; `hostTime(actionSeconds)` includes
 preceding holds and maps exact contact to the start of its hold. Clock dispatch is not a hardware
@@ -94,8 +100,9 @@ so a raycast can follow. Several skills may share one camera, in any order: adva
 render, then restore. `reducedMotion` drops camera rotation and zoom and most of the kick; it is
 `false` unless you pass it. Disposal leaves the borrowed models, anchors, camera and audio context
 intact. A supplied `depthTexture` enables smoke's soft opaque-depth intersection and keeps the black
-hole from repeating objects that stand in front of it; the caller must provide the opaque prepass
-matching the current camera and framebuffer viewport. Without it, turn the bending off with
+hole from repeating objects that stand in front of it, down to one pixel wide; the background right
+around such an object's bent image stays unbent. The caller must provide the opaque prepass
+matching the current camera and framebuffer viewport, at the same resolution. Without it, turn the bending off with
 `effects: { energy: { bend: false } }` if such copies show.
 
 Presets are authored for a weapon about three units long. To fit another size, scale `parent`
@@ -103,13 +110,19 @@ uniformly: sprites, light reach and the camera kick follow it. Non-uniform world
 from an ancestor, is not supported. The effect lights stay in the scene at zero intensity between
 uses, so the first flash does not make Three.js rebuild your materials. The renderer computes them
 for every lit material from creation until disposal, dark or not: one for lightning, plus one for
-each lit fire cue that burns at the same time, and never more than the tier's limit below.
+each lit fire cue that burns at the same time, and never more than the tier's limit below. When
+fires outnumber lamps, the timeline decides which fire has one: the brighter over the time they burn
+together, or the first of two similar ones. The other then burns without lighting the floor. A lamp
+that changes fire fades out first, moves while dark and fades in again.
 `stats().lamps` counts them; `stats().lights` counts the lit ones.
 
 `unlockSound()` must follow a user gesture. It then prepares the preset's sounds in short background
 slices, and `prepareSound()` returns that same work as a promise. It resolves to `true` when every
 mix is ready, or `false` without sound or after disposal. A `play` that does not wait still sounds
-right, but synthesizes what is missing on that frame. `prepareSound()` may also run before the
+right, but synthesizes what is missing on that frame. If the browser refuses memory for a sound,
+`prepareSound()` rejects; what is finished is kept, and the next `prepareSound`, `unlockSound` or
+`play` tries the rest again. A sound that fails during play is skipped with a console warning, and
+the picture goes on. `prepareSound()` may also run before the
 gesture if the context already exists. After a phone call or screen lock, sound resumes when the
 browser returns the context to `running`; if it leaves the context suspended, call `unlockSound()`
 from the next gesture.

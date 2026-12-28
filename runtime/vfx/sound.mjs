@@ -162,7 +162,12 @@ export function createSound({ context, destination = context.destination, maxVoi
       work = synthesize(context, LAYERS[name], createRandom(seed ^ Math.imul(Object.keys(LAYERS).indexOf(name) + 1, 0x9e3779b1)));
       building.set(name, work);
     }
-    const step = work.next();
+    let step;
+    try { step = work.next(); }
+    catch (error) {
+      building.delete(name); // a generator that threw is spent; the next attempt starts this layer again
+      throw error;
+    }
     if (step.done) {
       cache.set(name, step.value);
       building.delete(name);
@@ -280,11 +285,11 @@ export function createSound({ context, destination = context.destination, maxVoi
           volume.gain.linearRampToValueAtTime(0, end);
         }
         source.connect(volume).connect(out);
-        voice.nodes.push({ source, gain: volume });
+        source.start(when, offset, length);
+        voice.nodes.push({ source, gain: volume }); // only started sources may be stopped
         voice.end = Math.max(voice.end, when + length/rate);
         voice.playing++;
         source.onended = () => { if (--voice.playing === 0) disconnect(voice, false); };
-        source.start(when, offset, length);
       }
     },
     cancel,

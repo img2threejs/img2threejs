@@ -217,7 +217,9 @@ export function createWeaponSkill(THREE, {
       if (cue.sound) {
         const difference = hostPosition - timing.toHost(cue.at);
         const tolerance = 2 * Number.EPSILON * Math.max(1, lastNow, hostPosition);
-        sound.trigger(cue, difference <= tolerance ? 0 : difference);
+        // The picture goes on without a sound that fails, for example for want of memory; the next play tries it again.
+        try { sound.trigger(cue, difference <= tolerance ? 0 : difference); }
+        catch (error) { console.warn(`Weapon VFX: no sound for cue ${cue.id}`, error); }
       }
     },
     cancel() { sound.cancel(); },

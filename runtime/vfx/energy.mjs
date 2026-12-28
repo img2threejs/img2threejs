@@ -77,13 +77,13 @@ const lensFragment = `
   #ifdef SCENE_DEPTH
     uniform sampler2D opaqueDepth;
     uniform vec4 viewport;
-    // True when something opaque in front of the lens touches this pixel or a neighbour that filtering would mix in.
+    // True when something opaque in front of the lens is in the four texels that filtering reads here, or right beside
+    // them: antialiasing lets an object colour the next pixel without reaching its depth sample.
     bool covered(vec2 pixel) {
+      vec2 first=floor(pixel-.5)-.5;
       float nearest=1.;
-      for(int i=0;i<4;i++) {
-        vec2 corner=vec2(i<2 ? -1. : 1., i==0 || i==2 ? -1. : 1.);
-        nearest=min(nearest,texture2D(opaqueDepth,clamp((pixel+corner-viewport.xy)/viewport.zw,0.,1.)).r);
-      }
+      for(float y=0.;y<4.;y++) for(float x=0.;x<4.;x++)
+        nearest=min(nearest,texture2D(opaqueDepth,clamp((first+vec2(x,y)-viewport.xy)/viewport.zw,0.,1.)).r);
       return nearest<gl_FragCoord.z;
     }
   #endif
@@ -119,12 +119,12 @@ const lensFragment = `
     if(refraction>.5) {
       // Pixels already on screen, pulled inward around the horizon; the pull is zero at the billboard rim.
       float pull=H*H/r*.86*(1.-smoothstep(.45,1.,r));
-      vec2 shift=-q/r*pull/vec2(dFdx(q.x),dFdy(q.y));
+      vec2 source=clamp(gl_FragCoord.xy-q/r*pull/vec2(dFdx(q.x),dFdy(q.y)),.001*screen,.999*screen);
       #ifdef SCENE_DEPTH
         // Light from behind the lens cannot carry the picture of something in front of it.
-        if(covered(gl_FragCoord.xy+shift)) shift=vec2(0.);
+        if(covered(source)) source=gl_FragCoord.xy;
       #endif
-      vec3 sky=texture2D(behind,clamp((gl_FragCoord.xy+shift)/screen,.001,.999)).rgb;
+      vec3 sky=texture2D(behind,source/screen).rgb;
       gl_FragColor.rgb+=sky*(1.-shadow)*(1.-.35*halo);
       cover=1.;
     }

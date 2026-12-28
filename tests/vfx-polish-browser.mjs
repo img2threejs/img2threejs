@@ -179,6 +179,66 @@ test('the void hole does not repeat something in front of it once it knows the s
   await page.close();
 });
 
+// On an even background bending changes nothing, so any pixel the strip alters outside itself is a copy, a hole or a rim.
+for (const [name, source] of [['the installed release', pinned], ...releases.map((folder, i) => [folder.split('/').at(-1), `/releases/${i}/three.module.js`])]) {
+  test(`with scene depth a strip in front of the void hole leaves no trace beside itself with ${name}`, { timeout: 60_000 }, async () => {
+    const { page, errors } = await lensBench(source);
+    const seen = await page.evaluate(async source => {
+      const T = await import(source), vfx = await import('/runtime/vfx/index.mjs'), N = 240, out = [];
+      for (const [antialias, depth] of [[false, false], [false, true], [true, true]]) {
+        const renderer = new T.WebGLRenderer({ antialias, preserveDrawingBuffer: true }), gl = renderer.getContext();
+        renderer.setSize(N, N);
+        const scene = new T.Scene(), layer = new T.Group(), ground = new T.Object3D();
+        scene.add(layer, ground); scene.background = new T.Color(0x2040a0);
+        const prepass = new T.WebGLRenderTarget(N, N, { depthTexture: new T.DepthTexture(N, N) });
+        const skill = vfx.createWeaponSkill(T, { parent: layer, weapon: ground, anchors: { ground }, preset: 'void-collapse', quality: 'mobile',
+          depthTexture: depth ? prepass.depthTexture : undefined });
+        skill.seek(.7, 0);
+        const lens = layer.getObjectByName('Event horizon');
+        layer.traverse(o => { if (o !== lens && (o.isMesh || o.isPoints)) o.visible = false; });
+        scene.updateMatrixWorld(true);
+        const centre = lens.getWorldPosition(new T.Vector3()), half = 1.25*lens.getWorldScale(new T.Vector3()).x, pixel = 2*half/N;
+        const camera = new T.OrthographicCamera(-half, half, half, -half, .1, 40);
+        camera.position.copy(centre); camera.position.z += 20;
+        const strip = new T.Mesh(new T.PlaneGeometry(1, 4*half), new T.MeshBasicMaterial({ color: 0xffff00 }));
+        scene.add(strip);
+        const read = (showStrip, showLens) => {
+          strip.visible = showStrip; lens.visible = false;
+          renderer.setRenderTarget(prepass); renderer.render(scene, camera);
+          lens.visible = showLens;
+          renderer.setRenderTarget(null); renderer.render(scene, camera);
+          const px = new Uint8Array(N*N*4);
+          gl.readPixels(0, 0, N, N, gl.RGBA, gl.UNSIGNED_BYTE, px);
+          return px;
+        };
+        const plain = read(false, false), bare = read(false, true);
+        for (const width of [1, 12]) for (const tilt of [0, .35]) for (const offset of [0, .3, .6]) {
+          strip.scale.x = width*pixel; strip.rotation.z = tilt;
+          strip.position.copy(centre).add(new T.Vector3((52 + width/2 + offset)*pixel, 0, 5));
+          const own = read(true, false), both = read(true, true);
+          let size = 0, traces = 0, worst = 0;
+          for (let i = 0; i < N*N*4; i += 4) {
+            const differs = (a, b) => Math.max(Math.abs(a[i]-b[i]), Math.abs(a[i+1]-b[i+1]), Math.abs(a[i+2]-b[i+2]));
+            if (differs(own, plain) > 0) { size++; continue; }
+            const trace = differs(both, bare);
+            traces += trace > 3; worst = Math.max(worst, trace);
+          }
+          out.push({ antialias, depth, width, tilt, offset, size, traces, worst, bent: lens.material.uniforms.refraction.value, error: gl.getError() });
+        }
+        skill.dispose(); prepass.dispose(); renderer.dispose(); renderer.forceContextLoss();
+      }
+      return out;
+    }, source);
+    for (const { depth, width, size, traces, bent, error, ...rest } of seen) {
+      const text = JSON.stringify({ depth, width, size, traces, ...rest });
+      assert.ok(size >= 239*width && bent === 1 && error === 0, text);
+      if (depth) assert.equal(traces, 0, text); else assert.ok(traces > 50, `the copy without depth is the documented limit: ${text}`);
+    }
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+}
+
 // CI installs one Three.js, so the older argument order is imitated there. IMG2_VFX_THREE adds real releases.
 for (const [name, source, positionFirst] of [['the installed release', pinned], ['the argument order before r165', pinned, true],
   ...releases.map((folder, i) => [folder.split('/').at(-1), `/releases/${i}/three.module.js`])]) {

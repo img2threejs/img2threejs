@@ -296,6 +296,55 @@ test('no combination of cues puts more effect lights in the scene than the tier 
   skill.dispose();
 });
 
+// Fire lamps only: a lightning lamp is meant to jump.
+const firelight = parent => { const out = []; parent.traverse(o => { if (o.isPointLight && o.color.getHex() === 0xff984a) out.push([o.intensity, ...o.position.toArray()]); }); return out; };
+
+test('a fire lamp never moves or jumps while it is lit, played or sought', () => {
+  const fire = (id, at, rest) => ({ id, at, anchor: 'ground', vfx: { fire: { light: 24, duration: 2.5, embers: false, ...rest } } });
+  const bolt = { id: 'bolt', at: 0, anchor: 'ground', vfx: { lightning: { leadIn: false, duration: .1 } } };
+  // [cues, the sides one mobile lamp must light, in order]
+  const cases = {
+    'two equal fires': [[bolt, fire('left', .12), fire('right', .33)], ['left']],
+    'a blast beside a long fire': [[bolt, fire('left', .12, { duration: 4 }), fire('right', 1.4, { mode: 'burst', duration: 1, light: 60 })], ['left', 'right', 'left']],
+    'a fire that outlasts another': [[bolt, fire('left', .12, { duration: 1 }), fire('right', .6, { duration: 3 })], ['left', 'right']],
+    'a stronger fire on the same spot': [[bolt, fire('left', .12), { ...fire('second', 1, { light: 60 }), anchor: 'left' }], ['left']],
+    'one fire right after another': [[bolt, fire('left', .12, { duration: 1 }), fire('right', 1.12)], ['left', 'right']],
+    'a fire hidden by two newer ones for a while': [[fire('left', .1, { duration: 4 }), fire('right', 1, { duration: 1 }), fire('ground', 1.3, { duration: 1 })], null],
+  };
+  for (const [name, { cues }] of Object.entries(PRESETS)) {
+    const fires = cues.filter(cue => cue.vfx.fire).map(({ id, at, anchor, vfx }) => ({ id, at, anchor, vfx: { fire: vfx.fire } }));
+    if (fires.length) cases[name] = [fires, null];
+  }
+  for (const [name, [cues, order]] of Object.entries(cases)) for (const quality of Object.keys(QUALITY)) for (const hz of [60, 120]) {
+    const s = stage(), left = new THREE.Object3D(), right = new THREE.Object3D();
+    left.position.x = -3; right.position.x = 3; s.parent.add(left, right); s.scene.updateMatrixWorld(true);
+    const skill = createWeaponSkill(THREE, { ...s, quality, seed: 267, preset: { duration: 4.2, cues }, anchors: { ...s.anchors, left, right } });
+    const label = `${name} on ${quality} at ${hz} Hz`, seen = [], sides = [];
+    skill.play(0);
+    for (let i = 0; skill.stats().state === 'playing'; i++) {
+      skill.advance(i/hz);
+      const { position, lights, lamps } = skill.stats(), now = firelight(s.parent), before = seen.at(-1)?.[1] ?? now;
+      seen.push([position, now]);
+      assert.ok(lamps <= QUALITY[quality].lights && lights <= lamps, `${label}: ${lights} of ${lamps} lights`);
+      now.forEach(([power, x, ...rest], k) => {
+        const [old, ...from] = before[k], text = `${label}, lamp ${k} at ${position.toFixed(3)}: ${before[k]} to ${now[k]}`;
+        // The phoenix strike hides the kindling on the same spot; its light shifts within that fire's base.
+        if (power > 0 && old > 0) assert.ok(apart([x, ...rest], from) < (name in PRESETS ? .6 : .1), `moved while lit: ${text}`);
+        const side = x < 0 ? 'left' : 'right';
+        const flash = name === 'a blast beside a long fire' && side === 'right' && power > old; // an authored blast lights up at once
+        if (order && !flash) assert.ok(Math.abs(power - old) < 5 * 60/hz, `jumped: ${text}`);
+        if (power > 1 && sides.at(-1) !== side) sides.push(side);
+      });
+    }
+    if (order && quality === 'mobile') assert.deepEqual(sides, order, label);
+    for (const [position, lamps] of [...seen].reverse()) if (position < skill.duration) {
+      skill.seek(position, 0);
+      assert.deepEqual(firelight(s.parent), lamps, `${label}: seek to ${position}`);
+    }
+    skill.dispose();
+  }
+});
+
 test('light reaches as far across a scaled scene', () => {
   const sample = scale => {
     const s = stage({ scale }), skill = createWeaponSkill(THREE, s);
@@ -385,6 +434,53 @@ test('an immediate first play finishes the sound already being built and starts 
   const silent = createWeaponSkill(THREE, stage());
   assert.equal(await silent.prepareSound(), false);
   silent.dispose();
+});
+
+test('one refused allocation costs one attempt, not the sounds after it and never the picture', async t => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  const preset = { duration: 2, cues: [{ id: 'hit', at: 0, anchor: 'ground', vfx: { sound: { preset: 'heavy-impact' }, shockwave: {} } }] };
+  const make = refuse => {
+    const context = new FakeAudio(), create = context.createBuffer.bind(context);
+    let calls = 0;
+    context.createBuffer = (...size) => { if (++calls === refuse) throw new RangeError('refused'); return create(...size); };
+    return { context, skill: createWeaponSkill(THREE, { ...stage(), preset, audio: { context, spatial: false } }) };
+  };
+  // Six layers, then the mix as the control case.
+  for (const refuse of [7, 1, 2]) {
+    const patient = make(refuse);
+    const [a, b] = await Promise.allSettled([patient.skill.prepareSound(), patient.skill.prepareSound()]);
+    assert.match(`${a.reason} ${b.reason}`, /refused.*refused/);
+    assert.equal(await patient.skill.prepareSound(), true, `retry after allocation ${refuse}`);
+    assert.equal(patient.context.buffers, 7, 'finished layers are kept');
+    assert.equal(await patient.skill.unlockSound(), true);
+    patient.skill.play(0);
+    assert.equal(patient.context.started, 1);
+    patient.skill.dispose();
+
+    // Play does not wait, so the refusal can land inside the frame.
+    const hasty = make(refuse);
+    await hasty.skill.unlockSound();
+    hasty.skill.play(0); hasty.skill.advance(.1);
+    assert.equal(hasty.skill.stats().position, .1);
+    assert.ok(hasty.skill.stats().drawCalls > 0, 'the picture goes on');
+    hasty.skill.stop(); hasty.context.started = 0;
+    hasty.skill.play(1);
+    assert.equal(hasty.context.started, 1, `play after allocation ${refuse}`);
+    hasty.skill.dispose();
+  }
+  assert.ok(warn.mock.callCount() > 0, 'a skipped sound is reported');
+
+  // A source that would not start must not break the next command either.
+  const { context, skill } = make(0), source = context.createBufferSource.bind(context);
+  context.createBufferSource = () => {
+    let started = false;
+    return { ...source(), start() { if (context.started++ === 0) throw new RangeError('refused'); started = true; },
+      stop() { if (!started) throw new Error('never started'); } };
+  };
+  await skill.unlockSound(); await skill.prepareSound();
+  skill.play(0); skill.pause(.1); skill.seek(0, .2); skill.stop(); skill.play(1);
+  assert.equal(context.started, 2);
+  skill.dispose();
 });
 
 test('one cue can be switched off by name without moving the others', () => {
