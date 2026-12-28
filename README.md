@@ -72,6 +72,14 @@ A successful run gives you an editable JSON spec, a Three.js factory that return
 
 Starting from a clean setup and prefer to run the commands yourself? Follow the [manual steps](docs/INSTALL.md#run-the-first-steps-yourself), which have their own exit-1 stop conditions. To see how parts are built, read the [construction guide](grimoire/build/detail_construction.md) and try the [lens and radio studies](grimoire/build/studies/README.md).
 
+### Create a weapon with an epic ultimate
+
+Attach a weapon reference image to an agent with img2threejs installed and paste this prompt:
+
+```text
+Create a detailed 3D warhammer from this reference. Give it a devastating thunder ultimate with branching lightning, a ground-shattering impact, flying debris, volumetric dust, and cinematic sound effects. Make it feel like a legendary AAA weapon. Keep it interactive and optimized for mobile.
+```
+
 ---
 
 ## What it does
