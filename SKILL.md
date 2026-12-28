@@ -307,12 +307,8 @@ Flags: `grimoire/scripts.md`. Never let a script *score* visuals — that is the
    only `position` (normals recomputed) and is refused on an authored/unwrapped `uvStrategy`.
    Offline LOD tiers:
    `forge/stage3_build/decimate.py <mesh.json> --ratio <r> --json`.
-   Keep these offline budgets for the base model. If an application opts in after generation,
-   the [action runtime](docs/action-runtime.md) can count mesh submissions and cache lighter
-   procedural geometry at small projected sizes, with the exact original near. Do not opt in a
-   vertex-deforming mesh whose external rest-position or weight buffers rely on its topology.
-   The same runtime can drive a socket-following ring and explicit-unlock SFX from one authored
-   action cue; neither runtime option changes Forge defaults, gates or generated specs.
+   The [optional action runtime](docs/action-runtime.md) adds projected-size LOD for static meshes
+   and synchronized ring/SFX cues. It does not replace this offline budget or change Forge defaults.
 7. Render the current pass in a browser/preview, capture a screenshot at a review viewpoint.
 7a. **Off-axis and placement gates — a single review viewpoint is not evidence about the model.**
    Capture a turntable, not one frame, and run all three; each catches a defect class the older

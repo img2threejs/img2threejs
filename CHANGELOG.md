@@ -7,14 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-
-- Opt-in [Three.js action runtime](docs/action-runtime.md): count ordinary visible mesh triangle
-  submissions, cache one capped procedural LOD with hysteresis and exact near geometry, and
-  synchronize pooled socket-following rings with explicitly enabled Web Audio transients or
-  caller-owned buffers. Includes a runnable example and WebGL/OfflineAudioContext checks. No
-  changes to generated defaults, offline budgets, or Forge gates.
-
 ### 2.5.0 — Editable procedural details
 
 - Add the single-image procedural entry: `SKILL.md` routes an editable, procedural or code request
@@ -220,6 +212,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   produce measurements or independently authorise delivery.
 - These are internal foundation APIs. Automatic profile selection, plugin adapters, pass hooks,
   scene composition and live Jev qualification are not implied by these modules or their tests.
+
+### Added — Optional Three.js runtime
+
+- Opt-in [Three.js action runtime](docs/action-runtime.md): count ordinary visible mesh triangle
+  submissions, cache one capped procedural LOD with hysteresis and exact near geometry, and
+  synchronize pooled socket-following rings with explicitly enabled Web Audio transients or
+  caller-owned buffers. Includes a runnable example and WebGL/OfflineAudioContext checks. No
+  changes to generated defaults, offline budgets, or Forge gates.
 
 ## npm CLI 0.3.0 — Unreleased
 
