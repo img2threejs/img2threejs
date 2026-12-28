@@ -2,6 +2,8 @@
 
 The input is a caller-owned Three.js mesh or group of meshes, including `SkinnedMesh`; no spirit model is bundled. Seeded barycentric samples evaluate the caller's current pose. If the cue has an anchor, samples stream upward from its world position, spiral into the posed surface, then shed again at release. Without an anchor they gather around the model in place. A bottom-up reveal crosses the translucent shell; its moving depth pattern, Fresnel rim and intermittent holes keep the shape in motion after it has formed. Animated smoke wisps share the particle draw.
 
+With `flame: true` the form is made of fire. The shell burns from quill to tip along the model's `uv.y`, so each feather or limb needs `v` running outward; sparks and torn tongues stream back along their motion. The release starts at the outer ends: pieces fly off as streaking embers and burning feathers, and some embers sink slowly and go out last.
+
 ```js
 import { createSpirit } from '../../runtime/vfx/spirit.mjs';
 const model = new THREE.Mesh(new THREE.OctahedronGeometry(0.8),
@@ -26,6 +28,7 @@ spirit.draw(cues, 0.48); // Update the model/bones to this time before the draw.
 | `particleSize` | 0.075 units | Billboard radius scale for luminous particles. |
 | `smokeSize` | 0.48 units | Billboard radius scale for the soft smoke lobes. |
 | `opacity` | 0.82 | Peak shell and cloud transparency multiplier. |
+| `flame` | `false` | Draws the form and its release as fire. `color` then has little effect. |
 | `color` | `#85beff` | Tint for the streaming particles, wisps and shell emission; source coloring remains underneath. |
 
 The cloud adds one instanced draw and no lights: mobile 320 particles + 24 smoke puffs (688 triangles), desktop 1,000 + 64 (2,128), cinematic 2,400 + 144 (5,088). The shell adds the caller model's draws/triangles during the hold; choose a mobile-safe model yourself. One material clone per distinct source is allocated at construction. One model belongs to one adapter; only its newest live cue is displayed. `seed` changes surface sampling and drift. With no model there is nothing to assemble.

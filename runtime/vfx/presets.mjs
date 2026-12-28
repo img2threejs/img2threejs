@@ -156,7 +156,7 @@ export const PRESETS = {
         destruction: { duration: 2.57, radius: 5.86, impulse: .047, heatLife: .62, force: 1.53, lift: .76, pieces: 94,
           color: '#524d64', crackColor: '#aa4fff' },
         particles: { duration: 1.28, count: 1080, speed: 17.9, spread: .73, gravity: 10, size: .036, color: '#c9a0ff', dustColor: '#775c93' },
-        smoke: { duration: 2.08, radius: 5.88, height: 3.49, light: 2.17, afterlight: .41, density: .56,
+        smoke: { duration: 2.08, radius: 5.88, height: 3.49, light: 2.17, afterlight: .41, density: .40,
           color: '#6c5c81', lightColor: '#af77ff', heading: 109 },
         'camera-fx': { duration: .49, kick: .43, fov: -3.4, yaw: 165, lift: -.18, shake: 2.5 }, sound: sound('sub-bass', 1.16, 1.1, .71),
       } },

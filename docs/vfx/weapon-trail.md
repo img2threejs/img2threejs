@@ -26,6 +26,8 @@ trail.draw(cues, 0.23); // Call in the render loop, or pass trail as the clock's
 | `referenceSpeed` | 8 units/s | Speed needed for full width; higher makes slow swings narrower. |
 | `tear` | 0.68 | Zero keeps a smooth tail; larger values increase ragged extinction. |
 | `opacity` | 0.95 | Additive visibility before the lifetime envelope. |
+| `glow` | 1 | Brightness gain (0.1–4). It fills in coverage before it raises colour, so a tinted cut stays tinted. |
+| `taper` | 0 | 1 closes both ends of the ribbon onto the sampled tip, like a crescent; 0 keeps the open leading edge. |
 | `color` | `#6fc8ff` | Energy body tint; the fastest cutting edge tends toward white. |
 | `style` | `slash` | `slash` gives a narrow, quickly shed wake. `heavy` gives a wider, patchier body with a longer reach. |
 

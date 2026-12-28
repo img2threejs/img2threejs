@@ -3,14 +3,14 @@ import { createRandom } from '../../runtime/vfx/core.mjs';
 
 const SHOTS = {
   'thunder-judgment': ['Thunder Judgment', 'Charge the runes. Break the stone.', 1.5, .43],
-  'soul-reaper': ['Soul Reaper', 'Two cuts clear the way for the third.', 1.76, .875],
+  'soul-reaper': ['Soul Reaper', 'Two cuts clear the way for the third.', 1.76, .8],
   'phoenix-rebirth': ['Phoenix Rebirth', 'A low ember becomes an ascending firebird.', 1.36, .66],
   'frost-shatter': ['Frost Shatter', 'Still air, then a brittle fracture.', 1.57, .55],
   'void-collapse': ['Void Collapse', 'A long pull into a single implosion.', 1.96, .85],
   'solar-eruption': ['Solar Eruption', 'A warning pulse before the main blast.', 1.37, .48],
 };
 export const ULTIMATE_BEATS = Object.fromEntries(Object.entries(SHOTS).map(([name, [, , hit, anticipation]]) =>
-  [name, { anticipation, commitment: name === 'soul-reaper' ? 1.20 : hit - .033, contact: hit, 'contact-050': hit + .05,
+  [name, { anticipation, commitment: name === 'soul-reaper' ? 1.15 : hit - .033, contact: hit, 'contact-050': hit + .05,
     'contact-150': hit + .15, 'contact-400': hit + .4, 'contact-1000': hit + 1, 'contact-3000': hit + 3 }]));
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
