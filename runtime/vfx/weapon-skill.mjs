@@ -6,6 +6,9 @@ const TIERS = ['mobile', 'desktop', 'cinematic'];
 const SLOW_FRAME = 0.025;
 const FAST_FRAME = 0.019;
 const SLOW_SAMPLES = 4;
+// Admit legible contact, motion and consequence before the supporting layers.
+const PRIORITY = ['lightning', 'destruction', 'weapon-trail', 'shockwave', 'spirit',
+  'fire', 'energy', 'particles', 'smoke', 'atmosphere', 'camera-fx'];
 
 function checkTime(value) {
   if (!Number.isFinite(value) || value < 0) throw new RangeError('Expected a finite, nonnegative time in seconds');
@@ -13,7 +16,9 @@ function checkTime(value) {
 
 function effectParams(meta, params, intensity) {
   const scaled = { ...readParams(meta, params) };
-  for (const [name, factor] of [['intensity', intensity], ['radius', Math.sqrt(intensity)]]) {
+  for (const [name, factor] of Object.entries({ intensity, force: intensity, opacity: intensity,
+    density: intensity, gain: intensity, haze: intensity, mist: intensity,
+    kick: intensity, shake: intensity, radius: Math.sqrt(intensity) })) {
     const rule = meta.params[name];
     if (rule?.type !== 'number' && rule?.type !== 'int') continue;
     const value = scaled[name] === 0 ? 0 : scaled[name] * factor;
@@ -22,7 +27,7 @@ function effectParams(meta, params, intensity) {
   return Object.freeze(scaled);
 }
 
-function compile(preset, { modules, weapon, anchors, effects, intensity, audio, camera }) {
+function compile(preset, { modules, metadata, weapon, anchors, effects, intensity, audio, camera, spiritModel }) {
   const factories = new Map();
   const cueIds = new Set(preset.cues.map(cue => cue.id));
   const effectIds = new Set(preset.cues.flatMap(cue => Object.keys(cue.vfx)));
@@ -39,10 +44,11 @@ function compile(preset, { modules, weapon, anchors, effects, intensity, audio, 
     const params = {};
     for (const [name, defaults] of Object.entries(vfx)) {
       const global = effects[name], local = effects[id]?.[name];
-      if (global === false || local === false || (name === 'sound' && !audio) || (name === 'camera-fx' && !camera)) continue;
+      if (global === false || local === false || (name === 'sound' && !audio) || (name === 'camera-fx' && !camera)
+        || (name === 'spirit' && metadata && !spiritModel)) continue;
       const create = Object.hasOwn(modules, name) ? modules[name] : undefined;
       if (typeof create !== 'function') throw new Error(`Missing weapon VFX module: ${name} (cue ${id})`);
-      const meta = create.META ?? modules.META?.[name];
+      const meta = create.META ?? modules.META?.[name] ?? metadata?.[name];
       if (meta?.id !== name || meta.params?.duration?.type !== 'number') {
         throw new Error(`Missing or invalid META for weapon VFX module: ${name} (cue ${id})`);
       }
@@ -52,7 +58,7 @@ function compile(preset, { modules, weapon, anchors, effects, intensity, audio, 
     }
     const cue = { id, at, hitStop, vfx: Object.freeze(params) };
     if (Object.keys(params).length) {
-      cue.anchor = anchor === 'ground' ? anchors.ground : anchors[anchor] ?? anchors.weapon ?? weapon;
+      cue.anchor = anchors[id] ?? (anchor === 'ground' ? anchors.ground : anchors[anchor] ?? anchors.weapon ?? weapon);
       if (!cue.anchor) throw new Error(`Missing weapon VFX anchor: ${anchor} (cue ${id})`);
     }
     if (params.sound) cue.sound = params.sound;
@@ -104,21 +110,26 @@ function hitStops(cues) {
 export function createWeaponSkill(THREE, {
   parent, weapon, anchors = {}, camera, preset = 'thunder-judgment', intensity = 1,
   effects = {}, audio, quality = 'desktop', qualityHint = 'desktop', seed = 1, modules = {},
+  metadata, spiritModel, reducedMotion = false, depthTexture,
 } = {}) {
   if (!Object.hasOwn(PRESETS, preset)) throw new RangeError(`Unknown weapon VFX preset: ${preset}`);
   if (!Number.isFinite(intensity) || intensity < 0) throw new RangeError('Intensity must be finite and nonnegative');
   const adaptive = quality === 'adaptive';
   let tier = adaptive ? qualityHint : quality;
-  qualityOf(tier);
-  const { cues, duration, factories } = compile(PRESETS[preset], { modules, weapon, anchors, effects, intensity, audio, camera });
+  let budget = qualityOf(tier);
+  const { cues, duration, factories } = compile(PRESETS[preset], {
+    modules, metadata, weapon, anchors, effects, intensity, audio, camera, spiritModel,
+  });
   const timing = hitStops(cues);
   const createSound = factories.get('sound');
-  factories.delete('sound');
-
   function createVisuals(quality) {
     const instances = [];
     try {
-      for (const create of factories.values()) instances.push(create(THREE, parent, { quality, seed, weapon, camera }));
+      for (const id of PRIORITY) {
+        const create = factories.get(id);
+        if (!create) continue;
+        instances.push(create(THREE, parent, { quality, seed, weapon, camera, model: spiritModel, reducedMotion, depthTexture }));
+      }
       return instances;
     } catch (error) {
       for (const instance of instances) instance.dispose();
@@ -134,18 +145,33 @@ export function createWeaponSkill(THREE, {
     throw error;
   }
   let baseNow = 0, baseHost = 0, hostPosition = 0, lastNow = 0, slow = 0;
+  let drawCalls = 0, triangles = 0, particles = 0, lights = 0, debris = 0;
   const visual = {
     draw(timeline, position) {
+      // Real camera adapter restores its own delta before the caller writes an authored pose.
+      for (const instance of visuals) instance.restore?.();
       anchors.samplePose?.(position, timeline);
-      for (const instance of visuals) instance.draw(timeline, position);
+      drawCalls = triangles = particles = lights = debris = 0;
+      for (const instance of visuals) {
+        instance.draw(timeline, position);
+        const stats = instance.stats(), pieces = stats.debris ?? 0;
+        if (particles + stats.particles > budget.particles || lights + stats.lights > budget.lights || debris + pieces > budget.debris) {
+          instance.clear();
+          continue;
+        }
+        particles += stats.particles; lights += stats.lights; debris += pieces;
+        drawCalls += stats.drawCalls; triangles += stats.triangles;
+      }
     },
     clear() {
       for (const instance of visuals) instance.clear();
+      drawCalls = triangles = particles = lights = debris = 0;
       anchors.samplePose?.(clock.position, cues);
     },
     dispose() {
       for (const instance of visuals) instance.dispose();
       visuals = [];
+      drawCalls = triangles = particles = lights = debris = 0;
     },
   };
   const clock = createActionClock({ duration, cues }, { visual, audio: sound && {
@@ -189,11 +215,19 @@ export function createWeaponSkill(THREE, {
     }
     visuals = next;
     tier = nextTier;
+    budget = qualityOf(tier);
     slow = 0;
   }
 
   return {
     duration,
+    hostTime(position) {
+      checkTime(position);
+      if (position > duration) throw new RangeError('Sample target must be in [0, duration]');
+      return timing.toHost(position);
+    },
+    unlockSound() { return sound?.unlock?.() ?? Promise.resolve(false); },
+    setMuted(value) { sound?.setMuted?.(value); },
     play(now) {
       if (clock.state === 'playing' || clock.state === 'disposed') return;
       checkTime(now);
@@ -226,15 +260,7 @@ export function createWeaponSkill(THREE, {
     },
     dispose() { clock.dispose(); },
     stats() {
-      const totals = { drawCalls: 0, triangles: 0, particles: 0, lights: 0 };
-      for (const instance of visuals) {
-        const { drawCalls, triangles, particles, lights } = instance.stats();
-        totals.drawCalls += drawCalls;
-        totals.triangles += triangles;
-        totals.particles += particles;
-        totals.lights += lights;
-      }
-      return { ...totals, quality: tier, state: clock.state, position: clock.position };
+      return { drawCalls, triangles, particles, lights, debris, quality: tier, state: clock.state, position: clock.position };
     },
   };
 }

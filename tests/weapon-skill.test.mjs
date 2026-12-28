@@ -7,7 +7,7 @@ const names = ['thunder-judgment', 'soul-reaper', 'phoenix-rebirth', 'frost-shat
 
 async function fixture() {
   const { createWeaponSkill } = await import('../runtime/vfx/weapon-skill.mjs');
-  const { PRESETS } = await import('../runtime/vfx/presets.mjs');
+  const { META, PRESETS } = await import('../runtime/vfx/index.mjs');
   const created = [], drawn = [], triggered = [];
   const weapon = {}, camera = { x: 7 }, ground = {};
   let pose;
@@ -38,12 +38,12 @@ async function fixture() {
         cancel() { instance.canceled++; },
       };
     }
-    create.META = { id, params: {
-      duration: { type: 'number', min: 0.01, max: 5, default: 0.2 },
+    create.META = id === 'destruction' ? { id, params: {
+      ...META[id].params,
+      // Custom registries can expose strength/radius ranges unlike the built-in factory.
       intensity: { type: 'number', min: 0, max: 1.1, default: 0.5 },
       radius: { type: 'number', min: 0.04, max: 6, default: 1 },
-      color: { type: 'color', default: '#ffffff' },
-    } };
+    } } : META[id];
     return [id, create];
   }));
   const make = options => createWeaponSkill({}, { parent: {}, weapon, camera, anchors, modules, audio, ...options });
@@ -65,9 +65,10 @@ test('play, pause, seek, resume, natural replay and stop use one action timeline
   assert.equal(paused.position, 1.25);
   assert.equal(skill.advance(30), 1.25);
   assert.equal(sample(drawn), paused);
+  assert.deepEqual(triggered.map(({ cue }) => cue.id), ['engraving-charge']);
   skill.seek(1.6, 31);
   assert.equal(sample(drawn).position, 1.6);
-  assert.equal(triggered.length, 0);
+  assert.deepEqual(triggered.map(({ cue }) => cue.id), ['engraving-charge']);
   skill.play(40);
   assert.equal(sample(drawn).position, 1.6);
   assert.ok(Math.abs(skill.advance(40.25) - 1.85) < 1e-12);
@@ -88,28 +89,30 @@ test('contact audio fires once, hit-stop has exact boundaries, and pause preserv
   const { make, PRESETS, drawn, triggered, ground } = await fixture();
   const { at, hitStop } = PRESETS['thunder-judgment'].cues.find(cue => cue.id === 'contact');
   const skill = make();
+  const impacts = () => triggered.filter(({ cue }) => cue.id === 'contact');
   skill.play(100);
   assert.ok(skill.advance(100 + at - 0.001) < at);
-  assert.equal(triggered.length, 0);
+  assert.deepEqual(triggered.map(({ cue }) => cue.id), ['engraving-charge', 'fall']);
+  assert.equal(impacts().length, 0);
   assert.equal(skill.advance(100 + at), at);
-  assert.equal(triggered.length, 1);
-  assert.equal(triggered[0].cue.at, at);
-  assert.equal(triggered[0].lateBy, 0);
-  assert.equal(triggered[0].cue.anchor, ground);
+  assert.equal(impacts().length, 1);
+  assert.equal(impacts()[0].cue.at, at);
+  assert.equal(impacts()[0].lateBy, 0);
+  assert.equal(impacts()[0].cue.anchor, ground);
   skill.pause(100 + at + hitStop / 2);
   assert.equal(sample(drawn).position, at);
   skill.play(200);
   assert.equal(skill.advance(200 + hitStop / 2), at);
-  assert.equal(triggered.length, 1);
+  assert.equal(impacts().length, 1);
   assert.ok(skill.advance(200 + hitStop / 2 + 0.001) > at);
   skill.seek(at, 300);
   assert.equal(skill.advance(300 + hitStop), at);
-  assert.equal(triggered.length, 1);
+  assert.equal(impacts().length, 1);
   skill.stop();
   skill.play(500);
   assert.equal(skill.advance(500 + at + hitStop + 0.05), at + 0.05);
-  assert.equal(triggered.length, 2);
-  assert.ok(Math.abs(triggered[1].lateBy - (hitStop + 0.05)) < 1e-12);
+  assert.equal(impacts().length, 2);
+  assert.ok(Math.abs(impacts()[1].lateBy - (hitStop + 0.05)) < 1e-12);
   skill.dispose();
 });
 
@@ -139,7 +142,7 @@ test('adaptive quality sheds only after slow frames without restarting motion or
   for (const [now, dt] of [[0.2, 0.03], [0.4, 0.01], [0.6, 0.03], [0.8, 0.01]]) skill.advance(now, dt);
   assert.equal(skill.stats().quality, 'cinematic');
   skill.advance(1.5, 0.03);
-  assert.equal(triggered.length, 1);
+  assert.deepEqual(triggered.map(({ cue }) => cue.id), ['engraving-charge', 'fall', 'contact']);
   for (const now of [1.55, 1.6, 1.65]) skill.advance(now, 0.03);
   assert.equal(skill.stats().quality, 'desktop');
   assert.equal(sample(drawn).quality, 'desktop');
@@ -147,7 +150,7 @@ test('adaptive quality sheds only after slow frames without restarting motion or
   for (const now of [1.7, 1.75, 1.8, 1.85]) skill.advance(now, 0.03);
   assert.equal(skill.stats().quality, 'mobile');
   assert.ok(sample(drawn).position > 1.5);
-  assert.equal(triggered.length, 1);
+  assert.deepEqual(triggered.map(({ cue }) => cue.id), ['engraving-charge', 'fall', 'contact']);
   assert.equal(created.filter(entry => entry.id === 'sound').length, 1);
   skill.dispose();
   assert.ok(created.every(entry => entry.disposed === 1));
@@ -180,7 +183,9 @@ test('six presets validate against META and their authored story beats are disti
   assert.deepEqual(thunder.map(cue => Math.round((cue.at - contact.at) * 1000)), [-1500, -1500, -800, -260, 0, 50, 150, 500, 1500, 3000]);
   const soul = PRESETS['soul-reaper'].cues.filter(cue => /^slash-[123]$/.test(cue.id));
   assert.equal(soul.length, 3);
-  assert.ok(soul[2].vfx['weapon-trail'].intensity > 1.6 * Math.max(...soul.slice(0, 2).map(cue => cue.vfx['weapon-trail'].intensity)));
+  for (const key of ['opacity', 'width', 'duration']) {
+    assert.ok(soul[2].vfx['weapon-trail'][key] > 1.6 * Math.max(...soul.slice(0, 2).map(cue => cue.vfx['weapon-trail'][key])));
+  }
   const skill = make();
   skill.seek(1.5, 0);
   const cues = sample(drawn).cues;

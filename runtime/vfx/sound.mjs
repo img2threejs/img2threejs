@@ -15,6 +15,15 @@ const RECIPES = {
     ['stone-break', 0.041, 0.30], ['thunder', 0.078, 1.08], ['debris', 0.321, 0.30]],
 };
 export const PRESETS = Object.freeze(Object.keys(RECIPES));
+export const META = {
+  id: 'sound',
+  params: {
+    duration: { type: 'number', min: 0.06, max: 4, default: 1.5 },
+    preset: { type: 'enum', values: PRESETS, default: 'heavy-impact' },
+    gain: { type: 'number', min: 0, max: 2, default: 0.86 },
+    pitch: { type: 'number', min: 0.25, max: 4, default: 1 },
+  },
+};
 
 // Source duration (s), target peak, and seeded exciter/modal response. High-mid body is
 // independent of the sub, so a high-passed speaker retains the strike and its weight.
@@ -188,7 +197,9 @@ export function createSound({ context, destination = context.destination, maxVoi
       const now = context.currentTime;
       for (const voice of voices) if (voice.end <= now) disconnect(voice, false);
       if (voices.size >= maxVoices) return;
-      const { preset = 'heavy-impact', gain = 0.86, pitch = 1, position, buffer } = cue.sound;
+      const { preset = 'heavy-impact', gain = 0.86, pitch = 1, duration = Infinity, position, buffer } = cue.sound;
+      const windowEnd = now + duration - late;
+      if (windowEnd <= now) return;
       if (!(Number.isFinite(gain) && gain > 0 && Number.isFinite(pitch) && pitch > 0)) return;
       const fullRecording = typeof buffer?.getChannelData === 'function';
       if (!fullRecording && !Object.hasOwn(RECIPES, preset)) return;
@@ -207,7 +218,7 @@ export function createSound({ context, destination = context.destination, maxVoi
         const data = layer(name, buffer);
         if (offset < data.duration) layers.push({ data, when: now + Math.max(0, delay-late), offset, mix });
       }
-      if (!layers.length) return;
+      if (!layers.some(({ when }) => when < windowEnd)) return;
       let out = limiter, panner;
       if (spatial && position && Number.isFinite(position.x) && Number.isFinite(position.y) && Number.isFinite(position.z)) {
         panner = context.createPanner();
@@ -217,19 +228,28 @@ export function createSound({ context, destination = context.destination, maxVoi
         panner.connect(out);
         out = panner;
       }
-      const voice = { nodes: [], panner, end: 0, playing: layers.length };
+      const voice = { nodes: [], panner, end: 0, playing: 0 };
       voices.add(voice);
       const amplitude = limit(gain, 0, 2);
       for (const { data, when, offset, mix } of layers) {
+        if (when >= windowEnd) continue;
+        const length = Math.min(data.duration - offset, (windowEnd - when) * rate);
         const source = context.createBufferSource(), volume = context.createGain();
         source.buffer = data;
         source.playbackRate.value = rate;
-        volume.gain.value = amplitude * mix;
+        const level = amplitude * mix;
+        volume.gain.value = level;
+        if (length < data.duration - offset) {
+          const end = when + length/rate;
+          volume.gain.setValueAtTime(level, Math.max(when, end - .018));
+          volume.gain.linearRampToValueAtTime(0, end);
+        }
         source.connect(volume).connect(out);
         voice.nodes.push({ source, gain: volume });
-        voice.end = Math.max(voice.end, when + (data.duration - offset)/rate);
+        voice.end = Math.max(voice.end, when + length/rate);
+        voice.playing++;
         source.onended = () => { if (--voice.playing === 0) disconnect(voice, false); };
-        source.start(when, offset);
+        source.start(when, offset, length);
       }
     },
     cancel,

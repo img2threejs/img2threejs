@@ -5,6 +5,7 @@ export const META = {
   params: {
     duration: { type: 'number', min: 0.1, max: 5, default: 1.1 },
     mode: { type: 'enum', values: ['strike', 'crawl', 'converge'], default: 'strike' },
+    leadIn: { type: 'boolean', default: true },
     height: { type: 'number', min: 0.1, max: 40, default: 5.8 },
     reach: { type: 'number', min: 0.1, max: 20, default: 3.5 },
     width: { type: 'number', min: 0.003, max: 0.5, default: 0.063 },
@@ -168,7 +169,8 @@ export function createLightning(THREE, parent, { quality = 'desktop', seed = 1, 
 
   function paint(slot, use) {
     const { cue, age, params: p, index } = use;
-    const normalized = age / p.duration;
+    const progress = age / p.duration;
+    const normalized = p.leadIn ? progress : .22 + .78 * progress;
     const t = Math.abs(normalized-.22) < 1e-9 ? .22 : normalized;
     const key = seed ^ Math.imul(index + 1, 0x9e3779b1);
     const timing = createRandom(key ^ 0x722e4c);
@@ -302,7 +304,7 @@ export function createLightning(THREE, parent, { quality = 'desktop', seed = 1, 
       triangles = lights = 0;
       let visible = 0;
       for (let i = uses.length-1; i >= 0; i--) {
-        if (uses[i].age > 0) paint(pool[visible++], uses[i]);
+        if (uses[i].age > 0 || !uses[i].params.leadIn) paint(pool[visible++], uses[i]);
       }
       hideFrom(visible);
     },
