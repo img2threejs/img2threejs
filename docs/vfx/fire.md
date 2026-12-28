@@ -1,11 +1,11 @@
 # Fire
 
-Far-to-near view-aligned slices sample an advected, domain-warped 3D value-noise field. The flame tapers by radius and height; density accumulates by alpha compositing. A black-body-inspired ramp grades dull red through orange into a pale hot core. Seeded embers fan out and rise with staggered birth and cooling, independently of frame history.
+Far-to-near view-aligned slices sample an advected, domain-warped 3D value-noise field. A feathered envelope suppresses card borders and fades density inside an optional clearance around the weapon. A black-body-inspired ramp grades dull red through orange into a pale hot core, with cooler soot at the edges. In burst mode, broken tongues and short ember streaks fan outward and rise before cooling.
 
 ```js
 import { createFire } from '../../runtime/vfx/fire.mjs';
 const fire = createFire(THREE, scene, { quality: 'mobile', seed: 42 });
-const cues = [{ at: 0.2, anchor: impact, vfx: { fire: { height: 2.1, radius: 0.8 } } }];
+const cues = [{ at: 0.2, anchor: impact, vfx: { fire: { mode: 'burst', height: 2.1, radius: 0.8, clearance: 0.4 } } }];
 fire.draw(cues, 0.73);
 // At teardown: fire.dispose();
 ```
@@ -18,6 +18,8 @@ fire.draw(cues, 0.73);
 | `intensity` | 1 | Slice opacity and ember brightness. |
 | `turbulence` | 1 | Domain warp, breakup and lateral movement; zero gives an orderly plume. |
 | `embers` | `true` | Enables the separate rising point pass. |
+| `mode` | `plume` | Rising flame, or fast outward lobes and embers in `burst`. |
+| `clearance` | 0 | Radius around the anchor where the lower flame is feathered away, in FX parent units. |
 
 | Tier | Slices / slot | Max live cues | Draws / triangles | Max particles / lights |
 | --- | ---: | ---: | ---: | ---: |
@@ -27,4 +29,4 @@ fire.draw(cues, 0.73);
 
 Default `maxActive` is one; larger positive integers are capped by tier. Slices share one geometry, each slot has a slice material and point buffer, and slots share the ember material. Mobile also omits the highest-frequency noise octave. `clear()` retains the pool and `dispose()` releases it.
 
-**Common mistake:** Setting a huge radius to make a burst more powerful. That increases transparent overdraw and flattens the plume. Keep a compact base, then tune height and use the shockwave for lateral scale.
+**Common mistake:** Placing the anchor in the weapon and leaving clearance at zero. Center the anchor near the base and set clearance to the footprint you want to protect. It is an analytic envelope, not a scene-depth collision test.

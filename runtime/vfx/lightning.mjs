@@ -10,42 +10,45 @@ export const META = {
     width: { type: 'number', min: 0.003, max: 0.5, default: 0.063 },
     jitter: { type: 'number', min: 0, max: 1.5, default: 0.85 },
     intensity: { type: 'number', min: 0.1, max: 3, default: 1 },
+    mass: { type: 'number', min: 0, max: 1, default: 0 },
     color: { type: 'color', default: '#579dff' },
   },
 };
 
-// [segments per branch, total branches, slots, independently lit slots]
-const tiers = { mobile: [8, 7, 2, 1], desktop: [16, 12, 3, 2], cinematic: [32, 18, 4, 3] };
+// [samples per path, ordinary paths, ultimate paths, slots, lit slots]
+const tiers = { mobile: [24, 7, 19, 2, 1], desktop: [48, 11, 34, 3, 2], cinematic: [64, 15, 48, 4, 3] };
 const vertex = `
   attribute vec3 tangent;
   attribute vec3 ribbon;
-  varying vec2 beam;
+  varying vec3 beam;
   void main() {
     vec4 p = modelViewMatrix * vec4(position, 1.);
     vec3 tangentV = mat3(modelViewMatrix) * tangent;
     vec3 toEye = isOrthographic ? vec3(0.,0.,1.) : -normalize(p.xyz);
     vec3 across = cross(tangentV, toEye);
     if (dot(across,across) < 1e-10) across = vec3(1.,0.,0.);
-    p.xyz += normalize(across) * length(modelViewMatrix[0].xyz) * ribbon.x * ribbon.y;
-    beam = vec2(ribbon.x, ribbon.z);
+    p.xyz += normalize(across) * length(modelViewMatrix[0].xyz) * ribbon.x * abs(ribbon.y);
+    beam = vec3(ribbon.x, ribbon.z, step(ribbon.y,0.));
     gl_Position = projectionMatrix * p;
   }`;
 const fragment = `
-  varying vec2 beam;
+  varying vec3 beam;
   uniform vec3 tint;
   void main() {
     float x = abs(beam.x);
-    float core = 1. - smoothstep(.065, .23, x);
-    float body = exp(-x*x*10.);
-    float halo = pow(max(0.,1.-x),1.75);
-    vec3 color = mix(tint, vec3(.95,.985,1.), core);
-    gl_FragColor = vec4(color, clamp(beam.y * (.08*halo + .35*body + .77*core),0.,1.));
+    float core = 1. - smoothstep(.030, .125, x);
+    float corona = exp(-x*x*36.);
+    float halo = pow(max(0.,1.-x*x),3.5) * exp(-x*x*4.);
+    vec3 haloTint=mix(tint,vec3(.91,.24,.058),.87*beam.z);
+    vec3 hot=mix(vec3(.95,.985,1.),vec3(1.,.80,.49),beam.z);
+    vec3 color = mix(haloTint,hot,.74*core+.19*corona);
+    gl_FragColor = vec4(color, clamp(beam.y * (.14*halo + .25*corona + .83*core),0.,1.));
     #include <colorspace_fragment>
   }`;
 
 export function createLightning(THREE, parent, { quality = 'desktop', seed = 1, maxActive } = {}) {
   const limit = qualityOf(quality);
-  const [segments, branches, capacity, lightCapacity] = tiers[quality];
+  const [segments, ordinary, branches, capacity, lightCapacity] = tiers[quality];
   if (maxActive !== undefined && (!Number.isInteger(maxActive) || maxActive < 1)) throw new RangeError('maxActive must be a positive integer');
   const count = Math.min(maxActive ?? 1, capacity);
   const pointsPerBranch = segments + 1, n = branches * pointsPerBranch;
@@ -59,7 +62,9 @@ export function createLightning(THREE, parent, { quality = 'desktop', seed = 1, 
   const points = Array.from({ length: n }, () => new THREE.Vector3());
   const depth = new Uint8Array(branches);
   const span = new Float32Array(branches);
+  const groundPath = new Uint8Array(branches);
   const skew = new THREE.Vector3();
+  const white = new THREE.Color(0xffffff);
   const pool = Array.from({ length: count }, (_, i) => {
     const root = new THREE.Group();
     const geometry = new THREE.BufferGeometry();
@@ -80,24 +85,25 @@ export function createLightning(THREE, parent, { quality = 'desktop', seed = 1, 
     parent.add(root);
     return { root, mesh, light };
   });
-  let active = 0, lights = 0, disposed = false;
+  let active = 0, lights = 0, triangles = 0, disposed = false;
 
   function displace(start, end, amplitude, random, crawl) {
     if (end - start < 2) return;
     const a = points[start], b = points[end], j = (start + end) >> 1;
-    const kick = a.distanceTo(b) * amplitude;
+    const kick = a.distanceTo(b) * amplitude * (end-start > segments*.36 ? .64 : 1);
     const mid = points[j].addVectors(a, b).multiplyScalar(0.5);
     mid.x += (random() - 0.5) * kick;
     mid.z += (random() - 0.5) * kick;
     mid.y += (random() - 0.5) * kick * (crawl ? 0.08 : 0.36);
     if (crawl) mid.y = Math.max(0.025, mid.y);
-    displace(start, j, amplitude * 0.86, random, crawl);
-    displace(j, end, amplitude * 0.86, random, crawl);
+    displace(start, j, amplitude * 1.045, random, crawl);
+    displace(j, end, amplitude * 1.045, random, crawl);
   }
 
   function paint(slot, use) {
     const { cue, age, params: p, index } = use;
-    const t = age / p.duration;
+    const normalized = age / p.duration;
+    const t = Math.abs(normalized-.22) < 1e-9 ? .22 : normalized;
     const key = seed ^ Math.imul(index + 1, 0x9e3779b1);
     const timing = createRandom(key ^ 0x722e4c);
     // A dim leader reaches ground at 22%; the return propagates in the opposite direction.
@@ -108,70 +114,96 @@ export function createLightning(THREE, parent, { quality = 'desktop', seed = 1, 
       last = strike; event = pulse;
     }
     if (t < 0.22) afterglow = Math.sin(Math.PI * t / 0.44) * 0.42;
-    else afterglow = (1.34 - 0.20 * event) * Math.exp(-(t-last) * (event === 0 ? 15 : 12));
+    else afterglow = (event === 0 ? 1.34 : .84-.13*event) * Math.exp(-(t-last) * (event === 0 ? 15 : 13));
     const envelope = afterglow * Math.min(1, (1-t) * 5) * p.intensity;
-    const leader = t < 0.22 ? t / 0.22 : 1;
-    const returned = Math.min(1, Math.max(0, (t-last) / 0.022));
-    const crawl = p.mode === 'crawl';
-    const primary = p.mode === 'strike' ? 1 : 3;
-    const paths = createRandom(key ^ Math.imul(event, 0x286531));
-    const orientation = paths() * Math.PI * 2;
+    const leader = Math.min(1, t / .22);
+    const returned = Math.min(1, Math.max(0, (t-last) / .018));
+    const crawl = p.mode === 'crawl', mass = p.mode === 'strike' ? p.mass : 0;
+    const aerial = crawl ? 0 : p.mode === 'converge' ? 3 : 1 + Math.ceil(mass * (quality === 'mobile' ? 2 : 3));
+    const runners = crawl ? 3 : t >= .22 ? Math.ceil(mass * (quality === 'mobile' ? 4 : 7)) : 0;
+    const roots = aerial + runners;
+    const pathCount = ordinary + Math.round((branches-ordinary) * mass * (t < .22 ? .26 : 1));
+    const orientation = createRandom(key ^ 0x840f16)() * Math.PI * 2;
     const { position, tangent, ribbon } = slot.mesh.geometry.attributes;
-    for (let b = 0; b < branches; b++) {
+    for (let b = 0; b < pathCount; b++) {
+      // Keep trunk position and detail unchanged when paths are added or removed.
+      const paths = createRandom(key ^ Math.imul(b+1, 0x286531) ^ Math.imul(event, 0x563a01));
       const start = b * pointsPerBranch, end = start + segments;
       const from = points[start], to = points[end];
-      if (b < primary) {
+      if (b < roots) {
+        groundPath[b] = Number(b >= aerial);
         depth[b] = 0;
-        const angle = orientation + b * 2.08 + (paths() - 0.5) * 0.7;
-        const radius = p.reach * (0.72 + paths() * 0.44) * (primary === 1 ? 0.47 : 1);
-        const x = Math.cos(angle) * radius, z = Math.sin(angle) * radius;
-        if (crawl) { from.set(0, 0.055, 0); to.set(x, 0.09, z); }
-        else { from.set(x, p.height * (0.84 + paths() * 0.18), z); to.set(0, 0.04, 0); }
+        const angle = orientation + b * 2.39996 + (paths()-.5)*.55;
+        const reach = p.reach * (.59 + paths()*.5);
+        const x = Math.cos(angle)*reach, z = Math.sin(angle)*reach;
+        if (groundPath[b]) {
+          from.set(x*.04,.04,z*.04);
+          to.set(x,.065 + paths()*.06,z);
+        } else if (b === 0 && p.mode === 'strike') {
+          from.set(.48*x, p.height, .48*z);
+          to.set(0,.045,0);
+        } else {
+          from.set(x*(.94+.32*mass), p.height*(.76+.28*paths()), z*(.94+.32*mass));
+          to.set(x*.52*mass,.045,z*.52*mass);
+        }
       } else {
-        const source = (b - primary) >> 1;
+        const i = b-roots, near = mass > 0 && i % 3 !== 0;
+        const source = near ? i % roots : Math.floor(i/2);
         const lo = source * pointsPerBranch;
-        const sibling = (b - primary) & 1;
-        const k = Math.min(segments-1, 1 + Math.floor((0.16 + sibling*0.34 + paths()*0.25) * segments));
-        from.copy(points[lo + k]);
-        depth[b] = depth[source] + 1;
-        const len = span[source] * (0.43 + paths() * 0.24);
-        const angle = orientation + source*2.39996 + sibling*2.7 + (paths()-0.5)*1.72;
-        skew.subVectors(points[lo + k + 1], points[lo + k - 1]).normalize();
-        skew.x = skew.x * 0.35 + Math.cos(angle);
-        skew.z = skew.z * 0.35 + Math.sin(angle);
-        skew.y = crawl ? 0 : skew.y * 0.3 + (paths() - 0.34) * 0.95;
+        groundPath[b] = groundPath[source];
+        depth[b] = depth[source]+1;
+        const u = near && !groundPath[b] ? .64 + paths()*.31 : .17+paths()*.66;
+        const k = 1 + Math.floor(u*(segments-1));
+        from.copy(points[lo+k]);
+        const len = span[source] * (near ? .15+paths()*.24 : .23+paths()*.28);
+        const angle = orientation + i*2.39996 + (paths()-.5)*1.4;
+        skew.subVectors(points[lo+k+1], points[lo+k-1]).normalize();
+        skew.set(skew.x*.42+Math.cos(angle), groundPath[b] ? 0 : skew.y*.4+(paths()-.53)*.94,
+          skew.z*.42+Math.sin(angle));
         to.copy(from).addScaledVector(skew.normalize(), len);
-        if (crawl) to.y = 0.045 + paths() * 0.12;
-        else to.y = Math.max(0.035, to.y);
+        to.y = groundPath[b] ? .045+paths()*.13 : Math.max(.035,to.y);
       }
+      const ground = groundPath[b] !== 0, child = depth[b] > 0, main = b === 0;
       span[b] = from.distanceTo(to);
-      displace(start, end, p.jitter * (b < primary ? 0.82 : 1), paths, crawl);
-      const thin = 0.49 ** depth[b];
-      const dim = 0.56 ** depth[b];
+      displace(start, end, p.jitter*(ground ? .98 : child ? .95 : .72), paths, ground);
+      const thin = (main ? 1 : ground ? .57 : child ? .74 : .54) * .63**depth[b];
+      const dim = (main ? 1 : ground ? .69 : child ? .81 : .61) * .72**depth[b];
+      const head = ground && !crawl ? .42 + (t-.22)*9.5 : 1;
+      const flicker = .7 + .3*paths();
       for (let i = 0; i <= segments; i++) {
-        const u = i / segments;
-        const j = start + i, q = points[j];
+        const u = i / segments, j = start+i, q = points[j];
         skew.subVectors(points[Math.min(end,j+1)], points[Math.max(start,j-1)]);
-        const rootFade = depth[b] || crawl ? 1 : Math.min(1,0.15+u*14);
-        const width = p.width * 4.8 * thin * rootFade * (1 - u * (depth[b] ? 0.78 : 0.36)) * (0.87 + 0.26 * paths());
-        const branchAge = depth[b] ? Math.min(1, u * 0.55 + 0.43) : u;
-        const transmission = Math.min(1, Math.max(0, (leader - branchAge) * 12 + 0.06));
-        const returnStroke = t < 0.22 ? 0.52 : 0.57 + 0.43 * Math.min(1, Math.max(0, (returned + u - 0.93) * 16));
-        const gain = envelope * dim * transmission * returnStroke * (1 - u * 0.48 * Number(b >= primary));
+        const endFade = child || ground ? Math.min(1,(1-u)*6) : Math.min(1,u*6);
+        const taper = child || ground ? 1-u*.85 : .49+.51*u;
+        const width = p.width * (main ? 5.1 : 4.3) * thin * taper * (.3+.7*endFade)
+          * (.78+.32*paths()+.16*Math.sin(u*29+orientation)) * (ground ? -1 : 1);
+        const branchAge = child ? .31 + .67*u : u;
+        const advance = !ground && t >= .22 ? 1
+          : Math.min(1, Math.max(0, ((ground ? head : leader)-branchAge)*15+.17));
+        const stroke = t < .22 ? .56 : .78+.22*Math.min(1,Math.max(0,(returned+u-.91)*16));
+        const gain = envelope * (main ? 1.36 : 1) * dim * advance * stroke * endFade * flicker
+          * (.78+.30*paths()+.14*Math.sin(u*41+t*51));
         position.setXYZ(j*2, q.x, q.y, q.z); position.setXYZ(j*2+1, q.x, q.y, q.z);
         tangent.setXYZ(j*2, skew.x, skew.y, skew.z); tangent.setXYZ(j*2+1, skew.x, skew.y, skew.z);
         ribbon.setXYZ(j*2, -1, width, gain); ribbon.setXYZ(j*2+1, 1, width, gain);
       }
     }
-    position.needsUpdate = tangent.needsUpdate = ribbon.needsUpdate = true;
+    slot.mesh.geometry.setDrawRange(0, pathCount*segments*6);
+    triangles += pathCount*segments*2;
+    for (const attribute of [position,tangent,ribbon]) {
+      attribute.clearUpdateRanges();
+      attribute.addUpdateRange(0,pathCount*pointsPerBranch*6);
+      attribute.needsUpdate = true;
+    }
     parent.worldToLocal(cue.anchor.getWorldPosition(slot.root.position));
     slot.mesh.material.uniforms.tint.value.set(p.color);
     if (slot.light) {
-      slot.light.intensity = t < 0.22 ? 0 : Math.min(34, envelope * 19);
-      slot.light.visible = slot.light.intensity > 0.15;
-      slot.light.position.set(0, crawl ? 0.25 : 0.55, 0);
-      slot.light.distance = Math.min(8, Math.max(1, p.reach * 1.3));
-      slot.light.color.set(p.color);
+      const flash = t < .22 ? 0 : Math.exp(-(t-last)*31)*(event === 0 ? 1 : .24);
+      slot.light.intensity = Math.min(290, (23+114*mass)*flash*p.intensity + (t >= .22 ? 7*envelope : 0));
+      slot.light.visible = slot.light.intensity > .16;
+      slot.light.position.set(.18, crawl ? .45 : 1.02 + .42*mass, .32);
+      slot.light.distance = Math.min(20, Math.max(2.5, p.reach*(1.55+.62*mass)));
+      slot.light.color.set(p.color).lerp(white, .44);
       if (slot.light.visible) lights++;
     }
     slot.root.visible = true;
@@ -181,12 +213,12 @@ export function createLightning(THREE, parent, { quality = 'desktop', seed = 1, 
     for (let j = i; j < active; j++) pool[j].root.visible = false;
     active = i;
   }
-  function clear() { hideFrom(0); lights = 0; }
+  function clear() { hideFrom(0); triangles = lights = 0; }
   return {
     draw(cues, position) {
       if (disposed) return;
       const uses = activeUses(META, cues, position, count);
-      lights = 0;
+      triangles = lights = 0;
       let visible = 0;
       for (let i = uses.length-1; i >= 0; i--) {
         if (uses[i].age > 0) paint(pool[visible++], uses[i]);
@@ -201,6 +233,6 @@ export function createLightning(THREE, parent, { quality = 'desktop', seed = 1, 
         root.removeFromParent(); mesh.geometry.dispose(); mesh.material.dispose(); light?.dispose();
       }
     },
-    stats() { return { drawCalls: active, triangles: active * branches * segments * 2, particles: 0, lights }; },
+    stats() { return { drawCalls: active, triangles, particles: 0, lights }; },
   };
 }

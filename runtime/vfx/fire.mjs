@@ -9,6 +9,8 @@ export const META = {
     intensity: { type: 'number', min: 0.1, max: 3, default: 1 },
     turbulence: { type: 'number', min: 0, max: 2.5, default: 1 },
     embers: { type: 'boolean', default: true },
+    mode: { type: 'enum', values: ['plume', 'burst'], default: 'plume' },
+    clearance: { type: 'number', min: 0, max: 12, default: 0 },
   },
 };
 
@@ -30,7 +32,7 @@ const vertex = `
     gl_Position = projectionMatrix * origin;
   }`;
 const fragment = `
-  uniform float elapsed, phase, key, gain, turbulence;
+  uniform float elapsed, phase, key, gain, turbulence, burst, clearance;
   varying vec3 sampleP;
   float hash(vec3 p) {
     p = fract(p*.1031);
@@ -60,35 +62,55 @@ const fragment = `
     n=.86*n+.14*noise(q*4.07-7.);
     #endif
     vec2 center=vec2(p.x-drift,p.z*.91);
-    float reach=.31+.59*min(1.,y*4.)-.58*y;
-    float plume = 1.-length(center)/max(.16,reach);
-    float filaments = noise(vec3(q.x*2.9+.56*fold,q.y*.67,q.z*1.9));
-    float field=plume+(n-.39)*turbulence*1.58+(filaments-.5)*turbulence*(.12+.42*y);
-    float top=1.-smoothstep(mix(.32,.78,smoothstep(.0,.19,phase)),.985,y+(fold-.5)*.53);
-    float base=smoothstep(.0,.08,y);
-    float density=smoothstep(.075,.60,field)*top*base;
-    float heat=clamp((.23 + .62*density + .28*n + .15*max(0.,plume) - .52*y)
-      * (1.-.40*smoothstep(.46,1.,phase)),0.,1.09);
-    vec3 color=mix(vec3(.044,.017,.017),thermal(heat),smoothstep(.10,.55,heat));
-    gl_FragColor=vec4(color,clamp(gain*density*(.56+.63*heat),0.,.96));
+    float radial=length(center), a=atan(center.y,center.x);
+    float reach=.24+.49*min(1.,y*4.)-.41*y;
+    float wrap=clearance*(.91-.58*smoothstep(.36,.95,y));
+    float plume=1.-abs(radial-wrap)/max(.16,reach*(1.-min(.65,clearance*.77)));
+    float rush=smoothstep(0.,.15,phase);
+    float sectors=.51+.49*sin(a*5.+key+.3*sin(a*11.-key));
+    float tongue=smoothstep(.19,.74,noise(vec3(2.9*cos(a)+key,1.7*y-up,2.9*sin(a))))+.42*sectors;
+    float crown=mix(.29,.79,rush)*(1.-.59*y) + .32*(n-.36) + .15*sectors;
+    float blast=1.-abs(radial-crown)/mix(.41,.24,rush);
+    blast-=y*(.61 + 1.04*(1.-tongue)) + (1.-sectors)*.38;
+    float filaments=noise(vec3(q.x*3.2+.56*fold,q.y*.60,q.z*2.3));
+    float field=mix(plume,blast,burst)+(n-.41)*turbulence*1.53
+      +(filaments-.5)*turbulence*(.15+.61*y);
+    float base=smoothstep(.008,.24+.13*fold,y);
+    float caps=(1.-smoothstep(.61,.995,y))*(1.-smoothstep(.98,1.55,abs(p.x)))
+      *(1.-smoothstep(.76,1.18,abs(p.z)))*base;
+    // Feather the socket envelope before the opaque model can cut the cards.
+    float keep=1.-(1.-smoothstep(clearance*.74,clearance+.16,length(p.xz)))
+      *(1.-smoothstep(.43,.83,y))*step(.001,clearance);
+    float density=smoothstep(.09,.68,field)*caps*keep;
+    float soot=smoothstep(-.26,.28,field)*(1.-smoothstep(.27,.59,field))*caps*keep;
+    float knot=smoothstep(.38,.81,.54*filaments+.46*n);
+    float heat=clamp((.17 + .55*density + .38*knot + .12*max(0.,field) - .51*y)
+      * (1.-.68*smoothstep(.24,.79,phase)),0.,1.04);
+    vec3 smoke=mix(vec3(.038,.029,.032),vec3(.085,.047,.032),n);
+    vec3 color=mix(smoke,thermal(heat),smoothstep(.17,.50,heat)*smoothstep(.06,.43,density));
+    gl_FragColor=vec4(color,clamp(gain*(density*(.52+.67*heat)+.19*soot),0.,.91));
     #include <colorspace_fragment>
   }`;
 const emberVertex = `
   attribute float heat;
   varying float ember;
+  varying vec2 direction;
   void main() {
     vec4 p=modelViewMatrix*vec4(position,1.);
     ember=heat;
-    gl_PointSize=clamp((18. + heat*42.) / max(1.,-p.z),1.15,11.);
+    direction=(mat3(modelViewMatrix)*vec3(position.x,.6,position.z)).xy;
+    gl_PointSize=clamp((20. + heat*34.) / max(1.,-p.z),1.15,9.);
     gl_Position=projectionMatrix*p;
   }`;
 const emberFragment = `
   varying float ember;
+  varying vec2 direction;
   void main() {
-    vec2 q=(gl_PointCoord-.5)*vec2(2.55,2.);
+    vec2 axis=normalize(direction+vec2(.0001)), p=vec2(gl_PointCoord.x-.5,.5-gl_PointCoord.y);
+    vec2 q=vec2(dot(p,axis)*2.,dot(p,vec2(-axis.y,axis.x))*4.);
     float d=dot(q,q);
-    float edge=1.-smoothstep(.09,1.,d);
-    vec3 c=mix(vec3(.89,.05,.005),vec3(1.,.89,.49),clamp(ember*(1.35-d*.36),0.,1.));
+    float edge=1.-smoothstep(.03,1.,d);
+    vec3 c=mix(vec3(.95,.085,.006),vec3(1.,.72,.31),clamp(ember*(1.2-d*.45),0.,1.));
     gl_FragColor=vec4(c,min(1.,1.23*ember)*edge);
     #include <colorspace_fragment>
   }`;
@@ -106,7 +128,7 @@ export function createFire(THREE, parent, { quality = 'desktop', seed = 1, maxAc
   const geometry = new THREE.BufferGeometry();
   const cards = new Float32Array(layers * 18);
   for (let i = 0; i < layers; i++) {
-    const z = -0.76 + 1.52 * (i+0.5) / layers;
+    const z = -1.18 + 2.36 * (i+0.5) / layers;
     // Far-to-near slices in view space; straight alpha accumulates naturally.
     cards.set([-1.55,0,z, 1.55,0,z, 1.55,1,z, -1.55,0,z, 1.55,1,z, -1.55,1,z], i*18);
   }
@@ -115,7 +137,8 @@ export function createFire(THREE, parent, { quality = 'desktop', seed = 1, maxAc
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false });
   const pool = Array.from({ length: count }, () => {
     const root = new THREE.Group();
-    const uniforms = { phase: { value: 0 }, elapsed: { value: 0 }, key: { value: 0 }, gain: { value: 0 }, turbulence: { value: 0 } };
+    const uniforms = { phase: { value: 0 }, elapsed: { value: 0 }, key: { value: 0 }, gain: { value: 0 },
+      turbulence: { value: 0 }, burst: { value: 0 }, clearance: { value: 0 } };
     const flameMaterial = new THREE.ShaderMaterial({ vertexShader: vertex, fragmentShader: fragment,
       defines: { DETAIL: detail }, uniforms, transparent: true, depthWrite: false, toneMapped: false,
       side: THREE.DoubleSide, forceSinglePass: true });
@@ -142,8 +165,9 @@ export function createFire(THREE, parent, { quality = 'desktop', seed = 1, maxAc
     const { position, heat } = g.attributes;
     let live = 0;
     if (p.embers) {
+      const burst=p.mode==='burst';
       for (let j=0; j<n; j++) {
-        const birth = random() ** 2.4 * 0.60;
+        const birth = random() ** 2.4 * (burst ? .115 : .60);
         const life = 0.10 + random() * 0.50;
         const angle = random() * Math.PI * 2;
         const spread = 0.12 + random() ** 2 * 2.6;
@@ -151,8 +175,8 @@ export function createFire(THREE, parent, { quality = 'desktop', seed = 1, maxAc
         const flicker = random() * 8;
         const u = (t-birth)/life;
         if (u <= 0 || u >= 1) continue;
-        const drift = spread * (0.17 + 1.17*u - 0.55*u*u) * p.radius;
-        const rise = (0.032 + lift*(u - 0.24*u*u)) * p.height;
+        const drift = p.clearance + spread * (burst ? .37 + 3.05*u - .95*u*u : .17 + 1.17*u - .55*u*u) * p.radius;
+        const rise = (0.032 + lift*(burst ? 1.64*u - .99*u*u : u - .24*u*u)) * p.height;
         const fade = Math.min(1,u*13) * (1-u)**1.32 * Math.min(1,(1-t)*8);
         position.setXYZ(live, Math.cos(angle)*drift + (Math.sin(u*7+flicker)-Math.sin(flicker))*u*p.radius*.12,
           rise, Math.sin(angle)*drift);
@@ -181,10 +205,15 @@ export function createFire(THREE, parent, { quality = 'desktop', seed = 1, maxAc
         const random = createRandom(seed ^ Math.imul(index+1,0x9e3779b1));
         const u = flame.material.uniforms;
         u.phase.value=t; u.elapsed.value=age; u.key.value=random()*53; u.turbulence.value=p.turbulence;
-        const burn = smooth(0,.17,t) * (1-smooth(.41,1,t));
+        const burst=p.mode==='burst';
+        const burn = burst ? smooth(0,.026,t)*(1-smooth(.17,.69,t)) : smooth(0,.15,t)*(1-smooth(.4,1,t));
         const breathe = 0.91 + 0.09*Math.sin(age*16 + u.key.value);
-        u.gain.value = Math.min(0.94, (3.7/layers) * p.intensity * burn * breathe);
-        flame.scale.set(p.radius*(0.61+0.39*burn), p.height*(0.26+0.74*smooth(0,.27,t))*(1-0.43*smooth(.52,1,t)), p.radius);
+        const width=p.radius*(burst ? .91+.93*smooth(0,.20,t) : .73+.48*burn);
+        const rise=burst ? .49+.51*smooth(0,.15,t) : .29+.71*smooth(0,.29,t);
+        u.burst.value=Number(burst);
+        u.clearance.value=p.clearance/width;
+        u.gain.value = Math.min(.94, (4.7/layers) * p.intensity * burn * breathe);
+        flame.scale.set(width,p.height*rise*(1-.43*smooth(.46,1,t)),width);
         parent.worldToLocal(cue.anchor.getWorldPosition(root.position));
         paintEmbers(sparks,p,t,random);
         root.visible=true;

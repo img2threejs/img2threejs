@@ -12,155 +12,166 @@ export const META = {
   },
 };
 
-// [radial samples, lip subdivisions, dome latitude bands, slots]
-const tiers = { mobile: [30, 3, 8, 2], desktop: [56, 5, 14, 3], cinematic: [80, 7, 20, 4] };
-const annulusVertex = `
-  uniform float radius, width, lift, age, key;
-  varying vec3 field;
-  const float tau=6.28318530718;
-  void main() {
-    float a=uv.x*tau, u=uv.y;
-    vec2 direction=vec2(cos(a),sin(a));
-    float breakUp = sin(7.*a+key)*.47+sin(17.*a+key*.71)*.28+sin(31.*a-key)*.25;
-    float r=max(.002,radius + (u-.67 + .25*breakUp)*width);
-    float roll=sin(u*3.14159265)*(.45+.55*max(0.,sin(11.*a+key)*.65+.35));
-    field=vec3(direction,u);
-    vec3 p=vec3(direction.x*r, .018+roll*lift*(.68+.32*sin(19.*a+key-age*14.)), direction.y*r);
-    gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);
-  }`;
-const annulusFragment = `
-  uniform vec3 tint;
-  uniform float age, key, gain, grit;
-  varying vec3 field;
+const tiers = { mobile: [24, 2, 0], desktop: [57, 3, 1], cinematic: [96, 4, 1] };
+const noise = `
   float hash(vec2 p) {
-    p = fract(p*vec2(.1031,.11369)); p += dot(p,p.yx+19.19); return fract((p.x+p.y)*p.x);
+    p=fract(p*vec2(.1031,.11369)); p+=dot(p,p.yx+19.19); return fract((p.x+p.y)*p.x);
   }
   float noise(vec2 p) {
-    vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
-    return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);
+    vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f);
+    return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);
+  }`;
+const front = `
+  float speed(vec2 d, float key) {
+    return .79 + .23*noise(4.*d+key) + .14*noise(9.*d-key*.67);
   }
+  float travel(float t) { return .04+.91*(1.-pow(1.-clamp(t,0.,1.),3.85)); }`;
+const edgeVertex = `
+  varying vec2 ground;
+  uniform float radius;
   void main() {
-    vec2 d=normalize(field.xy); float u=field.z;
-    float broken=noise(d*7.+key);
-    float tear=noise(d*15. + key*.37);
-    float crest=.70+.18*(tear-.5)+.13*(broken-.5);
-    float shard=noise(d*47. + key*.64 + u*vec2(5.,-3.));
-    float clumps=noise(d*(9.+u*4.) + vec2(key+age*2.,u*5.-age*4.));
-    float mask=smoothstep(.43+.13*age,.77,.64*broken+.36*tear);
-    float rim=exp(-pow((u-crest)/(mix(.064,.029,age)),2.))*mask;
-    float scarf=exp(-pow((u-crest+.05)/.16,2.))*mask;
-    float knots=smoothstep(.33,.80,clumps*.75+shard*.25+.24*broken)*sin(u*3.14159265);
-    float dust=grit*knots*(.24+.78*(1.-u))*(.68+.32*shard);
-    float teeth=smoothstep(.57,.8,shard)*.25*exp(-pow((u-.37)/.18,2.))*mask;
-    vec3 rms=mix(vec3(.38,.30,.23),tint,dust*.35+.09);
-    vec3 light=mix(tint,vec3(.94,.98,1.),clamp(rim*.85,0.,1.));
-    float punch=exp(-age*2.5);
-    float energy = punch*(1.09*rim+.29*scarf+teeth);
-    vec3 c = mix(rms,light,energy/(energy+dust+.01));
-    gl_FragColor=vec4(c,clamp(gain*(dust+energy),0.,.92));
+    ground=position.xy;
+    gl_Position=projectionMatrix*modelViewMatrix*vec4(radius*ground.x,.019,radius*ground.y,1.);
+  }`;
+const edgeFragment = `
+  varying vec2 ground;
+  uniform float age, key, gain;
+  uniform vec3 tint;
+  ${noise}
+  ${front}
+  void main() {
+    float r=length(ground); vec2 d=ground/max(.001,r);
+    float a=noise(8.*d+key), b=noise(29.*d-key*.43);
+    float ridge=travel(age)*speed(d,key) + .024*(a-.5) + .013*(b-.5);
+    float tear=smoothstep(.44,.69,.7*a+.3*b);
+    float gap=r-ridge;
+    float tip=exp(-abs(gap)*224.)*tear;
+    float wake=exp(-abs(gap+.034)*31.) * smoothstep(.43,.77,noise(d*54.+key));
+    float linger=exp(-r*13.) * exp(-age*67.);
+    vec3 hot=mix(tint,vec3(1.,.64,.31),.43+.42*tip);
+    gl_FragColor=vec4(hot,clamp(gain*(.86*tip+.31*wake+.62*linger),0.,.86));
     #include <colorspace_fragment>
   }`;
-const domeVertex = `
-  varying vec3 dir,n,v;
+const dustVertex = `
+  attribute vec4 puff;
+  uniform float age, key, radius, lift;
+  varying vec4 cloud;
+  ${noise}
+  ${front}
   void main() {
-    dir=position;
-    n=normalMatrix*normal;
-    vec4 p=modelViewMatrix*vec4(position,1.);
-    v=isOrthographic ? vec3(0.,0.,1.) : -p.xyz;
+    float angle=puff.x+key, scatter=puff.y, tier=puff.z;
+    vec2 d=vec2(cos(angle),sin(angle));
+    float sector=noise(d*6.+key*.73);
+    float t=clamp(age-puff.w*.045,0.,1.);
+    float swell=sin(pow(t,.74)*2.3);
+    float spread=(.095+.19*t)*radius;
+    float r=max(.02,radius*travel(t)*speed(d,key)-spread*(.12+.92*scatter));
+    float h=lift*(.18+.71*tier)*swell*(.39+.61*sector);
+    vec3 c=vec3(d.x*r,h*.43+.015,d.y*r);
+    vec4 p=modelViewMatrix*vec4(c,1.);
+    vec3 up=modelViewMatrix[1].xyz;
+    vec3 eye=isOrthographic ? vec3(0.,0.,1.) : -normalize(p.xyz);
+    vec3 right=normalize(cross(up,eye)+vec3(1e-6,0.,0.));
+    float slant=dot(right,mat3(modelViewMatrix)*vec3(d.x,0.,d.y));
+    p.xyz+=right*(position.x*(1.11+1.03*scatter)*spread*length(modelViewMatrix[0].xyz) + slant*position.y*h*.80)
+      +up*position.y*h;
+    cloud=vec4(position.xy,puff.w*53.+angle,smoothstep(.31,.63,sector)*smoothstep(0.,.040,t));
     gl_Position=projectionMatrix*p;
   }`;
-const domeFragment = `
+const dustFragment = `
+  uniform float age, gain;
   uniform vec3 tint;
-  uniform float age,key,gain;
-  varying vec3 dir,n,v;
+  varying vec4 cloud;
+  ${noise}
   void main() {
-    vec3 p=normalize(dir), nv=normalize(n), eye=normalize(v);
-    float fr=pow(1.-abs(dot(nv,eye)),2.8);
-    float fold=sin(p.x*27.+p.z*16.+p.y*19.+key-age*25.)*.53
-      +sin(p.z*44.-p.x*13.+p.y*31.-key*.7)*.31;
-    float refraction=dot(reflect(-eye,nv),normalize(vec3(.22,.96,-.16)));
-    float split=exp(-abs(refraction-fold*.12-.76)*17.)-.70*exp(-abs(refraction-fold*.13-.67)*15.);
-    float patches=smoothstep(-.72,.66,fold+.30*sin(p.x*8.+p.z*6.+key));
-    float silhouette=fr*(.51+.49*patches);
-    vec3 glint=mix(tint,vec3(.93,.97,1.),.25+.53*max(0.,split));
-    vec3 color=mix(vec3(.018,.026,.041),glint,smoothstep(-.34,.38,split+.31*silhouette));
-    float a=(.37*silhouette + .34*abs(split)*(.24+.76*patches)) * smoothstep(0.,.22,p.y);
-    gl_FragColor=vec4(color,clamp(gain*a,0.,.56));
+    vec2 p=cloud.xy;
+    vec2 q=vec2(p.x*3.55+.71*p.y,p.y*3.9)+vec2(cloud.z,cloud.z*.26-age*3.);
+    float roll=noise(q*.69);
+    float billow=.65*noise(q+vec2(2.3,-1.4)*roll)+.35*noise(q*2.16);
+    #if DETAIL == 1
+    billow=.86*billow+.14*noise(q*4.11+1.4);
+    #endif
+    float envelope=(1.-smoothstep(.17,.51,abs(p.x))) * (1.-smoothstep(.12,.51,abs(p.y)));
+    float clump=smoothstep(.34,.78,billow+.23*envelope);
+    float grit=smoothstep(.49,.72,noise(vec2(q.x*.51,q.y*2.6))) * (1.-smoothstep(-.25,.28,p.y));
+    vec3 shadow=vec3(.037,.024,.019);
+    vec3 lit=mix(vec3(.27,.159,.089),tint,.11+.15*exp(-age*9.));
+    vec3 color=mix(shadow,lit,smoothstep(.30,.83,.85*billow+.18*p.y)+.11*grit);
+    gl_FragColor=vec4(color,clamp(gain*cloud.w*envelope*(.92*clump+.22*grit),0.,.69));
     #include <colorspace_fragment>
   }`;
-const smooth = (a, b, x) => {
-  const t = Math.max(0, Math.min(1, (x-a)/(b-a)));
+const smooth = (a,b,x) => {
+  const t=Math.max(0,Math.min(1,(x-a)/(b-a)));
   return t*t*(3-2*t);
 };
 
 export function createShockwave(THREE, parent, { quality = 'desktop', seed = 1, maxActive } = {}) {
   qualityOf(quality);
-  const [segments, strips, parallels, capacity] = tiers[quality];
+  const [puffs,capacity,detail]=tiers[quality];
   if (maxActive !== undefined && (!Number.isInteger(maxActive) || maxActive < 1)) throw new RangeError('maxActive must be a positive integer');
-  const count = Math.min(maxActive ?? 1, capacity);
-  const ringGeometry = new THREE.PlaneGeometry(1,1,segments,strips);
-  const domeGeometry = new THREE.SphereGeometry(1,segments,parallels,0,Math.PI*2,0,Math.PI/2);
-  const pool = Array.from({length: count}, () => {
+  const count=Math.min(maxActive ?? 1,capacity);
+  const edgeGeometry=new THREE.PlaneGeometry(2.5,2.5);
+  const quad=new THREE.PlaneGeometry(1,1);
+  const dustGeometry=new THREE.InstancedBufferGeometry();
+  dustGeometry.index=quad.index;
+  dustGeometry.setAttribute('position',quad.attributes.position);
+  dustGeometry.instanceCount=puffs;
+  const scatter=new Float32Array(puffs*4);
+  const random=createRandom(seed ^ 0xc6ef3720);
+  for (let i=0;i<puffs;i++) scatter.set([(i+random()*.87)*Math.PI*2/puffs,random(),random(),random()],i*4);
+  dustGeometry.setAttribute('puff',new THREE.InstancedBufferAttribute(scatter,4));
+  quad.dispose();
+  const pool=Array.from({length:count},()=>{
     const root=new THREE.Group();
-    const materialOptions={ transparent:true, depthWrite:false, toneMapped:false,
-      side:THREE.DoubleSide, forceSinglePass:true };
-    const ring=new THREE.Mesh(ringGeometry,new THREE.ShaderMaterial({ ...materialOptions,
-      vertexShader:annulusVertex, fragmentShader:annulusFragment,
-      uniforms:{ radius:{value:0}, width:{value:0}, lift:{value:0}, age:{value:0}, key:{value:0},
-        gain:{value:0}, grit:{value:0}, tint:{value:new THREE.Color()} } }));
-    const dome=new THREE.Mesh(domeGeometry,new THREE.ShaderMaterial({ ...materialOptions, side:THREE.FrontSide,
-      vertexShader:domeVertex, fragmentShader:domeFragment,
-      uniforms:{ age:{value:0}, key:{value:0}, gain:{value:0}, tint:{value:new THREE.Color()} } }));
-    // Draw the pressure skin before the ground front. Both still depth-test with the scene.
-    ring.renderOrder=1; ring.frustumCulled=false; dome.frustumCulled=false;
-    root.add(dome,ring); root.visible=false; parent.add(root);
-    return { root,ring,dome };
+    const opts={transparent:true,depthWrite:false,toneMapped:false,side:THREE.DoubleSide,forceSinglePass:true};
+    const uniforms={age:{value:0},key:{value:0},gain:{value:0},radius:{value:0},tint:{value:new THREE.Color()}};
+    const edge=new THREE.Mesh(edgeGeometry,new THREE.ShaderMaterial({...opts,vertexShader:edgeVertex,
+      fragmentShader:edgeFragment,uniforms,blending:THREE.AdditiveBlending}));
+    const dust=new THREE.Mesh(dustGeometry,new THREE.ShaderMaterial({...opts,vertexShader:dustVertex,
+      fragmentShader:dustFragment,defines:{DETAIL:detail},uniforms:{...uniforms,gain:{value:0},lift:{value:0}}}));
+    edge.frustumCulled=dust.frustumCulled=false;
+    dust.renderOrder=-1; edge.renderOrder=1;
+    root.add(edge,dust); root.visible=false; parent.add(root);
+    return {root,edge,dust};
   });
-  let active=0, domes=0, disposed=false;
-  function hideFrom(i) {
-    for (let j=i; j<active; j++) pool[j].root.visible=false;
-    active=i;
+  let active=0,edges=0,clouds=0,disposed=false;
+  function clear() {
+    for (let i=0;i<active;i++) pool[i].root.visible=false;
+    active=edges=clouds=0;
   }
-  function clear() { hideFrom(0); domes=0; }
   return {
-    draw(cues, position) {
+    draw(cues,position) {
       if (disposed) return;
       const uses=activeUses(META,cues,position,count);
-      domes=0;
-      let visible=0;
+      edges=clouds=0;
+      let live=0;
       for (const {cue,params:p,age,index} of uses) {
-        if (age <= 0) continue;
+        if (age<=0) continue;
         const t=age/p.duration;
-        const key=createRandom(seed ^ Math.imul(index+1,0x9e3779b1))()*53;
-        const {root,ring,dome}=pool[visible++];
-        const radius=p.radius*(.042+.958*(1-(1-t)**3.9));
-        const enter=smooth(0,.065,t);
-        const a=enter*(1-smooth(.32,1,t));
+        const hot=(1-smooth(.045,.17,t))*smooth(0,.018,t);
+        const grit=p.dust*(1-smooth(.33,1,t));
+        if (hot<=0 && grit<=0) continue;
+        const {root,edge,dust}=pool[live++];
         parent.worldToLocal(cue.anchor.getWorldPosition(root.position));
-        const u=ring.material.uniforms;
-        u.age.value=t; u.key.value=key; u.gain.value=p.intensity*a;
-        u.radius.value=radius; u.width.value=p.radius*(.077+.13*Math.exp(-t*4.9));
-        u.lift.value=p.radius*.072*(.27+.73*p.dust)*smooth(.0,.095,t)*(1-smooth(.34,1,t));
-        u.tint.value.set(p.color); u.grit.value=p.dust;
-        const d=dome.material.uniforms;
-        d.age.value=t; d.key.value=key; d.tint.value.copy(u.tint.value);
-        d.gain.value=p.intensity*enter*(1-smooth(.19,.58,t));
-        const domeRadius=radius*(.67+.28*smooth(.01,.30,t));
-        dome.scale.set(domeRadius,p.height*(.09+.91*smooth(0,.30,t)),domeRadius);
-        dome.visible=d.gain.value>0;
-        if (dome.visible) domes++;
+        const u=edge.material.uniforms;
+        u.age.value=t; u.key.value=createRandom(seed ^ Math.imul(index+1,0x9e3779b1))()*31;
+        u.radius.value=p.radius; u.tint.value.set(p.color); u.gain.value=hot*p.intensity;
+        const d=dust.material.uniforms;
+        d.gain.value=grit*p.intensity; d.lift.value=p.height;
+        edge.visible=hot>0; dust.visible=grit>0;
+        edges+=Number(edge.visible); clouds+=Number(dust.visible);
         root.visible=true;
       }
-      hideFrom(visible);
+      for (let i=live;i<active;i++) pool[i].root.visible=false;
+      active=live;
     },
     clear,
     dispose() {
       if (disposed) return;
       clear(); disposed=true;
-      for (const {root,ring,dome} of pool) { root.removeFromParent(); ring.material.dispose(); dome.material.dispose(); }
-      ringGeometry.dispose(); domeGeometry.dispose();
+      for (const {root,edge,dust} of pool) { root.removeFromParent(); edge.material.dispose(); dust.material.dispose(); }
+      edgeGeometry.dispose(); dustGeometry.dispose();
     },
-    stats() { return { drawCalls:active+domes,
-      triangles:(active*ringGeometry.index.count+domes*domeGeometry.index.count)/3, particles:0,lights:0 }; },
+    stats() { return {drawCalls:edges+clouds,triangles:2*(edges+clouds*puffs),particles:clouds*puffs,lights:0}; },
   };
 }

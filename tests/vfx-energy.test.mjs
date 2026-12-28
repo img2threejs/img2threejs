@@ -121,3 +121,75 @@ test('lightning: all modes produce distinct bolt geometry', async () => {
   fx.dispose();
   assert.equal(new Set(results).size, 3);
 });
+
+test('lightning: ultimate adds strike paths and a brighter contact without exceeding tier limits', async () => {
+  const [meta, create] = await moduleFor('lightning');
+  for (const quality of Object.keys(QUALITY)) {
+    const layer = new THREE.Group(), anchor = new THREE.Object3D();
+    const fx = create(THREE, layer, { quality, maxActive: 1000 });
+    const at = 0.22 * readParams(meta).duration;
+    const draw = (options, time, count = 1) => {
+      fx.draw(Array.from({ length: count }, () => ({ at: 0, anchor, vfx: { lightning: options } })), time);
+      return {
+        stats: fx.stats(),
+        light: snapshot(layer).reduce((sum, object) => sum + (object.intensity ?? 0), 0),
+      };
+    };
+    const standard = draw({}, at);
+    const ultimate = draw({ mass: 1 }, at);
+    assert.ok(ultimate.stats.triangles > standard.stats.triangles);
+    assert.ok(ultimate.light > standard.light);
+    assert.ok(draw({ mass: 1 }, at - 0.1).light < ultimate.light * .2);
+    assert.ok(draw({ mass: 1 }, at + 0.12).light < ultimate.light * .5);
+    const stress = draw({ mass: 1 }, at, 30).stats;
+    assert.ok(stress.drawCalls <= 32 && stress.triangles <= 40_000 && stress.lights <= QUALITY[quality].lights);
+    fx.dispose();
+  }
+});
+
+test('shockwave: dust adds lofted geometry after the short dustless leading edge', async () => {
+  const [, create] = await moduleFor('shockwave');
+  const layer = new THREE.Group(), anchor = new THREE.Object3D();
+  const fx = create(THREE, layer);
+  const draw = (dust, at) => {
+    fx.draw([{ at: 0, anchor, vfx: { shockwave: { dust } } }], at);
+    return fx.stats();
+  };
+  assert.ok(draw(0, .05).triangles > 0);
+  assert.equal(draw(0, .35).drawCalls, 0);
+  assert.ok(draw(1, .35).triangles > 0);
+  fx.dispose();
+});
+
+test('energy: fitting a hammer follows the socket rotation', async () => {
+  const [, create] = await moduleFor('energy');
+  const layer = new THREE.Group(), anchor = new THREE.Object3D();
+  const fx = create(THREE, layer);
+  const cue = { at: 0, anchor, vfx: { energy: { shape: 'hammer' } } };
+  fx.draw([cue], .7);
+  const initial = snapshot(layer);
+  anchor.rotation.set(.2, .6, -.25);
+  fx.draw([cue], .7);
+  assert.notDeepEqual(snapshot(layer), initial);
+  fx.dispose();
+});
+
+test('fire: impact birth throws embers beyond a normal plume', async () => {
+  const [, create] = await moduleFor('fire');
+  const layer = new THREE.Group(), anchor = new THREE.Object3D();
+  const fx = create(THREE, layer, { seed: 44 });
+  const spread = mode => {
+    fx.draw([{ at: 0, anchor, vfx: { fire: { mode, clearance: .3 } } }], .15);
+    let max = 0;
+    layer.traverseVisible(object => {
+      if (!object.isPoints) return;
+      const { position } = object.geometry.attributes;
+      for (let i = 0; i < object.geometry.drawRange.count; i++) {
+        max = Math.max(max, Math.hypot(position.getX(i), position.getZ(i)));
+      }
+    });
+    return max;
+  };
+  assert.ok(spread('burst') > spread('plume') * 1.8);
+  fx.dispose();
+});

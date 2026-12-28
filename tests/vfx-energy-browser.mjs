@@ -7,6 +7,8 @@ import { after, before, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 
 const shots = process.env.IMG2_VFX_ENERGY_EVIDENCE;
+const baseline = process.env.IMG2_VFX_ENERGY_BASELINE;
+const layeredTimes = [['m100',-.1],['contact',0],['p050',.05],['p150',.15],['p400',.4],['p1000',1]];
 const ids = ['lightning', 'energy', 'fire', 'shockwave'];
 const sheetTimes = {
   lightning: [0.12, 0.245, 0.43, 0.82, 1], energy: [0.26, 0.72, 0.81, 0.93, 1],
@@ -18,9 +20,10 @@ const routes = new Map([
   ...['three.module.js', 'three.core.js'].map(name => [`/three/${name}`, join(build, name)]),
   ...['runtime/scripts/action-fx.mjs', ...['core', ...ids].map(id => `runtime/vfx/${id}.mjs`)]
     .map(path => [`/${path}`, new URL(`../${path}`, import.meta.url)]),
+  ...(baseline ? ['core', ...ids].map(id => [`/baseline/${id}.mjs`,join(baseline,id+'.mjs')]) : []),
 ]);
 const html = `<!doctype html><html lang="en"><meta charset="utf-8"><title>VFX stage</title>
-<style>html{background:#11181f}body{margin:0}canvas{display:block}</style>
+<style>html{background:#070b15}body{margin:0}canvas{display:block}</style>
 <script type="module">
 import * as T from '/three/three.module.js';
 import { createActionClock } from '/runtime/scripts/action-fx.mjs';
@@ -29,17 +32,37 @@ const fxLayer = new T.Group(); scene.add(fxLayer);
 const camera = new T.PerspectiveCamera(42, innerWidth/innerHeight, 0.1, 100);
 const renderer = new T.WebGLRenderer({ antialias:true, preserveDrawingBuffer:true });
 renderer.setSize(innerWidth, innerHeight); document.body.append(renderer.domElement);
-scene.background = new T.Color('#172531');
-scene.fog = new T.FogExp2('#172531', 0.065);
-scene.add(new T.HemisphereLight('#c9e1ff', '#271e20', 1.3));
-const lamp = new T.DirectionalLight('#ffe4b8', 2.8); lamp.position.set(4, 8, 6); scene.add(lamp);
-const rim = new T.DirectionalLight('#74cfff', 2); rim.position.set(3, 2, -5); scene.add(rim);
+renderer.toneMapping=T.ACESFilmicToneMapping;
+scene.background = new T.Color('#070b15');
+scene.fog = new T.FogExp2('#070b15', 0.046);
+scene.add(new T.HemisphereLight('#bcd5fc', '#554541', .77));
+const lamp = new T.DirectionalLight('#ffdfad', 1.85); lamp.position.set(-2, 6, 4); scene.add(lamp);
+const rim = new T.DirectionalLight('#84baff', 1.44); rim.position.set(3, 2, -5); scene.add(rim);
 const material = (color, metalness = 0.5, roughness = 0.38) => new T.MeshStandardMaterial({color,metalness,roughness});
-const stone = material('#253340', 0.17, 0.88), edge = material('#627480'), steel = material('#2c4555', 0.79);
+const stone = material('#44454a', .05, .98), edge = material('#667b8f', .55), steel = material('#425260', .55);
 const brass = material('#9c6f3e', 0.72), wrap = material('#25191f', 0.1), inlay = material('#225366', 0.36);
-const ground = new T.Mesh(new T.PlaneGeometry(220, 220), stone); ground.rotation.x = -Math.PI/2; ground.position.y=-0.025; scene.add(ground);
-const grid = new T.GridHelper(60, 60, '#385664', '#354751'); grid.position.y = -0.018; scene.add(grid);
-const anchor = new T.Object3D(), charge = new T.Object3D(); scene.add(anchor,charge); charge.position.set(0,1.4,0);
+const tile=document.createElement('canvas'); tile.width=tile.height=256;
+const ctx=tile.getContext('2d'), grain=ctx.createImageData(256,256);
+function hash(x,y) { let k=Math.imul(x+419,1597334677)^Math.imul(y+1681,3812015801); k=Math.imul(k^(k>>>16),2246822519); return ((k^(k>>>13))>>>0)/4294967296; }
+function noise(x,y,n) {
+  let i=Math.floor(x),j=Math.floor(y),a=x-i,b=y-j;
+  a*=a*(3-2*a); b*=b*(3-2*b);
+  const h=(x,y)=>hash(((x%n)+n)%n,((y%n)+n)%n);
+  return T.MathUtils.lerp(T.MathUtils.lerp(h(i,j),h(i+1,j),a),T.MathUtils.lerp(h(i,j+1),h(i+1,j+1),a),b);
+}
+for(let y=0;y<256;y++) for(let x=0;x<256;x++) {
+  const p=(y*256+x)*4, clump=noise(x/8,y/8,32), coarse=noise(x/32,y/32,8);
+  const shade=85+72*coarse+70*clump+59*(hash(x,y)-.5);
+  grain.data.set([shade*1.03,shade,shade*.95,255],p);
+}
+ctx.putImageData(grain,0,0);
+const dirt=new T.CanvasTexture(tile); dirt.colorSpace=T.SRGBColorSpace;
+dirt.wrapS=dirt.wrapT=T.RepeatWrapping; dirt.repeat.set(28,28);
+stone.map=dirt; stone.bumpMap=dirt; stone.bumpScale=.038;
+const ground = new T.Mesh(new T.PlaneGeometry(140,140),stone); ground.rotation.x=-Math.PI/2;
+ground.position.y=-.025; scene.add(ground);
+const anchor = new T.Object3D(), charge = new T.Object3D();
+anchor.position.set(-.69,0,-.17); scene.add(anchor);
 const hammer = new T.Group(); scene.add(hammer);
 function block(x,y,z,sx,sy,sz,mat) {
   const mesh = new T.Mesh(new T.BoxGeometry(sx,sy,sz),mat);
@@ -62,22 +85,25 @@ block(0,0.94,0,0.56,0.21,0.52,brass);
 cylinder(1.89,0.097,0.145,1.7,steel); cylinder(2.34,0.142,0.143,0.69,wrap);
 for(let i=0;i<7;i++) cylinder(2.03+i*0.10,0.146,0.146,0.023,brass);
 cylinder(2.77,0.145,0.14,0.17,steel); cylinder(2.88,0.10,0.157,0.099,brass);
-hammer.rotation.z = -0.27; hammer.rotation.y = -0.35; hammer.position.set(-0.08,0.17,0);
+hammer.rotation.z = .76; hammer.rotation.y = -.32; hammer.position.set(.1,.57,0);
+charge.position.set(0,.48,0); hammer.add(charge);
+const fireSocket=new T.Object3D();
+fireSocket.position.set(0,.13,0); scene.add(fireSocket);
 
 function setCamera(id) {
   const narrow = innerWidth < 500;
-  const framing = id === 'energy' ? [5,3.3,7,1.35] : id === 'fire' ? [5,3.3,7,1.4] :
-    id === 'shockwave' ? [6.5,6.1,8.3,0.7] : id==='layered' ? [5.2,4.3,7.25,2.05] : [6.6,4.6,9.5,1.95];
+  const framing = id === 'energy' ? [2.9,2.45,6.1,1.13] : id === 'fire' ? [3.5,2.7,6.4,1.3] :
+    id === 'shockwave' ? [4.7,4.25,7.4,.76] : id==='layered' ? [3.2,2.92,7,1.44] : [3.6,2.8,7.7,1.95];
   const [x,y,z,aim] = framing;
-  camera.position.set(x,y,z).multiplyScalar(narrow ? 1.13 : 1);
-  camera.lookAt(0,aim,0); camera.updateMatrixWorld();
+  camera.position.set(x,y,z).multiplyScalar(narrow ? 1.15 : 1);
+  camera.lookAt(-.32,aim,0); camera.updateMatrixWorld();
 }
 const render = () => renderer.render(scene,camera);
 const image = () => renderer.domElement.toDataURL();
 const usage = () => ({ geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures,
   programs: renderer.info.programs.length });
-const make = async (id, quality, seed, at = 0, options = {}, target = anchor) => {
-  const module = await import('/runtime/vfx/'+id+'.mjs');
+const make = async (id, quality, seed, at = 0, options = {}, target = anchor, base = false) => {
+  const module = await import((base ? '/baseline/' : '/runtime/vfx/')+id+'.mjs');
   const fx = module['create'+id[0].toUpperCase()+id.slice(1)](T,fxLayer,{quality,seed});
   const duration = options.duration ?? module.META.params.duration.default;
   return {fx, cue:{at,anchor:target,vfx:{[id]:options}},duration};
@@ -110,21 +136,32 @@ window.check = async (id,quality,moment) => {
     original, used, clearing, disposed, calls, tris, stats};
 };
 let captured = [];
-window.capture = async (id,quality,fraction) => {
+const contact=1.3;
+window.captureClean = () => {
+  setCamera('layered');
+  fxLayer.visible=false; render(); fxLayer.visible=true;
+};
+window.capture = async (id,quality,fraction,base=false) => {
   setCamera(id);
   for(const entry of captured) entry.fx.dispose();
   if(id==='layered') {
     captured=await Promise.all([
-      make('lightning',quality,159,1.015,{duration:1.1,height:5.4,width:0.061}),
-      make('energy',quality,418,0.27,{duration:1.29,radius:1.20,color:'#59b7ff'},charge),
-      make('fire',quality,722,0.93,{height:2.95,radius:1.20,intensity:1.10}),
-      make('shockwave',quality,880,1.10,{radius:5.7,color:'#87bfff',dust:0.89}),
+      make('lightning',quality,159,contact-(base ? .269 : .242),{duration:1.1,height:8.8,width:.066,reach:5.75,
+        intensity:1.13,...(base?{}:{mass:1})},anchor,base),
+      make('energy',quality,418,contact-1.29*.744,{duration:1.29,radius:1.08,color:'#59b7ff',
+        ...(base?{}:{shape:'hammer'})},charge,base),
+      make('fire',quality,722,contact-(base ? .25 : .052),{height:2.44,radius:1.92,intensity:1.42,duration:1.04,
+        ...(base?{}:{mode:'burst',clearance:1.15})},fireSocket,base),
+      make('shockwave',quality,880,contact-(base ? .13 : .023),{radius:6.6,height:2.3,color:'#92bcfa',dust:.97,
+        intensity:1.38},anchor,base),
     ]);
   } else {
-    const target=id==='energy'?charge:anchor;
-    captured=[await make(id,quality,159,0,{},target)];
+    const exhibit={lightning:{height:8.8,reach:5.1,mass:1}, energy:{radius:1.08,shape:'hammer'},
+      fire:{mode:'plume',clearance:1.13,radius:1.36}, shockwave:{radius:5.8,height:2.4,dust:.98}};
+    const target=id==='energy'?charge:id==='fire'?fireSocket:anchor;
+    captured=[await make(id,quality,159,0,exhibit[id],target)];
   }
-  const time=id==='layered'?1.29:fraction*captured[0].duration;
+  const time=id==='layered'?contact+fraction:fraction*captured[0].duration;
   for(const entry of captured) entry.fx.draw([entry.cue],time);
   render();
 };
@@ -203,5 +240,21 @@ test('renders the five authored phases, each mobile frame, and a stacked hammer 
     assert.equal(unique.size, 5, `${id}: duplicate phase frames`);
     await capture(mobile, id, 'mobile', id === 'energy' ? 0.61 : sheetTimes[id][2], id+'-mobile');
   }
+  for (const [page, quality] of [[desktop, 'desktop'], [mobile, 'mobile']]) {
+    const unique = new Set();
+    for (const [label, at] of layeredTimes) {
+      const image = await capture(page, 'layered', quality, at, `layered-${quality}-${label}`);
+      unique.add(image.toString('base64'));
+    }
+    assert.equal(unique.size, layeredTimes.length, `${quality}: duplicate layered frame`);
+    if (shots) {
+      await page.evaluate(() => window.captureClean());
+      await page.locator('canvas').screenshot({ path:join(shots,`layered-${quality}-clean.png`) });
+    }
+  }
   await capture(desktop, 'layered', 'desktop', 0, 'layered-impact');
+  if (baseline && shots) {
+    await desktop.evaluate(() => window.capture('layered','desktop',0,true));
+    await desktop.locator('canvas').screenshot({ path:join(shots,'layered-before.png') });
+  }
 });
