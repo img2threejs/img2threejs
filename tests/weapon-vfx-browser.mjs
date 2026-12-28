@@ -60,15 +60,22 @@ test('the 390px touch deck can play, pause, seek and replay every preset, unlock
   for (const [name, duration] of presets) {
     await page.getByRole('button', { name, exact: true }).tap({ force: true });
     assert.equal(Number(await seek.getAttribute('max')), duration, `${name} must select its actual timeline`);
-    // Keep the transport transitions in one browser task: a busy software renderer
-    // can otherwise finish a short action while the driver is issuing the next tap.
+    // Advance the host clock by one frame even when first-use shader compilation
+    // blocks the software renderer longer than the authored action.
     const transport = await page.evaluate(() => {
       const [playButton, pauseButton] = document.querySelectorAll('.ultimate-buttons button');
       const d = window.weaponUltimate;
-      playButton.click();
-      const playing = d.stats().state;
-      pauseButton.click();
-      return { playing, paused: d.stats().state };
+      let time = performance.now();
+      Object.defineProperty(performance, 'now', { configurable: true, value: () => time });
+      try {
+        playButton.click();
+        const playing = d.stats().state;
+        time += 16.67;
+        pauseButton.click();
+        return { playing, paused: d.stats().state };
+      } finally {
+        delete performance.now;
+      }
     });
     assert.deepEqual(transport, { playing: 'playing', paused: 'paused' });
     const saved = await seek.inputValue();
@@ -102,13 +109,12 @@ test('the 390px touch deck can play, pause, seek and replay every preset, unlock
   const mute = page.getByRole('button', { name: 'Mute', exact: true });
   await mute.tap();
   assert.equal(await page.getByRole('button', { name: 'Unmute' }).getAttribute('aria-pressed'), 'true');
-  await page.setViewportSize({ width: 800, height: 520 });
-  await page.getByRole('button', { name: 'Reset view' }).tap();
-  const windupInside = await page.evaluate(async () => {
+  const resetView = page.getByRole('button', { name: 'Reset view' });
+  const projectedExtent = times => page.evaluate(async times => {
     const { Vector3 } = await import('/node_modules/three/build/three.module.js');
     const d = window.weaponUltimate, v = new Vector3();
     let farthest = 0;
-    for (const t of [1.15, 1.24, 1.27]) {
+    for (const t of times) {
       d.seek(t);
       d.hammer.traverse(part => {
         if (!part.isMesh) return;
@@ -120,7 +126,13 @@ test('the 390px touch deck can play, pause, seek and replay every preset, unlock
       });
     }
     return farthest;
-  });
+  }, times);
+  await resetView.tap();
+  const portrait = await projectedExtent([1.31, 1.36, 1.40]);
+  assert.ok(portrait < .98, `portrait commitment should leave room for the whole grip, NDC ${portrait}`);
+  await page.setViewportSize({ width: 800, height: 520 });
+  await resetView.tap();
+  const windupInside = await projectedExtent([1.15, 1.24, 1.27]);
   assert.ok(windupInside < .98, `windup should leave framing room, NDC ${windupInside}`);
   await page.evaluate(() => window.weaponUltimate.dispose());
   assert.equal(await stage.count(), 0);

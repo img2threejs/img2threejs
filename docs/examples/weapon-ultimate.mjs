@@ -331,7 +331,7 @@ export function mountWeaponUltimate(T, host, { autoFrame = true, initialQuality 
     bird.position.set(-1.22 - .51 * phase, 2.95 + 1.10 * phase, -2.1 - phase * .6);
     bird.rotation.set(.12 - phase * .31, -.15 + phase * .51, -.08 + phase * .22);
     const narrow = width < 580;
-    const r = distance * (narrow ? 1.09 : 1);
+    const r = distance * (narrow ? 1.21 : 1);
     const y = narrow ? 2.21 : 2.28;
     camera.position.set(Math.sin(azimuth) * Math.cos(elevation) * r,
       y + Math.sin(elevation) * r, Math.cos(azimuth) * Math.cos(elevation) * r);
