@@ -10,33 +10,68 @@ export const META = {
     tear: { type: 'number', min: 0, max: 1, default: 0.68 },
     opacity: { type: 'number', min: 0, max: 1, default: 0.95 },
     color: { type: 'color', default: '#6fc8ff' },
+    style: { type: 'enum', values: ['slash', 'heavy'], default: 'slash' },
   },
 };
 
 const SAMPLES = { mobile: 20, desktop: 42, cinematic: 72 };
-const vertexShader = `varying vec2 vRibbon;
+const vertexShader = `attribute float heat;
+varying vec3 vRibbon;
 void main() {
-  vRibbon = uv;
+  vRibbon = vec3(uv, heat);
   gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
 }`;
-const fragmentShader = `varying vec2 vRibbon;
+const fragmentShader = `varying vec3 vRibbon;
 uniform vec3 tint;
-uniform float opacity, tear, variation, tail, stepAge;
+uniform float opacity, tear, variation, tail, time, heavy;
+float hash(vec2 p) {
+  vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1173, 0.1379));
+  q += dot(q, q.yzx + 19.19);
+  return fract((q.x + q.y) * q.z);
+}
+float trailNoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f*f*(3.0 - 2.0*f);
+  return mix(mix(hash(i), hash(i + vec2(1,0)), f.x),
+             mix(hash(i + vec2(0,1)), hash(i + vec2(1,1)), f.x), f.y);
+}
 void main() {
-  float u = vRibbon.x, age = vRibbon.y;
-  float grain = sin(u * (29.0 + variation * 31.0) + age * 15.0 + variation * 31.0);
-  float fibers = sin(u * (65.0 + variation * 41.0) - age * 9.0 + grain * 1.8);
-  float ragged = tear * (0.04 + age * 0.27) * max(0.0, 0.42 * grain + 0.58 * fibers);
-  float envelope = pow(max(0.0, 1.0 - age - ragged), 1.4);
-  float tailFade = smoothstep(0.0, min(tail * 0.40, stepAge * 2.4), max(0.0, tail - age));
-  float edge = smoothstep(0.0, 0.20, u) * (1.0 - smoothstep(0.965, 1.0, u));
-  float foil = exp(-age / min(0.12, stepAge * 3.5));
-  float rim = exp(-abs(u - 0.93) * 24.0);
-  float filament = 0.72 + 0.28 * (0.46 * grain + 0.54 * fibers);
-  vec3 cool = tint * vec3(0.61, 0.76, 1.0);
-  vec3 hot = mix(tint, vec3(1.0, 0.87, 0.76), foil * 0.70 + rim * 0.15);
-  gl_FragColor = vec4(mix(cool, hot, max(foil, 0.72 * rim)) * (0.71 + 1.7 * foil + 0.94 * rim),
-    opacity * tailFade * envelope * edge * mix(filament * 0.78, 1.0, max(foil, rim)));
+  float u = vRibbon.x, age = vRibbon.y, heat = vRibbon.z;
+  vec2 flow = vec2(u * mix(7.4, 4.4, heavy) + variation * 43.0, age * 8.2 - time * 8.0);
+  float warp = trailNoise(flow * 0.52);
+  float cloud = trailNoise(flow + vec2(2.1 * warp, 0.7 * u));
+  float breaks = trailNoise(flow * vec2(2.2, 1.35) + vec2(4.6 * warp, 11.3));
+  float tailFade = smoothstep(0.0, min(0.17, tail * 0.48), tail - age);
+  float life = pow(max(0.0, 1.0 - age), 0.83);
+  float erode = tear * (0.06 + 0.63 * age) * (1.0 - cloud);
+  float inside = smoothstep(erode - 0.055, erode + 0.16, u) * (1.0 - smoothstep(0.96, 1.018, u));
+  float cell = 0.52 * cloud + 0.48 * breaks;
+  float holes = mix(1.0, smoothstep(0.24 + age * 0.31, 0.56 + age * 0.19, cell),
+    min(1.0, tear * mix(0.50, 1.25, smoothstep(0.07, 0.63, age))));
+  float edgeX = 0.988 + 0.024 * tear * (warp - 0.5);
+  float edge = abs(u - edgeX);
+  float aa = clamp(fwidth(u) * 0.7, 0.003, 0.024);
+  float rim = 1.0 - smoothstep(0.009, 0.011 + aa, edge);
+  float bleed = exp(-edge * mix(29.0, 17.0, heavy));
+  float resolve = smoothstep(0.18, 0.60, cloud + 0.24 * breaks);
+  float core = rim * (0.25 + 0.75 * resolve) * exp(-age * 4.15);
+  float wake = inside * holes * (0.14 + 0.97 * cell * cell + 0.54 * smoothstep(0.44, 0.79, cell))
+    * mix(0.78, 1.23, heavy);
+  // Three tapered streaks peel away from the ribbon. No extra draw or particle pool.
+  float sheds = 0.0;
+  for (int i = 0; i < 3; i++) {
+    float key = hash(vec2(18.9 * variation, float(i) + 2.3));
+    float birth = 0.10 + 0.16 * float(i) + 0.12 * key;
+    float h = (age - birth) / (0.20 + 0.13 * key);
+    float q = clamp(h, 0.0, 1.0);
+    float distance = abs(u - (1.024 + q*q * (0.075 + 0.075*key) + 0.018*sin(time*17.0 + 19.0*key)));
+    float strip = 1.0 - smoothstep(0.004, 0.008 + aa, distance);
+    sheds += strip * smoothstep(0.0, 0.28, q) * (1.0 - smoothstep(0.53, 1.0, q)) * (0.6 + key);
+  }
+  vec3 energy = tint * (wake + bleed * 0.39) + mix(tint, vec3(1.0, 0.94, 0.79), 0.42) * sheds * tear * 1.48;
+  energy += mix(tint, vec3(0.96, 1.0, 1.0), 0.88) * core * (2.2 + 2.8 * heat);
+  float alpha = opacity * tailFade * life * mix(0.43, 1.0, heat);
+  gl_FragColor = vec4(energy, alpha);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;
@@ -54,8 +89,10 @@ export function createWeaponTrail(THREE, parent, { quality = 'desktop', seed = 1
     const geometry = new THREE.BufferGeometry();
     const positions = new THREE.BufferAttribute(new Float32Array(samples * 6), 3).setUsage(THREE.DynamicDrawUsage);
     const ribbon = new THREE.BufferAttribute(new Float32Array(samples * 4), 2).setUsage(THREE.DynamicDrawUsage);
+    const heat = new THREE.BufferAttribute(new Float32Array(samples * 2), 1).setUsage(THREE.DynamicDrawUsage);
     geometry.setAttribute('position', positions);
     geometry.setAttribute('uv', ribbon);
+    geometry.setAttribute('heat', heat);
     // Each geometry gets its own attribute lifetime; the immutable CPU index data is shared.
     geometry.setIndex(new THREE.BufferAttribute(indices, 1));
     geometry.setDrawRange(0, 0);
@@ -63,7 +100,7 @@ export function createWeaponTrail(THREE, parent, { quality = 'desktop', seed = 1
       vertexShader, fragmentShader, transparent: true, depthWrite: false, side: THREE.DoubleSide,
       forceSinglePass: true, blending: THREE.AdditiveBlending,
       uniforms: { tint: { value: new THREE.Color() }, opacity: { value: 0 }, tear: { value: 0 },
-        variation: { value: 0 }, tail: { value: 1 }, stepAge: { value: 0 } },
+        variation: { value: 0 }, tail: { value: 1 }, time: { value: 0 }, heavy: { value: 0 } },
     });
     const mesh = new THREE.Mesh(geometry, material);
     mesh.visible = false;
@@ -83,22 +120,27 @@ export function createWeaponTrail(THREE, parent, { quality = 'desktop', seed = 1
 
   function update(mesh, { cue, params: p, age, index }, position) {
     const opacity = p.opacity * (1 - (age / p.duration) ** 3.2);
-    const window = Math.min(age, p.history);
+    const heavy = p.style === 'heavy';
+    const reach = heavy ? Math.min(1, p.history * 1.65) : p.history;
+    const window = Math.min(age, reach);
     if (typeof cue.sampleBlade !== 'function' || window <= 0 || opacity <= 0) return 0;
     const step = window / (samples - 1);
-    const { position: vertices, uv } = mesh.geometry.attributes;
+    const { position: vertices, uv, heat } = mesh.geometry.attributes;
     let rows = 0, lastAge = 0;
     function row(t, center, span, speed) {
-      const lookback = (position - t) / p.history;
+      const lookback = (position - t) / reach;
       const factor = Math.min(1, speed / p.referenceSpeed);
-      const width = p.width * (0.29 + 0.71 * Math.sqrt(factor)) * (1 - 0.43 * lookback);
-      // Keep the cutting edge on the raw swept tip; speed varies the inward width only.
-      left.copy(center).addScaledVector(span, 0.5 - width).applyMatrix4(local);
-      right.copy(center).addScaledVector(span, 0.5).applyMatrix4(local);
+      const width = p.width * (0.32 + 0.68 * Math.sqrt(factor)) * (1 - 0.36 * lookback) * (heavy ? 1 : 0.66);
+      const outer = 1.07 + 0.15 * p.tear;
+      // UV 1 is the sampled tip; the narrow margin allows sparks to separate from the edge.
+      left.copy(center).addScaledVector(span, 0.5 - 1.1 * width).applyMatrix4(local);
+      right.copy(center).addScaledVector(span, 0.5 + (outer - 1) * width).applyMatrix4(local);
       vertices.setXYZ(rows*2, left.x, left.y, left.z);
       vertices.setXYZ(rows*2+1, right.x, right.y, right.z);
-      uv.setXY(rows*2, 0, lookback);
-      uv.setXY(rows*2+1, 1, lookback);
+      heat.setX(rows*2, factor);
+      heat.setX(rows*2+1, factor);
+      uv.setXY(rows*2, -0.10, lookback);
+      uv.setXY(rows*2+1, outer, lookback);
       lastAge = lookback;
       rows++;
     }
@@ -165,14 +207,15 @@ export function createWeaponTrail(THREE, parent, { quality = 'desktop', seed = 1
       previous = h;
     }
     if (rows < 2) return 0;
-    vertices.needsUpdate = uv.needsUpdate = true;
+    vertices.needsUpdate = uv.needsUpdate = heat.needsUpdate = true;
     const uniforms = mesh.material.uniforms;
     uniforms.tint.value.set(p.color);
     uniforms.opacity.value = opacity;
     uniforms.tear.value = p.tear;
     uniforms.variation.value = createRandom(seed ^ Math.imul(index + 1, 0x9e3779b1))();
     uniforms.tail.value = lastAge;
-    uniforms.stepAge.value = step / p.history;
+    uniforms.time.value = age;
+    uniforms.heavy.value = Number(heavy);
     return (rows - 1) * 2;
   }
 

@@ -30,6 +30,7 @@ void main() {
   vStyle = vec4(shape.z, shape.w, textureKey);
 }`;
 const fragmentShader = `uniform vec3 tint;
+uniform float clock;
 varying vec2 vLocal;
 varying vec4 vStyle;
 void main() {
@@ -40,18 +41,60 @@ void main() {
     + exp(-8.0 * dot(p - vec2(0.34, 0.19), p - vec2(0.34, 0.19))) * 0.53
     + exp(-7.0 * dot(p + vec2(0.37, 0.22), p + vec2(0.37, 0.22))) * 0.42;
   float falloff = 1.0 - smoothstep(0.48, 0.99, r2);
-  float wisp = max(0.0, lobes * (0.89 + 0.11 * sin(13.0*p.x + p.y*9.0 + 19.0*vStyle.w)));
+  float curl = sin(5.5*p.y + vStyle.w*16.0 - clock*6.1);
+  float wisp = lobes * (0.57 + 0.43*sin(8.0*p.x + 4.1*p.y + 1.7*curl + vStyle.w*19.0 + clock*3.2));
   float core = exp(-r2 * 9.2);
-  float feather = mix(0.27 * exp(-r2 * 2.7) + 0.73 * core, wisp, puff);
+  float feather = mix(0.29 * exp(-r2 * 2.7) + 0.71 * core, 1.28 * wisp, puff);
   float alpha = vStyle.x * feather * falloff;
   if (alpha < 0.001) discard;
   vec3 halo = mix(vec3(0.66, 0.88, 1.0), tint, 0.74);
   vec3 glow = mix(halo, vec3(2.3, 2.55, 2.8), core * vStyle.y);
-  vec3 smoke = tint * (0.31 + 0.97 * vStyle.y * lobes);
+  vec3 smoke = mix(tint * vec3(0.36, 0.93, 1.25), vec3(0.63, 0.94, 1.22), 0.34 * vStyle.y * lobes);
   gl_FragColor = vec4(mix(glow, smoke, puff), alpha);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;
+
+const shellVaryings = `varying vec3 vSpiritPoint, vSpiritView;`;
+const shellVertex = `${shellVaryings}
+uniform mat4 spiritFrame;`;
+const shellFragment = `${shellVaryings}
+uniform vec3 spiritTint;
+uniform vec3 spiritField;
+float spiritHash(vec3 p) {
+  p = fract(p * vec3(0.1031, 0.11369, 0.13787));
+  p += dot(p, p.yxz + 19.19);
+  return fract((p.x + p.y) * p.z);
+}
+float spiritNoise(vec3 p) {
+  vec3 i = floor(p), f = fract(p);
+  f = f*f*(3.0 - 2.0*f);
+  vec2 low = mix(vec2(spiritHash(i), spiritHash(i + vec3(0,0,1))),
+    vec2(spiritHash(i + vec3(1,0,0)), spiritHash(i + vec3(1,0,1))), f.x);
+  vec2 high = mix(vec2(spiritHash(i + vec3(0,1,0)), spiritHash(i + vec3(0,1,1))),
+    vec2(spiritHash(i + vec3(1,1,0)), spiritHash(i + vec3(1,1,1))), f.x);
+  vec2 z = mix(low, high, f.y);
+  return mix(z.x, z.y, f.z);
+}`;
+const shellSurface = `
+  vec3 n = normalize(cross(dFdx(vSpiritView), dFdy(vSpiritView)));
+  float facing = abs(dot(n, normalize(vSpiritView)));
+  float rim = pow(1.0 - facing, 1.22);
+  vec3 p = vSpiritPoint * vec3(5.0, 4.3, 6.0) - vec3(0.0, spiritField.x * 4.6, 0.0);
+  float smoke = spiritNoise(p);
+  float field = 0.63 * smoke + 0.37 * spiritNoise(p * 2.13 + 2.4 * smoke);
+  float rise = smoothstep(-0.15, 0.12, spiritField.y - vSpiritPoint.y + 0.36 * (field - 0.5));
+  float threshold = 0.22 + 0.20 * rim + spiritField.z * 0.43;
+  float skin = smoothstep(threshold - 0.09, threshold + 0.14, field);
+  float hotCut = (1.0 - smoothstep(0.02, 0.19, abs(field - threshold))) * skin;
+  float current = smoothstep(0.35, 0.78, field) * smoothstep(0.66, 0.98, sin(p.y * 3.2 + smoke * 8.6));
+  float front = exp(-7.0 * abs(spiritField.y - vSpiritPoint.y + 0.19 * (field - 0.5)));
+  float charge = rim * (0.49 + 2.2 * smoke) + hotCut * 0.84 + current * 1.05 + front * 0.92;
+  diffuseColor.a *= rise * skin * (0.37 + 0.63 * field);
+  outgoingLight = outgoingLight * (0.19 + field * 0.32) +
+    spiritTint * vec3(0.63, 1.18, 1.21) * (0.09 + charge * 1.87)
+    + vec3(0.12, 0.61, 0.83) * rim * skin;
+  #include <opaque_fragment>`;
 
 const clamp = x => Math.max(0, Math.min(1, x));
 const ease = x => { const t = clamp(x); return t*t*(3 - 2*t); };
@@ -101,6 +144,25 @@ export function createSpirit(THREE, parent, { model, quality = 'desktop', seed =
   const [dots, smoke] = COUNTS[quality];
   const total = Math.min(limits.particles, dots + smoke);
   const random = createRandom(seed);
+  // Normalize the rising reveal against the model, not individual pieces of a grouped mesh.
+  const frame = new THREE.Matrix4(), frameScale = new THREE.Matrix4(), rootInverse = new THREE.Matrix4();
+  rootInverse.copy(model.matrixWorld).invert();
+  const bounds = new THREE.Box3(), vertex = new THREE.Vector3();
+  for (const { object, ia, ib, ic } of faces) {
+    const positions = object.geometry.attributes.position;
+    bounds.expandByPoint(vertex.fromBufferAttribute(positions, ia).applyMatrix4(object.matrixWorld).applyMatrix4(rootInverse));
+    bounds.expandByPoint(vertex.fromBufferAttribute(positions, ib).applyMatrix4(object.matrixWorld).applyMatrix4(rootInverse));
+    bounds.expandByPoint(vertex.fromBufferAttribute(positions, ic).applyMatrix4(object.matrixWorld).applyMatrix4(rootInverse));
+  }
+  bounds.getSize(vertex);
+  const scale = 1 / Math.max(1e-5, vertex.x, vertex.y, vertex.z);
+  const height = 1 / Math.max(vertex.y, 0.05 / scale);
+  frameScale.makeScale(scale, height, scale);
+  frameScale.setPosition(-scale * (bounds.min.x + bounds.max.x) * 0.5, -height * bounds.min.y,
+    -scale * (bounds.min.z + bounds.max.z) * 0.5);
+  const shellUniforms = {
+    spiritFrame: { value: frame }, spiritTint: { value: new THREE.Color() }, spiritField: { value: new THREE.Vector3() },
+  };
   const cloneMap = new Map();
   const clone = source => {
     if (cloneMap.has(source)) return cloneMap.get(source);
@@ -108,6 +170,18 @@ export function createSpirit(THREE, parent, { model, quality = 'desktop', seed =
     shell.transparent = true;
     shell.depthWrite = false;
     shell.forceSinglePass = true;
+    shell.onBeforeCompile = function (shader, renderer) {
+      source.onBeforeCompile.call(this, shader, renderer);
+      if (!shader.vertexShader.includes('#include <project_vertex>') ||
+          !shader.fragmentShader.includes('#include <opaque_fragment>')) return;
+      Object.assign(shader.uniforms, shellUniforms);
+      shader.vertexShader = `${shellVertex}\n${shader.vertexShader}`.replace('#include <project_vertex>',
+        `#include <project_vertex>
+         vSpiritView = mvPosition.xyz;
+         vSpiritPoint = (spiritFrame * modelMatrix * vec4(transformed, 1.0)).xyz;`);
+      shader.fragmentShader = `${shellFragment}\n${shader.fragmentShader}`.replace('#include <opaque_fragment>', shellSurface);
+    };
+    shell.customProgramCacheKey = () => `${source.customProgramCacheKey()}|spirit-shell`;
     cloneMap.set(source, shell);
     return shell;
   };
@@ -127,7 +201,7 @@ export function createSpirit(THREE, parent, { model, quality = 'desktop', seed =
   const center = attribute('center', 3), shape = attribute('shape', 4), textureKey = attribute('textureKey', 2, false);
   geometry.instanceCount = 0;
   const material = new THREE.ShaderMaterial({ vertexShader, fragmentShader, transparent: true, depthWrite: false,
-    uniforms: { tint: { value: new THREE.Color() } } });
+    uniforms: { tint: shellUniforms.spiritTint, clock: { value: 0 } } });
   const cloud = new THREE.Mesh(geometry, material);
   cloud.frustumCulled = false;
   cloud.renderOrder = 1;
@@ -149,6 +223,7 @@ export function createSpirit(THREE, parent, { model, quality = 'desktop', seed =
       phase: angle, delay: random(), distance: 0.24 + 0.77*random() ** 0.7, size: 0.35 + 0.97*random() ** 2, key };
   });
   const toLocal = new THREE.Matrix4(), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+  const origin = new THREE.Vector3();
 
   function restoreModel() {
     if (!installed) return;
@@ -184,7 +259,7 @@ export function createSpirit(THREE, parent, { model, quality = 'desktop', seed =
       if (disposed) return;
       const use = activeUses(META, cues, position, 1)[0];
       if (!use || use.params.opacity === 0) { clear(); return; }
-      const { params: p, index, age } = use;
+      const { cue, params: p, index, age } = use;
       const t = age / p.duration;
       const opacity = p.opacity * ease(t / 0.044) * ease((1-t) / 0.18);
       if (opacity <= 0) { clear(); return; }
@@ -194,37 +269,55 @@ export function createSpirit(THREE, parent, { model, quality = 'desktop', seed =
         model.visible = true;
         installed = true;
       }
-      const solid = ease((t - p.assembly*0.18) / (p.assembly*0.82)) * (1 - ease((t - 1 + p.release) / (p.release*0.65)));
+      const assemble = t / p.assembly;
+      const release = ease((t - 1 + p.release) / p.release);
+      const solid = ease((assemble - 0.14) / 0.38) * (1 - release);
       for (const [source, shell] of cloneMap) shell.opacity = source.opacity * opacity * solid;
       model.updateWorldMatrix(true, false);
       model.updateMatrixWorld(true);
+      frame.multiplyMatrices(frameScale, rootInverse.copy(model.matrixWorld).invert());
       for (const object of meshes) if (object.isSkinnedMesh) {
         for (const bone of object.skeleton.bones) bone.updateWorldMatrix(true, false);
       }
       parent.updateWorldMatrix(true, false);
       toLocal.copy(parent.matrixWorld).invert();
-      material.uniforms.tint.value.set(p.color);
       const cuePhase = createRandom(seed ^ Math.imul(index + 1, 0xc2b2ae35))() * Math.PI * 2;
+      shellUniforms.spiritTint.value.set(p.color);
+      shellUniforms.spiritField.value.set(age + cuePhase, 1.29 * ease((assemble - 0.20) / 0.79), release);
+      material.uniforms.clock.value = age;
+      if (cue.anchor) cue.anchor.getWorldPosition(origin);
       for (let i = 0; i < total; i++) {
         const s = seeds[i], fog = i < smoke;
-        const gather = (1 - ease((t/p.assembly - s.delay*0.34) / 0.66)) ** 1.25;
+        const travel = clamp((assemble - s.delay * 0.40) / 0.60);
+        const gather = 1 - travel ** 1.55;
         const breakaway = ease(((t - 1 + p.release) / p.release - s.delay*0.39) / 0.61);
-        const drift = Math.sin(age*(1.8 + s.key*2) + s.phase + cuePhase);
-        const distance = p.spread * s.distance * (gather + 0.90 * breakaway + (fog ? 0.22 : 0.028));
+        const phase = age * (5.1 + s.key * 3.4) + s.phase + cuePhase;
+        const drift = Math.sin(phase);
+        const distance = p.spread * s.distance * (gather * (cue.anchor ? 0.20 : 1) + 0.96 * breakaway +
+          (fog ? 0.27 + 0.17*drift : 0.044 + 0.035*drift));
         s.object.getVertexPosition(s.ia, a);
         s.object.getVertexPosition(s.ib, b);
         s.object.getVertexPosition(s.ic, c);
         a.multiplyScalar(s.u).addScaledVector(b, s.v).addScaledVector(c, s.w).applyMatrix4(s.object.matrixWorld);
-        a.x += distance * (s.x + 0.24*drift);
-        a.y += distance * (s.y + 0.74*breakaway - 0.32*gather);
-        a.z += distance * (s.z + 0.15*drift);
+        if (cue.anchor && gather > 0) {
+          a.lerp(origin, gather);
+          const curl = p.spread * travel * gather * (0.36 + 0.77 * s.distance);
+          a.x += curl * Math.cos(phase + travel * 7);
+          a.z += curl * Math.sin(phase + travel * 7);
+          a.y += curl * 0.65;
+        }
+        a.x += distance * (s.x + 0.43*drift);
+        a.y += distance * (s.y + 0.74*breakaway + (fog ? 0.36*drift : -0.32*gather));
+        a.z += distance * (s.z + 0.39*Math.cos(phase));
         a.applyMatrix4(toLocal);
         center.setXYZ(i, a.x, a.y, a.z);
         const size = s.size * (fog ? p.smokeSize * (0.55 + gather*0.94 + breakaway*0.85)
           : p.particleSize * (0.55 + 0.55*gather + 0.65*breakaway));
-        const alpha = fog ? (0.18 + 0.28*gather + 0.22*breakaway) * (0.72 + s.key*0.28)
-          : (0.32 + 0.55*Math.max(gather, breakaway) + 0.17*drift) * (0.63 + 0.37*s.key);
-        shape.setXYZW(i, size, s.phase + 0.45*drift, opacity*alpha, (0.57 + 0.40*s.key) * (1 - 0.57*breakaway));
+        const born = cue.anchor ? ease((assemble - s.delay * 0.40 + 0.03) / 0.13) : 1;
+        const alpha = fog ? (0.43 + 0.19*drift + 0.24*breakaway) * (0.65 + s.key*0.35)
+          : (0.28 + 0.70*Math.max(gather, breakaway) + 0.28*drift) * (0.63 + 0.37*s.key);
+        shape.setXYZW(i, size * (!fog && quality === 'mobile' ? 1.14 : 1), s.phase + 0.74*drift,
+          opacity * born * Math.max(0, alpha), (0.49 + 0.49*s.key) * (1 - 0.45*breakaway));
       }
       center.needsUpdate = shape.needsUpdate = true;
       geometry.instanceCount = total;

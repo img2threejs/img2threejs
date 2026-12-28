@@ -44,10 +44,13 @@ export function createCameraFx(THREE, camera, { quality = 'desktop', seed = 1, m
       if (!uses.length) return;
       let x = 0, y = 0, z = 0, pitch = 0, yaw = 0, roll = 0, fov = 0;
       for (const { params: p, age, index } of uses) {
-        const u = age / p.duration;
-        const attack = 1 - Math.exp(-age * 225);
-        const fall = (1 - u) ** 2 * Math.exp(-3 * u) * attack;
-        const amount = p.kick * fall * (reducedMotion ? 0.35 : 1);
+        const rise = Math.min(0.018, p.duration * 0.18);
+        const t = Math.min(1, age / rise);
+        const after = Math.max(0, age - rise);
+        const end = Math.min(1, (p.duration - age) / (p.duration * 0.22));
+        const decay = end * end * Math.exp(-after / Math.min(0.042, p.duration * 0.20));
+        const impulse = t * t * (3 - 2 * t) * decay;
+        const amount = p.kick * impulse * (reducedMotion ? 0.35 : 1);
         const heading = p.yaw * RAD;
         const horizontal = amount / Math.hypot(1, p.lift);
         x += horizontal * Math.sin(heading);
@@ -57,11 +60,11 @@ export function createCameraFx(THREE, camera, { quality = 'desktop', seed = 1, m
         const random = createRandom(seed ^ Math.imul(index + 1, 0x85ebca6b));
         const phase = random() * Math.PI * 2;
         const oscillation = age * p.frequency * Math.PI * 2;
-        const angle = p.shake * fall * RAD * (quality === 'mobile' ? 0.75 : 1);
-        pitch += angle * (Math.cos(oscillation + phase) * 0.78 + Math.sin(oscillation * 1.61 - phase) * 0.22);
-        yaw += angle * 0.68 * Math.sin(oscillation * 0.83 + phase);
-        roll += angle * 0.42 * Math.cos(oscillation * 1.17 + 2 * phase);
-        fov += p.fov * fall * (1 - u);
+        const angle = p.shake * impulse * RAD * (quality === 'mobile' ? 0.64 : 0.85);
+        pitch += angle * (0.74 + 0.26 * Math.cos(oscillation + phase));
+        yaw += angle * (0.29 * Math.sin(heading) + 0.16 * Math.sin(oscillation + phase));
+        roll += angle * 0.13 * Math.cos(oscillation + phase);
+        fov += p.fov * impulse * Math.exp(-after * 14);
       }
       if (x || y || z) {
         basePosition.copy(camera.position);

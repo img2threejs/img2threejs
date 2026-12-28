@@ -11,31 +11,40 @@ const RECIPES = {
   debris: [['debris', 0, 1]],
   slash: [['slash', 0, 1], ['metal-impact', 0.105, 0.30]],
   'roar-swell': [['roar-swell', 0, 1], ['air-rip', 0.18, 0.25]],
-  'heavy-impact': [['transient', 0, 1], ['body', 0.013, 0.79], ['sub-bass', 0.021, 0.52],
-    ['stone-break', 0.031, 0.34], ['thunder', 0.047, 0.54], ['debris', 0.155, 0.21]],
+  'heavy-impact': [['transient', 0, 1.46], ['body', 0.010, 0.91], ['sub-bass', 0.021, 0.43],
+    ['stone-break', 0.041, 0.30], ['thunder', 0.078, 1.08], ['debris', 0.321, 0.30]],
 };
 export const PRESETS = Object.freeze(Object.keys(RECIPES));
 
 // Source duration (s), target peak, and seeded exciter/modal response. High-mid body is
 // independent of the sub, so a high-passed speaker retains the strike and its weight.
 const LAYERS = {
-  transient: [0.041, 0.78, (t, u, n, band, _lo, _ph) => Math.exp(-t * 181) *
-    (band * 0.75 + n * 0.38 + sweep(t, 980, 256, 0.009) * 0.46)],
-  body: [0.46, 0.51, (t, u, n, band, lo, ph) => Math.exp(-t * 14) *
-    (0.62 * sweep(t, 294, 132, 0.021) + 0.23 * mode(t, 463, 13, ph) + 0.57 * band + 0.43 * lo)],
-  'sub-bass': [0.49, 0.61, t => (1 - Math.exp(-t * 150)) * Math.exp(-t * 8.7) *
-    (0.90 * sweep(t, 81, 35, 0.055) + 0.13 * sweep(t, 156, 77, 0.042))],
+  transient: [0.041, 0.78, (t, u, n, band, lo) => Math.exp(-t * 169) *
+    (band * 0.81 + n * 0.15 + lo * 0.69 + sweep(t, 1240, 310, 0.0037) * 0.35)],
+  body: [0.85, 0.59, (t, u, n, band, lo, ph, events, ground) => {
+    const front = Math.min(1, t*142) * Math.exp(-t*5.3);
+    const drag = 0.65 + 0.22*Math.sin(42*t + ph) + 0.13*Math.sin(113*t - 0.4*ph);
+    const metal = 0.21*mode(t, 347, 18, ph) + 0.16*mode(t, 585, 19, ph*0.4) +
+      0.14*mode(t, 924, 25, 0) + 0.065*mode(t, 1493, 35, ph);
+    // Mids fracture as separate contacts rather than an even spray of bright noise.
+    const stone = drag * (6.4*ground + 1.3*lo + 0.28*band);
+    const chunks = scatter(t, ground, ground, events, 0.61, 51, 0.65);
+    return Math.tanh(1.08 * (front * stone + metal + 0.81 * chunks));
+  }],
+  'sub-bass': [1.04, 0.61, t => (1 - Math.exp(-t * 150)) * Math.exp(-t * 3.8) *
+    (0.90 * sweep(t, 98, 29, 0.148) + 0.17 * sweep(t, 177, 63, 0.13))],
   'metal-impact': [0.61, 0.70, (t, u, n, band, lo, ph) => 0.38 * mode(t, 485, 14, ph) +
     0.31 * mode(t, 841, 15, ph/2) + 0.34 * mode(t, 1637, 22, ph/4) + 0.29 * mode(t, 2879, 34, 0) +
     (0.16 * n + 0.41 * band) * Math.exp(-t * 91)],
   'stone-break': [0.55, 0.65, (t, u, n, band, lo, ph, events) =>
     Math.exp(-t * 12) * (0.63 * band + 1.12 * lo + 0.34 * sweep(t, 288, 120, 0.059)) +
     scatter(t, n, band, events, 0.30, 126, 0.27)],
-  thunder: [2.12, 0.54, (t, u, n, band, lo, ph) => {
-    const roll = Math.exp(-t*2.6) * (0.55 + 0.45 * Math.sin(t*14.4 + ph) ** 2)
-      + 0.40 * Math.exp(-Math.abs(t-0.56) * 6.5) + 0.17 * Math.exp(-Math.abs(t-1.1) * 4.3);
-    return Math.min(1, t * 47) * roll * (2.13 * lo + 0.53 * band + 0.27 * sweep(t, 94, 37, 0.38))
-      + band * 1.02 * Math.exp(-t * 45);
+  thunder: [2.12, 0.53, (t, u, n, band, lo, ph, events, ground) => {
+    const roll = Math.exp(-t*1.55) * (0.60 + 0.23*Math.sin(t*17 + ph) + 0.17*Math.cos(t*27 - ph))
+      + 0.46 * Math.exp(-Math.abs(t-0.43) * 6.4) + 0.25 * Math.exp(-Math.abs(t-0.96) * 4.8);
+    const pressure = 3.7*lo + 1.9*ground + 0.22*sweep(t, 83, 24, 0.34) + 0.083*sweep(t, 163, 49, 0.24);
+    const road = 0.11 * scatter(t, lo, ground, events, 1.44, 55, 1.2);
+    return Math.tanh((1 - Math.exp(-18*t)) * (roll * pressure + road) + ground * 0.67 * Math.exp(-t * 38));
   }],
   debris: [1.04, 0.64, (t, u, n, band, lo, ph, events) => scatter(t, n, band, events, 0.94, 169, 0.36)],
   'air-rip': [0.48, 0.49, (t, u, n, band, lo, ph) => {
@@ -82,15 +91,17 @@ function synthesize(context, [seconds, target, response], random) {
   const phase = TAU * random();
   const events = Array.from({ length: 14 }, (_, i) => ({ at: (i + random()) / 14, gain: (1 - i/18) * (0.28 + 0.72*random()),
     speed: 0.5 + random(), hz: 240 + 1400*random() ** 2 }));
-  let mid = 0, low = 0, peak = 0;
+  let mid = 0, low = 0, smooth = 0, peak = 0;
   const midPole = -Math.expm1(-TAU * 1300 / rate), lowPole = -Math.expm1(-TAU * 135 / rate);
+  const groundPole = -Math.expm1(-TAU * 920 / rate);
   for (let i = 0; i < data.length; i++) {
     const t = i/rate, u = i / (data.length - 1);
     const noise = 2*random()-1;
     mid += midPole * (noise - mid);
     low += lowPole * (noise - low);
+    smooth += groundPole * (mid - smooth);
     const edge = Math.min(1, t/0.0012, (1-u)/0.043);
-    const x = edge * response(t, u, noise, mid-low, low, phase, events);
+    const x = edge * response(t, u, noise, mid-low, low, phase, events, smooth-low);
     data[i] = x;
     peak = Math.max(peak, Math.abs(x));
   }

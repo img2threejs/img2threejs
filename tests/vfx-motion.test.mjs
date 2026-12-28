@@ -113,6 +113,49 @@ test('trail collapses stationary histories, cuts reversals, and resolves a trans
   fx.dispose();
 });
 
+test('heavy trail spans more of the same stroke without delaying early motion', async () => {
+  const { createWeaponTrail } = await import('../runtime/vfx/weapon-trail.mjs');
+  const { fx, scene, cue } = setup('weapon-trail', createWeaponTrail);
+  cue.sampleBlade = (t, base, tip) => {
+    base.set(t * 6, -1, 0);
+    tip.set(t * 6, 1, 0);
+  };
+  function reach(time) {
+    fx.draw([cue], time);
+    const { geometry: g } = scene.children.find(o => o.isMesh && o.visible);
+    const xs = Array.from({ length: g.drawRange.count }, (_, i) => g.attributes.position.getX(g.index.getX(i)));
+    return Math.max(...xs) - Math.min(...xs);
+  }
+  const slash = reach(0.30);
+  cue.vfx['weapon-trail'] = { style: 'heavy' };
+  assert.ok(reach(0.055) > 0.30);
+  assert.ok(reach(0.135) > 0.79);
+  assert.ok(reach(0.30) > slash * 1.25);
+  fx.dispose();
+});
+
+test('spirit gathers out of the anchor and is no longer anchor-bound during the hold', async () => {
+  const { createSpirit } = await import('../runtime/vfx/spirit.mjs');
+  const build = x => {
+    const state = setup('spirit', createSpirit, { quality: 'mobile' });
+    state.cue.anchor.position.set(x, -1, 0);
+    return state;
+  };
+  const near = build(-2), far = build(2);
+  function meanX(state, time) {
+    state.fx.draw([state.cue], time);
+    const cloud = state.scene.children.find(o => o.geometry?.isInstancedBufferGeometry);
+    const centers = cloud.geometry.attributes.center;
+    let total = 0;
+    for (let i = 0; i < centers.count; i++) total += centers.getX(i);
+    return total / centers.count;
+  }
+  assert.ok(meanX(far, 0.10) - meanX(near, 0.10) > 1.2);
+  assert.equal(meanX(far, 0.72), meanX(near, 0.72));
+  near.fx.dispose();
+  far.fx.dispose();
+});
+
 test('spirit samples a current skinned pose and restores exact borrowed materials, including array identity', async () => {
   const { createSpirit } = await import('../runtime/vfx/spirit.mjs');
   const scene = new THREE.Scene(), geometry = new THREE.BoxGeometry();
@@ -149,6 +192,22 @@ test('spirit samples a current skinned pose and restores exact borrowed material
   assert.equal(disposed, 0);
   assert.ok(original.every(m => m.opacity === 0.73 && m.depthWrite));
   assert.equal(skin.parent, scene);
+});
+
+test('heavy contact camera makes one directional impulse, reaches its peak within 50 ms and settles quickly', async () => {
+  const { createCameraFx } = await import('../runtime/vfx/camera-fx.mjs');
+  const { camera, cue, fx } = setup('camera-fx', createCameraFx);
+  cue.vfx['camera-fx'] = { kick: 0.4, yaw: 90, lift: 0, shake: 3, fov: 4 };
+  const values = Array.from({ length: 201 }, (_, i) => {
+    fx.draw([cue], i / 1000);
+    return camera.position.x;
+  });
+  const peak = Math.max(...values), at = values.indexOf(peak);
+  assert.equal(values[0], 0);
+  assert.ok(at > 0 && at <= 50 && peak >= 0.38, { at, peak });
+  assert.ok(values.slice(at + 1).every((x, i) => x >= 0 && x <= values[at + i]));
+  assert.ok(values[100] < 0.22 * peak && values[150] < 0.07 * peak, values[150]);
+  fx.dispose();
 });
 
 test('camera reduced motion keeps directional translation only; restore supports a newly authored base', async () => {
