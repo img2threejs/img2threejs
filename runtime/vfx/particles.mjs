@@ -88,7 +88,7 @@ function landAt(h, v, g, k, hi) {
 export function createParticles(THREE, parent, { quality = 'desktop', seed = 1, maxActive = 4 } = {}) {
   const limit = qualityOf(quality);
   if (!Number.isInteger(maxActive) || maxActive < 1 || maxActive > 8) throw new RangeError('maxActive must be in [1, 8]');
-  const capacity = Math.min({ mobile: 176, desktop: 560, cinematic: 1200 }[quality], Math.floor(limit.particles / maxActive));
+  const capacity = Math.min({ mobile: 300, desktop: 980, cinematic: 1200 }[quality], Math.floor(limit.particles / maxActive));
   const inverse = new THREE.Matrix4(), origin = new THREE.Vector3();
   const slots = Array.from({ length: maxActive }, () => {
     const geometry = new THREE.InstancedBufferGeometry();

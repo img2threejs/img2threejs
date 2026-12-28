@@ -54,6 +54,38 @@ const moteFragment = `
     gl_FragColor=vec4(mix(tint,vec3(.84,.95,1.),max(0.,1.-2.*r)),power*pow(max(0.,1.-r),2.5));
     #include <colorspace_fragment>
   }`;
+const lensVertex = `
+  varying vec2 q;
+  void main() {
+    q=position.xy;
+    vec4 p=modelViewMatrix*vec4(0.,0.,0.,1.);
+    p.xy+=position.xy*length(modelViewMatrix[0].xyz);
+    gl_Position=projectionMatrix*p;
+  }`;
+const lensFragment = `
+  varying vec2 q;
+  uniform vec3 tint;
+  uniform float clock, opacity;
+  void main() {
+    vec2 p=q;
+    float tilt=.13+.19*sin(clock*2.7);
+    p=mat2(cos(tilt),-sin(tilt),sin(tilt),cos(tilt))*p;
+    float a=atan(p.y,p.x), r=length(p);
+    float wave=sin(3.*a+clock*9.)*.025+sin(7.*a-clock*11.)*.011;
+    float edge=abs(r-.43-wave);
+    float lane=abs(length(p*vec2(.69,2.9))-.515 + .07*sin(3.*a-clock*7.));
+    float rim=exp(-edge*192.);
+    float corona=exp(-edge*15.);
+    float disk=exp(-lane*64.)*smoothstep(.0,.12,abs(p.x)-.20);
+    float shadow=1.-smoothstep(.40+wave,.448+wave,r);
+    float ripple=exp(-abs(r-.63-.05*sin(5.*a+clock*6.))*37.)*(.55+.45*cos(2.*a+clock*2.));
+    float top=.45+.55*pow(max(0.,.5+.5*cos(a+1.05)),3.);
+    vec3 color=tint*(.12*corona+.6*ripple+1.1*disk)+(rim*top+disk*.58)*vec3(1.7,1.1,2.6);
+    float alpha=max(shadow, min(1., .47*corona+.78*rim+.45*ripple+disk*.68));
+    gl_FragColor=vec4(color*(1.-shadow*.99), opacity*alpha);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }`;
 const smooth = (a,b,x) => {
   const t=Math.max(0,Math.min(1,(x-a)/(b-a)));
   return t*t*(3-2*t);
@@ -75,6 +107,7 @@ export function createEnergy(THREE, parent, { quality = 'desktop', seed = 1, max
     indices.set([k,k+1,k+2,k+2,k+1,k+3],j);
   }
   const dynamic=(n,k)=>new THREE.BufferAttribute(new Float32Array(n*k),k).setUsage(THREE.DynamicDrawUsage);
+  const lensGeometry=new THREE.PlaneGeometry(2,2);
   const pool=Array.from({length:count},()=>{
     const root=new THREE.Group(), ribbon=new THREE.BufferGeometry(), particles=new THREE.BufferGeometry();
     for(const key of ['position','tangent','ribbon']) ribbon.setAttribute(key,dynamic(lanes*stride*2,3));
@@ -86,11 +119,16 @@ export function createEnergy(THREE, parent, { quality = 'desktop', seed = 1, max
     const arcs=new THREE.Mesh(ribbon,new THREE.ShaderMaterial({...opt,vertexShader:laneVertex,fragmentShader:laneFragment,
       side:THREE.DoubleSide,forceSinglePass:true}));
     const dust=new THREE.Points(particles,new THREE.ShaderMaterial({...opt,vertexShader:moteVertex,fragmentShader:moteFragment}));
-    arcs.frustumCulled=dust.frustumCulled=false;
-    root.add(arcs,dust); root.visible=false; parent.add(root);
-    return {root,arcs,dust,uniforms};
+    const lens=new THREE.Mesh(lensGeometry,new THREE.ShaderMaterial({
+      uniforms:{...uniforms, clock:{value:0}, opacity:{value:0}}, vertexShader:lensVertex, fragmentShader:lensFragment,
+      depthWrite:false, transparent:true,
+    }));
+    lens.frustumCulled=arcs.frustumCulled=dust.frustumCulled=false;
+    lens.renderOrder=4;
+    root.add(arcs,dust,lens); root.visible=false; parent.add(root);
+    return {root,arcs,dust,lens,uniforms};
   });
-  let active=0,particles=0,particleDraws=0,disposed=false;
+  let active=0,particles=0,particleDraws=0,lensDraws=0,disposed=false;
 
   function paint(slot, p, t, key) {
     const build=smooth(.02,.65,t);
@@ -98,6 +136,16 @@ export function createEnergy(THREE, parent, { quality = 'desktop', seed = 1, max
     const flash=Math.exp(-((t-.746)**2)/.00022);
     const vortex = p.shape === 'vortex';
     const shrink = vortex ? 1 - .88*smooth(.30,.90,t) : 1;
+    const lens=slot.lens;
+    lens.visible=vortex;
+    if(vortex) {
+      const growth=smooth(0,.24,t);
+      lens.scale.setScalar((.23+.55*growth)*(.28+.72*shrink));
+      lens.position.y=.27+.15*growth;
+      lens.material.uniforms.clock.value=t*p.duration;
+      lens.material.uniforms.opacity.value=growth*(1-smooth(.93,1,t));
+      lensDraws++;
+    }
     const strength = p.intensity * smooth(0,.14,t) * (vortex
       ? (.55 + 1.1*build) * (1-smooth(.91,1,t))
       : (.28+.8*build+.75*flash) * (1-smooth(.81,1,t)));
@@ -175,13 +223,13 @@ export function createEnergy(THREE, parent, { quality = 'desktop', seed = 1, max
     for(let j=i;j<active;j++) pool[j].root.visible=false;
     active=i;
   }
-  function clear() { hideFrom(0); particles=particleDraws=0; }
+  function clear() { hideFrom(0); particles=particleDraws=lensDraws=0; }
   return {
     draw(cues, position) {
       if(disposed) return;
       const uses=activeUses(META,cues,position,count);
       let live=0;
-      particles=particleDraws=0;
+      particles=particleDraws=lensDraws=0;
       if(uses.length) parent.getWorldQuaternion(inverseParent).invert();
       for(const {age,cue,index,params:p} of uses) {
         if(age<=0) continue;
@@ -198,10 +246,12 @@ export function createEnergy(THREE, parent, { quality = 'desktop', seed = 1, max
     dispose() {
       if(disposed) return;
       clear(); disposed=true;
-      for(const {root,arcs,dust} of pool) {
+      for(const {root,arcs,dust,lens} of pool) {
         root.removeFromParent(); arcs.geometry.dispose(); arcs.material.dispose(); dust.geometry.dispose(); dust.material.dispose();
+        lens.material.dispose();
       }
+      lensGeometry.dispose();
     },
-    stats() { return {drawCalls:active+particleDraws,triangles:active*lanes*segments*2,particles,lights:0}; },
+    stats() { return {drawCalls:active+particleDraws+lensDraws,triangles:active*lanes*segments*2+lensDraws*2,particles,lights:0}; },
   };
 }

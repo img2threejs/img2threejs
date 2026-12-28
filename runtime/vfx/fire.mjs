@@ -11,6 +11,7 @@ export const META = {
     embers: { type: 'boolean', default: true },
     mode: { type: 'enum', values: ['plume', 'burst'], default: 'plume' },
     clearance: { type: 'number', min: 0, max: 12, default: 0 },
+    light: { type: 'number', min: 0, max: 200, default: 0 },
   },
 };
 
@@ -168,7 +169,7 @@ export function createFire(THREE, parent, { quality = 'desktop', seed = 1, maxAc
   const limits = qualityOf(quality);
   const [layers, emberCapacity, capacity, detail] = tiers[quality];
   if (maxActive !== undefined && (!Number.isInteger(maxActive) || maxActive < 1)) throw new RangeError('maxActive must be a positive integer');
-  const count = Math.min(maxActive ?? 1, capacity);
+  const count = Math.min(maxActive ?? 2, capacity);
   const n = Math.min(emberCapacity, Math.floor(limits.particles / count));
   const geometry = new THREE.BufferGeometry();
   const cards = new Float32Array(layers * 18);
@@ -195,16 +196,18 @@ export function createFire(THREE, parent, { quality = 'desktop', seed = 1, maxAc
     embers.setDrawRange(0, 0);
     const sparks = new THREE.Points(embers, emberMaterial);
     sparks.frustumCulled = false; sparks.renderOrder = 1;
-    root.add(flame, sparks); parent.add(root);
+    const lamp = new THREE.PointLight(0xff984a, 0, 0, 2);
+    lamp.visible = false;
+    root.add(flame, sparks, lamp); parent.add(root);
     root.visible = false;
-    return { root, flame, sparks };
+    return { root, flame, sparks, lamp };
   });
-  let active = 0, particles = 0, particleDraws = 0, disposed = false;
+  let active = 0, particles = 0, particleDraws = 0, lights = 0, disposed = false;
   function hideFrom(i) {
     for (let j=i; j<active; j++) pool[j].root.visible = false;
     active = i;
   }
-  function clear() { hideFrom(0); particles = particleDraws = 0; }
+  function clear() { hideFrom(0); particles = particleDraws = lights = 0; }
   function paintEmbers(sparks, p, t, random) {
     const g = sparks.geometry;
     const { position, heat } = g.attributes;
@@ -241,11 +244,11 @@ export function createFire(THREE, parent, { quality = 'desktop', seed = 1, maxAc
     draw(cues, position) {
       if (disposed) return;
       const uses = activeUses(META,cues,position,count);
-      particles = particleDraws = 0;
+      particles = particleDraws = lights = 0;
       let visible = 0;
       for (const { age, cue, index, params: p } of uses) {
         if (age <= 0) continue;
-        const { root, flame, sparks } = pool[visible++];
+        const { root, flame, sparks, lamp } = pool[visible++];
         const t = age / p.duration;
         const random = createRandom(seed ^ Math.imul(index+1,0x9e3779b1));
         const u = flame.material.uniforms;
@@ -259,6 +262,13 @@ export function createFire(THREE, parent, { quality = 'desktop', seed = 1, maxAc
         u.clearance.value=p.clearance/width;
         u.gain.value = Math.min(.94, (4.7/layers) * p.intensity * burn * breathe);
         flame.scale.set(width,p.height*rise*(1-.43*smooth(.46,1,t)),width);
+        lamp.intensity = p.light * burn * breathe;
+        lamp.visible = lamp.intensity > .16 && lights < limits.lights;
+        if (lamp.visible) {
+          lamp.position.set(-p.radius*.38, .56+p.height*.13*rise, p.radius*.29);
+          lamp.distance = Math.min(18, 5+2*p.radius);
+          lights++;
+        }
         parent.worldToLocal(cue.anchor.getWorldPosition(root.position));
         paintEmbers(sparks,p,t,random);
         root.visible=true;
@@ -269,9 +279,11 @@ export function createFire(THREE, parent, { quality = 'desktop', seed = 1, maxAc
     dispose() {
       if (disposed) return;
       clear(); disposed = true;
-      for (const { root, flame, sparks } of pool) { root.removeFromParent(); flame.material.dispose(); sparks.geometry.dispose(); }
+      for (const { root, flame, sparks, lamp } of pool) {
+        root.removeFromParent(); flame.material.dispose(); sparks.geometry.dispose(); lamp.dispose();
+      }
       geometry.dispose(); emberMaterial.dispose();
     },
-    stats() { return { drawCalls: active+particleDraws, triangles: active*2*layers, particles, lights: 0 }; },
+    stats() { return { drawCalls: active+particleDraws, triangles: active*2*layers, particles, lights }; },
   };
 }

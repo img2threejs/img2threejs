@@ -183,7 +183,8 @@ export function createLightning(THREE, parent, { quality = 'desktop', seed = 1, 
     }
     if (t < 0.22) afterglow = Math.sin(Math.PI * t / 0.44) * 0.42;
     else afterglow = (event === 0 ? 1.34 : .84-.13*event) * Math.exp(-(t-last) * (event === 0 ? 15 : 13));
-    const envelope = afterglow * Math.min(1, (1-t) * 5) * p.intensity;
+    const charged = p.mode === 'strike' && !p.leadIn ? p.mass * .39 * Math.exp(-Math.max(0, t-.22)*2.75) : 0;
+    const envelope = (afterglow + charged) * Math.min(1, (1-t) * 5) * p.intensity;
     const leader = Math.min(1, t / .22);
     const returned = Math.min(1, Math.max(0, (t-last) / .018));
     const crawl = p.mode === 'crawl', mass = p.mode === 'strike' ? p.mass : 0;
@@ -279,12 +280,12 @@ export function createLightning(THREE, parent, { quality = 'desktop', seed = 1, 
     }
     parent.worldToLocal(cue.anchor.getWorldPosition(slot.root.position));
     slot.mesh.material.uniforms.tint.value.set(p.color);
-    slot.mesh.material.uniforms.decay.value = t < .22 ? .18 : Math.min(1, Math.max(0, (t-last-.02)/.13));
+    slot.mesh.material.uniforms.decay.value = t < .22 ? .18 : Math.min(1-.64*mass, Math.max(0, (t-last-.02)/.13));
     if (slot.light) {
       const flash = t < .22 ? 0 : Math.exp(-(t-last)*31)*(event === 0 ? 1 : .24);
-      slot.light.intensity = Math.min(290, (23+114*mass)*flash*p.intensity + (t >= .22 ? 7*envelope : 0));
+      slot.light.intensity = Math.min(225, (23+76*mass)*flash*p.intensity + (t >= .22 ? 7*envelope + 96*charged : 0));
       slot.light.visible = slot.light.intensity > .16;
-      slot.light.position.set(.18, crawl ? .45 : 1.02 + .42*mass, .32);
+      slot.light.position.set(.18-.73*mass, crawl ? .45 : 1.02-.26*mass, .32+.34*mass);
       slot.light.distance = Math.min(20, Math.max(2.5, p.reach*(1.55+.62*mass)));
       slot.light.color.set(p.color).lerp(white, .44);
       if (slot.light.visible) lights++;

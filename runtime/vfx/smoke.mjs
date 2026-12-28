@@ -8,6 +8,7 @@ export const META = { id: 'smoke', params: {
   color: { type: 'color', default: '#7f7783' },
   lightColor: { type: 'color', default: '#9fcbff' },
   light: { type: 'number', min: 0, max: 3, default: 1.35 },
+  afterlight: { type: 'number', min: 0, max: 1, default: 0 },
   softness: { type: 'number', min: 0.01, max: 2, default: 0.36 },
   heading: { type: 'number', min: -180, max: 180, default: 0 },
 } };
@@ -157,7 +158,7 @@ export function createSmoke(THREE, parent, { quality = 'desktop', seed = 1, maxA
       for (const { cue, params, age, index } of live) {
         if (!cue.anchor?.isObject3D || !params.density || position >= cue.at + params.duration) continue;
         const slot = slots[used], { mesh, geometry, uniforms, center, shape, flow, data } = slot;
-        const { radius, height, density, duration, light, color, lightColor, softness, heading } = params;
+        const { radius, height, density, duration, light, color, lightColor, softness, heading, afterlight } = params;
         const bearing = heading*Math.PI/180;
         const leanX = Math.cos(bearing), leanZ = Math.sin(bearing);
         if (slot.cueIndex !== index) {
@@ -172,7 +173,8 @@ export function createSmoke(THREE, parent, { quality = 'desktop', seed = 1, maxA
         lamp.copy(origin).y += height * .27;
         uniforms.source.value.copy(lamp.applyMatrix4(parent.matrixWorld));
         uniforms.clock.value = age;
-        uniforms.flash.value = light * (.87 * Math.exp(-age * 8.9) + .13 * Math.exp(-age * 1.9));
+        uniforms.flash.value = light * (.87 * Math.exp(-age * 8.9) + (.13 + afterlight*.55) * Math.exp(-age * 1.9)
+          + afterlight * (.24*Math.exp(-(((age-.38)/.12)**2)) + .12*Math.exp(-(((age-.72)/.16)**2))));
         uniforms.dustColor.value.set(color);
         uniforms.rimColor.value.set(lightColor);
         uniforms.softRange.value = softness;

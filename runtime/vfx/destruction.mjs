@@ -10,6 +10,9 @@ export const META = { id: 'destruction', params: {
   color: { type: 'color', default: '#465269' },
   crackColor: { type: 'color', default: '#82b7ff' },
   lastingDamage: { type: 'boolean', default: false },
+  impulse: { type: 'number', min: 0, max: .10, default: 0 },
+  heatLife: { type: 'number', min: .08, max: 2, default: 1/5.2 },
+  motion: { type: 'enum', values: ['shatter', 'implode', 'freeze'], default: 'shatter' },
 } };
 
 const TAU = 2 * Math.PI;
@@ -379,14 +382,16 @@ const rockVertex = `
   varying vec3 worldNormal;
   varying vec3 vLocal;
   void main() {
-    worldNormal = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * normal);
+    mat3 basis = mat3(instanceMatrix);
+    vec3 invScaleSq = 1./vec3(dot(basis[0],basis[0]), dot(basis[1],basis[1]), dot(basis[2],basis[2]));
+    worldNormal = normalize(mat3(modelMatrix) * basis * (normal*invScaleSq));
     vLocal = position;
     gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position,1.);
   }
 `;
 const rockFragment = `
   uniform vec3 stone, glow;
-  uniform float debrisFade, heat;
+  uniform float debrisFade, heat, crystal;
   varying vec3 worldNormal;
   varying vec3 vLocal;
   void main() {
@@ -398,6 +403,9 @@ const rockFragment = `
     float fracture = smoothstep(.64,.94,fract(vLocal.y*4.1 + vLocal.x*2.3 - vLocal.z*.4 + grit*.15));
     vec3 c = stone * (.18 + facet*.89 + grit*.20) * (1.-fracture*.20);
     c += glow * (max(0.,-n.y)*.29+pow(max(0.,dot(n,vec3(.73,.25,-.63))),4.)*.20) * (.25 + heat*.75);
+    float ice = smoothstep(-.32,.58,vLocal.y);
+    float glint = pow(abs(dot(n,normalize(vec3(.42,.58,.79)))),7.);
+    c=mix(c,stone*(.19+.49*facet)+glow*(.10+.23*ice+.53*glint+.27*fracture*ice),crystal);
     gl_FragColor = vec4(c,debrisFade);
     ${output}
   }
@@ -469,7 +477,7 @@ export function createDestruction(THREE, parent, { quality = 'desktop', seed = 1
     const root = new THREE.Group();
     const uniforms = { stone: { value: new THREE.Color() }, glow: { value: new THREE.Color() },
       fade: { value: 0 }, debrisFade: { value: 0 }, heat: { value: 0 }, clock: { value: 0 },
-      force: { value: 1 }, radius: { value: 1 }, lift: { value: 0 },
+      force: { value: 1 }, radius: { value: 1 }, lift: { value: 0 }, crystal: { value: 0 },
       pit: { value: damage.slabs.pit }, rim: { value: damage.slabs.rim } };
     const plateMat = new THREE.ShaderMaterial({ uniforms, defines: quality === 'mobile' ? {} : { FINE_GRAVEL: 1 }, vertexShader: groundVertex, fragmentShader: groundFragment,
       transparent: true, depthWrite: true, side: THREE.DoubleSide, forceSinglePass: true });
@@ -509,12 +517,12 @@ export function createDestruction(THREE, parent, { quality = 'desktop', seed = 1
   const rotation = new THREE.Quaternion();
   const rockTriangles = sides * 6, plateTriangles = ground.attributes.position.count / 3;
   const residueParams = new WeakMap();
-  let active = 0, pieces = 0, driftPuffs = 0, calls = 0, disposed = false;
+  let active = 0, plateDraws = 0, pieces = 0, driftPuffs = 0, calls = 0, disposed = false;
   function hideFrom(count) {
     for (let i = count; i < active; i++) slots[i].root.visible = false;
     active = count;
   }
-  function clear() { hideFrom(0); pieces = driftPuffs = calls = 0; }
+  function clear() { hideFrom(0); plateDraws = pieces = driftPuffs = calls = 0; }
   return {
     draw(cues, position) {
       if (disposed) return;
@@ -533,14 +541,15 @@ export function createDestruction(THREE, parent, { quality = 'desktop', seed = 1
         if (position >= cue.at + params.duration) live.unshift({ cue, params, age: params.duration, index, residue: true });
       }
       let used = 0;
-      pieces = driftPuffs = calls = 0;
+      plateDraws = pieces = driftPuffs = calls = 0;
       if (live.length) {
         parent.updateWorldMatrix(true, false);
         toLocal.copy(parent.matrixWorld).invert();
       }
       const debrisLimit = liveCount ? Math.min(cap, Math.floor(limit.debris / liveCount)) : 0;
       for (const { cue, params, age, index, residue } of live) {
-        const { duration, radius, lift, force, pieces: wanted, bounce, color, crackColor, lastingDamage } = params;
+        const { duration, radius, lift, force, pieces: wanted, bounce, color, crackColor, lastingDamage, impulse, heatLife, motion } = params;
+        const shatter = motion === 'shatter', freeze = motion === 'freeze';
         const slot = slots[used++], { root, plates, uniforms, rocks, trails, dust, data } = slot;
         if (!residue && wanted && force && slot.cueIndex !== index) {
           const rng = createRandom(seed ^ Math.imul(index + 1, 0x5bd1e995));
@@ -552,14 +561,17 @@ export function createDestruction(THREE, parent, { quality = 'desktop', seed = 1
           slot.cueIndex = index;
         }
         cue.anchor.getWorldPosition(root.position).applyMatrix4(toLocal);
+        plates.visible = shatter;
         plates.scale.setScalar(radius);
         plates.rotation.y = ((Math.imul(index+1, 0x7feb352d) ^ seed) >>> 0) / 4294967296 * TAU;
         uniforms.radius.value = radius;
         const progress = Math.min(1, age/duration), fade = retreat(progress);
-        uniforms.clock.value = age * Math.max(1, .64/duration);
+        const flightAge = age + impulse * Math.exp(-age * 9);
+        uniforms.clock.value = flightAge * Math.max(1, .64/duration);
         uniforms.fade.value = lastingDamage ? .80 + fade*.20 : fade;
-        uniforms.debrisFade.value = fade;
-        uniforms.heat.value = fade * Math.exp(-age*5.2);
+        uniforms.debrisFade.value = shatter ? fade : 1;
+        uniforms.crystal.value = Number(freeze);
+        uniforms.heat.value = shatter ? fade * Math.exp(-age/heatLife) : .72;
         uniforms.lift.value = lift * force;
         uniforms.force.value = force;
         uniforms.stone.value.set(color);
@@ -568,11 +580,42 @@ export function createDestruction(THREE, parent, { quality = 'desktop', seed = 1
         const total = residue || !fade ? 0 : Math.min(wanted, debrisLimit);
         const energy = Math.sqrt(force);
         let puffs = 0;
+        plateDraws += Number(shatter);
         for (let i = 0; i < total && force > 0; i++) {
           const j = i*9, hero = i < 15 && i%7 === 0, medium = i%9 < 4;
           const born = i === 0 ? 0 : data[j+2]**2 * Math.min(hero ? .026 : .12, duration*.18);
-          const t = age-born;
+          const t = flightAge-born;
           if (t < 0) continue;
+          if (!shatter) {
+            const start = data[j+2]*.53, live = Math.max(0, (progress-start)/(1-start));
+            const grow = Math.min(1, live*3.2);
+            if (grow <= 0) continue;
+            const angle = i*2.39996 + data[j]*.61 - (freeze ? 0 : 3.05*live**1.7);
+            const r = radius*(freeze ? .31+.65*data[j+3] : (.24+.87*data[j+3])*(1-.95*live)**2);
+            const width = radius*(freeze ? .018+.041*data[j+1] : .012+.057*data[j+1]**2);
+            const height = freeze ? radius*(.13+.51*data[j+6]**1.5)*grow*(1-.23*progress)
+              : width*(.85+.53*data[j+5])*(1-.82*live**4);
+            axis.set(Math.sin(angle), 0, -Math.cos(angle));
+            rotation.setFromAxisAngle(axis, freeze ? -.21-.37*data[j+7] : 2.5*live+data[j+7]*TAU);
+            scale.set(width*grow,height,width*grow);
+            const k = i%variants.length;
+            const mesh=rocks[k];
+            let heightAbove = .035+width*.58+lift*live*(.21+data[j+5]*1.21);
+            if (freeze) {
+              heightAbove = 0;
+              for (const p of variants[k].points) {
+                heightAbove = Math.max(heightAbove,-point.set(p[0]*scale.x,p[1]*scale.y,p[2]*scale.z).applyQuaternion(rotation).y);
+              }
+              heightAbove -= .035;
+            }
+            offset.set(Math.cos(angle)*r, heightAbove, Math.sin(angle)*r);
+            mesh.setMatrixAt(mesh.count++,transform.compose(offset,rotation,scale));
+            if (!freeze && puffs < trailCap && i%2 === 0) {
+              const trailAngle=angle+.24, trailRadius=r+radius*.065;
+              dust.setXYZW(puffs++, Math.cos(trailAngle)*trailRadius, offset.y*.79, Math.sin(trailAngle)*trailRadius, .18+.29*grow);
+            }
+            continue;
+          }
           const trapped = !hero && i%7 === 5;
           const size = radius * (hero ? .056+.038*data[j+3] : medium ? .018+.032*data[j+3]**1.5 : .005+.015*data[j+3]**2);
           const mass = (size/radius*18)**3;
@@ -647,7 +690,7 @@ export function createDestruction(THREE, parent, { quality = 'desktop', seed = 1
       for (const { geometry } of variants) geometry.dispose();
       slots.length = 0;
     },
-    stats() { return { drawCalls: active + calls, triangles: active*plateTriangles + pieces*rockTriangles + driftPuffs*2,
+    stats() { return { drawCalls: plateDraws + calls, triangles: plateDraws*plateTriangles + pieces*rockTriangles + driftPuffs*2,
       particles: pieces + driftPuffs, debris: pieces, lights: 0 }; },
   };
 }

@@ -3,21 +3,26 @@ import { createRandom } from '../../runtime/vfx/core.mjs';
 
 const SHOTS = {
   'thunder-judgment': ['Thunder Judgment', 'Charge the runes. Break the stone.', 1.5, .43],
-  'soul-reaper': ['Soul Reaper', 'Two cuts clear the way for the third.', 1.76, .32],
+  'soul-reaper': ['Soul Reaper', 'Two cuts clear the way for the third.', 1.76, .875],
   'phoenix-rebirth': ['Phoenix Rebirth', 'A low ember becomes an ascending firebird.', 1.36, .66],
   'frost-shatter': ['Frost Shatter', 'Still air, then a brittle fracture.', 1.57, .55],
   'void-collapse': ['Void Collapse', 'A long pull into a single implosion.', 1.96, .85],
   'solar-eruption': ['Solar Eruption', 'A warning pulse before the main blast.', 1.37, .48],
 };
 export const ULTIMATE_BEATS = Object.fromEntries(Object.entries(SHOTS).map(([name, [, , hit, anticipation]]) =>
-  [name, { anticipation, commitment: hit - .033, contact: hit, 'contact-050': hit + .05,
+  [name, { anticipation, commitment: name === 'soul-reaper' ? 1.20 : hit - .033, contact: hit, 'contact-050': hit + .05,
     'contact-150': hit + .15, 'contact-400': hit + .4, 'contact-1000': hit + 1, 'contact-3000': hit + 3 }]));
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const smooth = x => x * x * (3 - 2 * x);
 const mix = (a, b, x) => a + (b - a) * x;
 const REST = [.24, 2.83, .04, .62, -.27, .06];
-const HOME_DISTANCE = 9.65;
+const HOME_DISTANCE = 9.3;
+// Two boxes enclose the head and grip separately, so their empty diagonal does not drive the camera.
+const WEAPON_BOXES = [
+  [[-1.37,1.37],[-.69,.65],[-.58,.58]],
+  [[-.24,.24],[-3.12,-.64],[-.24,.24]],
+];
 // [time, head X/Y/Z, roll, yaw, pitch]. Head-space tracks keep the strike point authored.
 const SOUL = [
   [0, ...REST], [.68, -.43, 2.83, -.22, -.62, -.53, .05],
@@ -25,6 +30,13 @@ const SOUL = [
   [1.25, -.69, 2.81, .24, -.90, -.58, -.31], [1.53, .87, 2.91, .14, 1.14, -.29, -.10],
   [1.76, -.67, 2.33, .53, 1.47, -.31, .13], [1.95, -1.05, 1.49, .42, 2.12, .31, .29],
   [2.3, -.67, 1.45, .09, 2.26, .2, .22], [3.62, ...REST],
+];
+
+// [start, end, radius, center XYZ, start angle, sweep, cutting-plane tilt].
+const SOUL_ARCS = [
+  [.61,.88,2.86,.07,2.33,.41,2.72,-2.58,.79],
+  [.95,1.25,3.12,.17,2.36,.57,-.21,-2.56,-.59],
+  [1.51,1.82,3.90,.04,1.63,-.39,.28,2.75,.54],
 ];
 
 function sampleTrack(keys, t, position, rotation) {
@@ -128,11 +140,55 @@ function buildHammer(T, parent) {
   return { hammer, rune };
 }
 
+function buildStormSky(T, scene) {
+  const uniforms = { clock: { value: 0 }, glow: { value: 0 }, tint: { value: new T.Color() } };
+  const sky = new T.Mesh(new T.SphereGeometry(53, 24, 12), new T.ShaderMaterial({
+    uniforms, side: T.BackSide, depthWrite: false,
+    vertexShader: `varying vec3 ray;
+      void main() { ray=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
+    fragmentShader: `varying vec3 ray;
+      uniform float clock, glow;
+      uniform vec3 tint;
+      float hash(vec2 p) {
+        vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+19.19); return fract((q.x+q.y)*q.z);
+      }
+      float noise(vec2 p) {
+        vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
+        return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);
+      }
+      float cloud(vec2 p) {
+        return .53*noise(p)+.27*noise(p*2.07+4.)+.13*noise(p*4.57+9.)+.07*noise(p*9.3);
+      }
+      void main() {
+        vec3 d=normalize(ray);
+        vec2 p=d.xz/(.35+max(0.,d.y)) * vec2(4.8,3.2)+vec2(.055*clock, .21*clock);
+        float bank=cloud(p+vec2(cloud(p*.63),cloud(p*.64+13.))*2.1);
+        float near=cloud(p*1.52+3.+vec2(.12*clock,0.));
+        float opening=pow(max(0.,dot(d,normalize(vec3(-.47,.29,-.85)))),9.);
+        float horizon=exp(-12.*abs(d.y-.018));
+        float veil=smoothstep(.36,.72,bank);
+        float seam=max(0.,bank-cloud(p+vec2(.13,-.19)));
+        vec3 col=vec3(.002,.004,.009)+vec3(.009,.014,.024)*horizon;
+        col+=vec3(.022,.034,.057)*opening*(.26+.74*(1.-veil));
+        col+=vec3(.024,.034,.054)*veil*(.12+.58*near)*smoothstep(-.045,.13,d.y);
+        col+=vec3(.025,.048,.081)*opening*seam*3.4;
+        col+=tint*glow*(.07+.21*seam)*opening*(.35+.65*veil);
+        gl_FragColor=vec4(col,1.);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  }));
+  sky.frustumCulled = false;
+  sky.renderOrder = -10;
+  scene.add(sky);
+  return uniforms;
+}
+
 function buildArena(T, parent) {
   const random = createRandom(51), layout = new T.Object3D();
-  const stone = new T.MeshStandardMaterial({ color: 0x777b7d, roughness: .94 });
-  const ring = new T.MeshStandardMaterial({ color: 0x6f7d84, roughness: .93 });
-  const outer = new T.MeshStandardMaterial({ color: 0x4f535c, roughness: .98 });
+  const stone = new T.MeshStandardMaterial({ color: 0x535454, roughness: .94, envMapIntensity: .36 });
+  const ring = new T.MeshStandardMaterial({ color: 0x687985, roughness: .93, envMapIntensity: .19 });
+  const outer = new T.MeshStandardMaterial({ color: 0x363d44, roughness: .98, envMapIntensity: .27 });
   function weather(material) {
     material.onBeforeCompile = shader => {
       shader.vertexShader = shader.vertexShader
@@ -167,7 +223,18 @@ function buildArena(T, parent) {
   const deck = new T.Mesh(new T.CylinderGeometry(7.6, 7.9, .43, 64), outer);
   deck.position.y = -.244;
   parent.add(deck);
-  const ground = new T.Mesh(new T.PlaneGeometry(180, 180), outer);
+  const farGround = outer.clone();
+  farGround.transparent = true;
+  farGround.depthWrite = false;
+  weather(farGround);
+  const shadeGround = farGround.onBeforeCompile;
+  farGround.onBeforeCompile = shader => {
+    shadeGround(shader);
+    shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>',
+      'diffuseColor.a *= 1.-smoothstep(11.,36.,length(pStone.xz));\n#include <opaque_fragment>');
+  };
+  const ground = new T.Mesh(new T.PlaneGeometry(82, 82), farGround);
+  ground.renderOrder = -9;
   ground.rotation.x = -Math.PI / 2;
   ground.position.y = -.49;
   parent.add(ground);
@@ -207,37 +274,105 @@ function buildArena(T, parent) {
 }
 
 function buildSpirit(T, parent) {
-  // One borrowed model with pointed feathers, hooked beak and an unmistakable wing outline.
-  const bird = new T.Group();
-  bird.position.set(-.9, 2.83, -1.9);
+  const bird = new T.Group(), wings = [-1, 1].map(() => new T.Group());
+  bird.name = 'Ultimate spirit';
   bird.visible = false;
-  parent.add(bird);
-  const material = new T.MeshStandardMaterial({ color: 0xc4d4e1, roughness: .57, metalness: .21 });
-  const shared = new T.IcosahedronGeometry(1, 1);
+  bird.add(...wings); parent.add(bird);
+  const material = new T.MeshStandardMaterial({ color: 0x651b0b, roughness: .64 });
+  const shared = new T.IcosahedronGeometry(1, 2);
   function body(x, y, z, sx, sy, sz) {
     const part = new T.Mesh(shared, material);
     part.position.set(x, y, z); part.scale.set(sx, sy, sz); bird.add(part);
     return part;
   }
-  function plume(outline, z, depth) {
-    const shape = new T.Shape(outline.map(([x, y]) => new T.Vector2(x, y)));
-    const geo = new T.ExtrudeGeometry(shape, { depth, bevelEnabled: true, bevelSize: .029, bevelThickness: .026, bevelSegments: 1 });
-    const m = new T.Mesh(geo, material); m.position.z = z; bird.add(m);
-  }
-  body(0, 0, 0, .29, .59, .31).rotation.x = .22;
-  body(.14, .50, .18, .26, .24, .29);
-  plume([[.26, .63], [.65, .48], [.56, .32], [.49, .42], [.26, .4]], .11, .22);
-  for (const s of [-1, 1]) {
-    const flip = ([x, y]) => [s * x, y];
-    plume([[.10, .12], [.67, .57], [1.36, .68], [1.94, .33], [1.32, .16], [.76, -.23], [.32, -.36]].map(flip), -.16, .11);
-    for (let i = 0; i < 5; i++) {
-      const x = .59 + i * .237, y = .30 + .09 * i;
-      plume([[x, y], [x + .29, y + .13], [x + .61 + i * .055, y - .37 + i * .086],
-        [x + .23, y - .25], [x + .03, y - .15]].map(flip), -.16 - i * .035, .08);
+  function feather(group, side, from, mid, to, width) {
+    const coords = [], uv = [], index = [];
+    for (let i=0; i<=12; i++) {
+      const t=i/12, p=1-t;
+      const x=p*p*from[0]+2*p*t*mid[0]+t*t*to[0];
+      const y=p*p*from[1]+2*p*t*mid[1]+t*t*to[1];
+      const z=p*p*from[2]+2*p*t*mid[2]+t*t*to[2];
+      const dx=p*(mid[0]-from[0])+t*(to[0]-mid[0]), dy=p*(mid[1]-from[1])+t*(to[1]-mid[1]);
+      const l=Math.hypot(dx,dy), w=width*(.028+Math.sin(Math.PI*t)**.74)*(1-.42*t);
+      for (let j=0; j<4; j++) {
+        const a=j*Math.PI/2;
+        coords.push(side*(x+dy/l*w*Math.cos(a)),y-dx/l*w*Math.cos(a),z+w*Math.sin(a)*.64);
+        uv.push(j/3,t);
+        const k=i*4+j, next=i*4+(j+1)%4;
+        if(i<12) index.push(k,next,k+4,next,next+4,k+4);
+      }
     }
-    plume([[.02, -.3], [.23, -.33], [.54, -1.19], [.23, -.99], [.06, -.62]].map(flip), -.27, .12);
+    if(side<0) for(let i=0;i<index.length;i+=3) [index[i+1],index[i+2]]=[index[i+2],index[i+1]];
+    const g=new T.BufferGeometry();
+    g.setIndex(index);
+    g.setAttribute('position',new T.Float32BufferAttribute(coords,3));
+    g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
+    g.computeVertexNormals();
+    group.add(new T.Mesh(g,material));
   }
-  return bird;
+  body(0, -.09, .07, .34, .66, .36).rotation.x = .32;
+  body(.098, .47, .22, .235, .30, .23);
+  feather(bird,1,[.07,.58,.31],[.39,.60,.36],[.47,.39,.35],.13);
+  feather(bird,1,[.10,.61,.14],[.04,.89,-.14],[-.21,1.04,-.32],.11);
+  for (const [j, side] of [-1,1].entries()) {
+    const wing=wings[j];
+    for (let i=0;i<8;i++) {
+      const u=i/7;
+      feather(wing,side,[.18+.84*u,.11+.53*u,.02-.14*u],
+        [.54+1.40*u,.43+.61*u,.08-.15*u],
+        [.65+2.59*u,-.68+1.56*u,-.30-.42*u], .17+.14*u);
+    }
+    for (let i=0;i<6;i++) {
+      const u=i/5;
+      feather(wing,side,[.16+.88*u,.24+.54*u,.12],
+        [.38+1.18*u,.58+.52*u,.14],[.59+1.85*u,.26+.78*u,-.16],.135);
+    }
+    feather(bird,side,[.13,-.32,.025],[.47,-.83,-.18],[.54,-1.69,-.52],.17);
+    feather(bird,side,[.06,-.39,.085],[.23,-.98,-.16],[.22,-1.94,-.71],.15);
+  }
+  return { bird, wings };
+}
+
+function buildSouls(T, parent) {
+  const souls = new T.Group();
+  souls.name = 'Reaped souls';
+  souls.visible = false;
+  parent.add(souls);
+  const g = new T.SphereGeometry(1, 12, 9), p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const y = p.getY(i);
+    p.setXYZ(i, p.getX(i)*(.60+y*.39)+.47*Math.min(0,y)**2, y, p.getZ(i)*(.65+y*.22));
+  }
+  g.computeVertexNormals();
+  const mat = new T.MeshStandardMaterial({ color: 0xb472fd, roughness: .75 });
+  for (const [x,y,z,s] of [[-1.62,.77,.12,.70],[.25,1.53,-.51,1.05],[1.75,.82,.37,.72]]) {
+    const soul = new T.Mesh(g, mat);
+    soul.position.set(x,y,z); soul.scale.set(s*.4,s,s*.4); souls.add(soul);
+  }
+  return souls;
+}
+
+function buildStormCrown(T, parent) {
+  const crown = new T.Group();
+  crown.name = 'Storm crown';
+  crown.visible = false;
+  parent.add(crown);
+  const metal = new T.MeshStandardMaterial({ color: 0x476fbe, roughness: .64 });
+  for (const direction of [-1, 1]) {
+    const g = new T.TorusGeometry(1.16, .037, 5, 58, Math.PI*1.83);
+    const ring = new T.Mesh(g, metal);
+    ring.rotation.set(direction*1.11,.45,direction*.12);
+    crown.add(ring);
+  }
+  for (let i=0; i<5; i++) {
+    const a=i*Math.PI*2/5;
+    const shard = new T.Mesh(new T.OctahedronGeometry(.25), metal);
+    shard.scale.set(.44,2.8,.44);
+    shard.position.set(Math.cos(a)*1.27,.21+.32*Math.sin(a*3),Math.sin(a)*1.27);
+    shard.rotation.z=-.33*Math.cos(a);
+    crown.add(shard);
+  }
+  return crown;
 }
 
 function lighting(T, renderer, scene) {
@@ -256,11 +391,11 @@ function lighting(T, renderer, scene) {
   pmrem.dispose();
   for (const part of studio.children) { part.material.dispose(); part.geometry.dispose(); }
   scene.environment = environment.texture;
-  for (const [x, y, z, color, strength] of [[-4, 8, 4, 0xc9deff, 2.8], [3, 4, -6, 0xffc68d, 1.7], [3.4, 2.7, 6, 0xc1d9f5, .66]]) {
+  for (const [x, y, z, color, strength] of [[-4, 8, 4, 0xc9deff, 1.07], [3, 4, -6, 0x9cceff, 3.1], [3.4, 2.7, 6, 0xffc38b, .39]]) {
     const light = new T.DirectionalLight(color, strength);
     light.position.set(x, y, z); scene.add(light);
   }
-  scene.add(new T.HemisphereLight(0xb8ccdf, 0x635857, 1.33));
+  scene.add(new T.HemisphereLight(0x9fbae0, 0x635857, .58));
   return environment;
 }
 
@@ -303,21 +438,23 @@ export function mountWeaponUltimate(T, host, { autoFrame = true, initialQuality 
 
   const scene = new T.Scene(), effects = new T.Group(), world = new T.Group();
   const camera = new T.PerspectiveCamera(37, 1, .08, 86);
-  scene.background = new T.Color(0x182638);
-  scene.fog = new T.FogExp2(0x182638, .058);
+  scene.background = new T.Color(0x080d18);
+  scene.fog = new T.FogExp2(0x101a2a, .034);
   scene.add(world, effects);
+  const sky = buildStormSky(T, scene);
   buildArena(T, world);
   const environment = lighting(T, renderer, scene);
   const { hammer, rune } = buildHammer(T, world);
-  const bird = buildSpirit(T, scene);
+  const { bird, wings } = buildSpirit(T, scene);
+  const souls = buildSouls(T, scene), crown = buildStormCrown(T, scene);
   const engraving = new T.Object3D(), ground = new T.Object3D();
   engraving.position.set(0, 0, .24); hammer.add(engraving);
   ground.position.set(-.69, .018, .55); scene.add(ground);
-  const spirit = new T.Object3D(), singularity = new T.Object3D();
+  const spirit = new T.Object3D(), backfire = new T.Object3D();
   spirit.position.set(-.82, 1.48, -1.3);
-  singularity.position.set(-.43, .72, .24);
-  scene.add(spirit, singularity);
+  scene.add(spirit, backfire);
   const tempPosition = new T.Vector3(), tempRotation = new T.Euler(), tempMatrix = new T.Quaternion();
+  const corner = new T.Vector3();
   const az0 = .32, el0 = .24;
   let azimuth = az0, elevation = el0, distance = HOME_DISTANCE, preset = '', keys, skill, audioContext, muted = false, raf;
   let disposed = false, needsDraw = true, audioReady = false, width = 0, height = 0, last = 0, drag;
@@ -327,24 +464,72 @@ export function mountWeaponUltimate(T, host, { autoFrame = true, initialQuality 
     const hit = SHOTS[preset][2];
     const charge = t < hit ? Math.sin(Math.PI * clamp((t + .05) / (hit + .08), 0, 1)) : Math.exp(-(t - hit) * 5.2);
     rune.emissiveIntensity = .14 + charge * (preset === 'thunder-judgment' ? .79 : .38);
-    const phase = preset === 'phoenix-rebirth' ? clamp((t - 1.36) / 1.6, 0, 1) : 0;
-    bird.position.set(-1.22 - .51 * phase, 2.95 + 1.10 * phase, -2.1 - phase * .6);
-    bird.rotation.set(.12 - phase * .31, -.15 + phase * .51, -.08 + phase * .22);
+    const phase = clamp((t - 1.29) / 1.5, 0, 1);
+    if (preset === 'phoenix-rebirth') {
+      bird.position.set(-1.38-.39*phase, 2.94+2.06*smooth(phase), -2.22-.94*phase);
+      bird.rotation.set(.25-.31*phase,-.08+.42*phase,-.12+.22*phase);
+      backfire.position.set(-1.65,.05,-2.52);
+      const flap=.29*Math.sin(phase*11.8-.3)+.17;
+      wings[0].rotation.set(.12*flap,-.41*flap,-flap);
+      wings[1].rotation.set(.12*flap,.41*flap,flap);
+    } else if (preset === 'soul-reaper') {
+      const raise = clamp((t-1.84)/1.5,0,1);
+      souls.position.set(-.32,.10+raise*1.72,-.52);
+      souls.rotation.y=raise*.65;
+    } else if (preset === 'solar-eruption') {
+      backfire.position.set(-2.34,.05,-1.15);
+    } else if (preset === 'thunder-judgment') {
+      const swell = smooth(clamp((t-3)/1.3,0,1));
+      crown.position.set(-1.24,2.22+2.18*swell,-1.05);
+      crown.rotation.set(.12,1.85*swell,-.29+.48*swell);
+    }
     const narrow = width < 580;
-    const r = distance * (narrow ? 1.21 : 1);
-    const y = narrow ? 2.21 : 2.28;
-    camera.position.set(Math.sin(azimuth) * Math.cos(elevation) * r,
-      y + Math.sin(elevation) * r, Math.cos(azimuth) * Math.cos(elevation) * r);
-    camera.lookAt(.03, y, -.06);
+    const age = t - hit;
+    const push = smooth(clamp((age+.78)/.74, 0, 1)) * (1-smooth(clamp((age-.13)/1.16, 0, 1)));
+    const tension = reduce.checked ? .58 : 1;
+    const phoenix = preset === 'phoenix-rebirth';
+    const scale = narrow ? 1.16 - (phoenix ? .09 : .15)*push*tension : 1 - (phoenix ? .16 : .28)*push*tension;
+    let r = distance * scale;
+    const followDown = smooth(clamp((age+.10)/.14, 0, 1)) * (1-smooth(clamp((age-.45)/1.05, 0, 1)));
+    const low = preset === 'thunder-judgment' || preset === 'frost-shatter' || preset === 'solar-eruption';
+    const y = (narrow ? 2.2 : 2.34) - followDown*(low ? .69 : .25)
+      + (phoenix ? .49*smooth(clamp((age+.41)/.58,0,1))*(1-smooth(clamp((age-1.18)/1.14,0,1))) : 0);
+    const steerGrip = narrow && (preset === 'soul-reaper' || preset === 'void-collapse') ? .47 : 0;
+    const x = .04 + hammer.position.x*.27 + steerGrip;
+    const sa = Math.sin(azimuth), ca = Math.cos(azimuth), se = Math.sin(elevation), ce = Math.cos(elevation);
+    const halfY = .89*Math.tan(camera.fov*Math.PI/360), halfX = halfY*camera.aspect;
+    for (const [xs, ys, zs] of WEAPON_BOXES) for (const i of xs) for (const j of ys) for (const k of zs) {
+      corner.set(i,j,k).applyQuaternion(hammer.quaternion).add(hammer.position);
+      const dx=corner.x-x, dy=corner.y-y, dz=corner.z+.06;
+      const along=sa*dx+ca*dz, depth=ce*along+se*dy;
+      r=Math.max(r, depth+Math.max(Math.abs(ca*dx-sa*dz)/halfX,Math.abs(ce*dy-se*along)/halfY));
+    }
+    camera.position.set(x + sa*ce*r, y + se*r, -.06 + ca*ce*r);
+    camera.lookAt(x, y, -.06);
+    sky.clock.value = t;
+    sky.tint.value.set(preset === 'phoenix-rebirth' || preset === 'solar-eruption' ? '#ff793a' :
+      preset === 'soul-reaper' || preset === 'void-collapse' ? '#9562ff' : '#6798ff');
+    sky.glow.value = age < 0 ? .09*charge : .79*Math.exp(-age*3.2);
   }
   function sampleBlade(t, base, tip) {
+    if (preset === 'soul-reaper') {
+      const i = t < .95 ? 0 : t < 1.5 ? 1 : 2;
+      const [start, end, radius, x, y, z, a, sweep, slope] = SOUL_ARCS[i];
+      const f=clamp((t-start)/(end-start),0,1);
+      const angle=a+sweep*f, c=Math.cos(angle), s=Math.sin(angle);
+      const ry=s*Math.cos(slope), rz=s*Math.sin(slope);
+      const inner = i === 2 ? 2.21 : .64;
+      base.set(x+c*inner,y+ry*inner,z+rz*inner);
+      tip.set(x+c*radius,y+ry*radius,z+rz*radius);
+      return;
+    }
     sampleTrack(keys, t, tempPosition, tempRotation);
     tempMatrix.setFromEuler(tempRotation);
-    const slash = preset === 'soul-reaper';
-    base.set(slash ? .4 : -.34, .20, slash ? .58 : .39).applyQuaternion(tempMatrix).add(tempPosition);
-    tip.set(-1.36, .38, slash ? .62 : .43).applyQuaternion(tempMatrix).add(tempPosition);
+    base.set(-.34,.20,.39).applyQuaternion(tempMatrix).add(tempPosition);
+    tip.set(-1.36,.38,.43).applyQuaternion(tempMatrix).add(tempPosition);
   }
-  const anchors = { engraving, weapon: hammer, ground, spirit, singularity, samplePose: pose, sampleBlade };
+  const anchors = { engraving, weapon: hammer, ground, spirit,
+    'phoenix-column': backfire, 'solar-column': backfire, samplePose: pose, sampleBlade };
   function resize() {
     const w = stage.clientWidth, h = stage.clientHeight;
     if (!w || !h || (w === width && h === height)) return;
@@ -360,7 +545,8 @@ export function mountWeaponUltimate(T, host, { autoFrame = true, initialQuality 
     const previous = preserve ? skill?.stats() : null;
     skill?.dispose();
     preset = next; keys = trackFor(preset);
-    skill = createWeaponSkill(T, { parent: effects, weapon: hammer, anchors, camera, spiritModel: bird,
+    const spiritModel = preset === 'thunder-judgment' ? crown : preset === 'soul-reaper' ? souls : bird;
+    skill = createWeaponSkill(T, { parent: effects, weapon: hammer, anchors, camera, spiritModel,
       preset, quality: quality.value, qualityHint: width < 580 ? 'mobile' : 'desktop', reducedMotion: reduce.checked,
       audio: audioContext && { context: audioContext, spatial: false }, seed: 76 });
     skill.setMuted(muted);
