@@ -106,15 +106,15 @@ export const PRESETS = {
           color: '#5b463c', crackColor: '#ff7a2c' },
         sound: sound('air-rip', .74, .83, .76),
       } },
+      { id: 'cinders', at: 2.72, anchor: 'ground', vfx: { fire: {
+        duration: 1.72, mode: 'plume', radius: 1.3, height: 1.05, intensity: 1.15, turbulence: 1.3, light: 19,
+      }, sound: sound('roar-swell', 1.05, .30, 1.55) } },
       { id: 'last-embers', at: 3.02, anchor: 'ground', vfx: { particles: {
         duration: 1.42, count: 150, speed: 3.1, gravity: .35, drag: .55, spread: .34, size: .046, color: '#ff8a2e', dustColor: '#6b3a22',
       } } },
       { id: 'pull-free', at: 3.5, anchor: 'ground', vfx: { particles: {
         duration: .95, count: 170, speed: 4.2, gravity: 1.1, drag: .8, spread: .42, size: .044, color: '#ff8a2e', dustColor: '#6b3a22',
       } } },
-      { id: 'cinders', at: 2.72, anchor: 'ground', vfx: { fire: {
-        duration: 1.72, mode: 'plume', radius: 1.3, height: 1.05, intensity: 1.15, turbulence: 1.3, light: 19,
-      }, sound: sound('roar-swell', 1.05, .30, 1.55) } },
     ],
   },
   'frost-shatter': {
