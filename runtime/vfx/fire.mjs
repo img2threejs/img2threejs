@@ -50,8 +50,59 @@ const fragment = `
     color=mix(color,vec3(1.,.37,.041),smoothstep(.49,.82,heat));
     return mix(color,vec3(1.,.93,.70),smoothstep(.78,1.03,heat));
   }
+  float fbm(vec3 p) {
+    #if DETAIL == 1
+    float n=.56*noise(p)+.29*noise(p*2.13+7.1)+.15*noise(p*4.41-3.7);
+    #else
+    // Two octaves set further apart keep small tears on the cheap tier.
+    float n=.55*noise(p*1.12)+.45*noise(p*3.05+7.1);
+    #endif
+    return n;
+  }
+  // One explosion: every slice shares a base and tears into its own set of long and short tongues.
+  void explode(vec3 p) {
+    float rush=smoothstep(0.,.17,phase), cool=smoothstep(.10,.62,phase), flow=2.4*elapsed;
+    // Hot gas curls upward as it slows, so tips lift away from the floor.
+    float span=length(p.xz);
+    vec3 q=vec3(p.x,p.y*.94+.03-(.04+.13*cool)*span*span,p.z*.92);
+    vec3 swirl=vec3(fbm(q*2.5+vec3(key,-flow*.5,0.)),fbm(q.zxy*2.7+vec3(0.,key,-flow*.4)),noise(q.yzx*2.6+key))-.5;
+    q+=swirl*turbulence*(.10+.46*length(q))*(DETAIL == 1 ? 1. : .55);
+    // Distance from the blast point, not height, sets age and heat: near and far slices are tips of the same burst.
+    float r=length(q);
+    vec3 d=q/max(r,.001);
+    float broad=smoothstep(.22,.80,noise(d*2.6+key)), fine=noise(d*5.7+key*1.7), thin=noise(d*13.+key*.6);
+    float tongue=.21+.50*broad+.74*fine*fine+.26*thin;
+    float reach=mix(.62,1.40,rush)*tongue*(.84+.16*abs(d.x));
+    float s=r/max(.04,reach);
+    // Detail is stretched along the blast and streams outward.
+    float tear=fbm(d*(2.4+3.2*r)+vec3(r*2.2-flow,key,-r*1.7));
+    float grain=fbm(q*vec3(6.4,7.6,6.)-d*flow*1.6+key);
+    float erode=(.50*tear+.50*grain-.5)*turbulence;
+    float field=1.15-s+erode*(.86+2.35*s);
+    float cut=.10+.76*cool+.14*s;
+    float density=smoothstep(cut,cut+.36,field);
+    float veil=smoothstep(cut-.42,cut+.12,field)*(1.-.75*density);
+    float side=smoothstep(clearance*.55,clearance*1.05+.05,abs(p.x));
+    // Slices beside the weapon clear it completely; those in front may still lick its foot.
+    float lick=.16*smoothstep(.15,.45,p.z);
+    float guard=1.-smoothstep(-.42,-.05,p.z)*step(.001,clearance)*(1.-side)*smoothstep(lick*.4,.05+lick*1.5,p.y);
+    float foot=mix(.07,.30,smoothstep(-.25,.45,p.z))*(.15+1.9*grain*tear*1.6);
+    float edge=(1.-smoothstep(1.12,1.52,abs(p.x)))*(1.-smoothstep(.48+.34*grain,.99,p.y))
+      *(1.-smoothstep(.80,1.18,-p.z))*(1.-smoothstep(.42,.92,p.z))*smoothstep(-.01,foot,p.y)*guard;
+    float heat=(1.64+.34*(1.-rush))*exp(-s*1.42)+(1.75-.75*min(s,1.))*(grain-.5)+.85*(tear-.5)+.12*density-.15-.16*s;
+    heat=clamp(heat*(1.-.66*cool)-.14*cool,0.,1.02);
+    vec3 smoke=mix(vec3(.018,.014,.015),vec3(.080,.050,.038),grain);
+    vec3 color=mix(smoke,thermal(heat),smoothstep(.14,.42,heat));
+    float alpha=density*(.44+.60*heat)+.42*veil*(.35+.65*smoothstep(.2,.8,s));
+    gl_FragColor=vec4(color,clamp(gain*edge*alpha,0.,.91));
+  }
   void main() {
     vec3 p=sampleP;
+    if (burst > .5) {
+      explode(p);
+      #include <colorspace_fragment>
+      return;
+    }
     float y=p.y;
     float up=1.3*elapsed;
     float drift=sin(y*7.4-up*3. + key)*(.08+.16*y)*turbulence;
@@ -66,14 +117,8 @@ const fragment = `
     float reach=.24+.49*min(1.,y*4.)-.41*y;
     float wrap=clearance*(.91-.58*smoothstep(.36,.95,y));
     float plume=1.-abs(radial-wrap)/max(.16,reach*(1.-min(.65,clearance*.77)));
-    float rush=smoothstep(0.,.15,phase);
-    float sectors=.51+.49*sin(a*5.+key+.3*sin(a*11.-key));
-    float tongue=smoothstep(.19,.74,noise(vec3(2.9*cos(a)+key,1.7*y-up,2.9*sin(a))))+.42*sectors;
-    float crown=mix(.29,.79,rush)*(1.-.59*y) + .32*(n-.36) + .15*sectors;
-    float blast=1.-abs(radial-crown)/mix(.41,.24,rush);
-    blast-=y*(.61 + 1.04*(1.-tongue)) + (1.-sectors)*.38;
     float filaments=noise(vec3(q.x*3.2+.56*fold,q.y*.60,q.z*2.3));
-    float field=mix(plume,blast,burst)+(n-.41)*turbulence*1.53
+    float field=plume+(n-.41)*turbulence*1.53
       +(filaments-.5)*turbulence*(.15+.61*y);
     float base=smoothstep(.008,.24+.13*fold,y);
     float caps=(1.-smoothstep(.61,.995,y))*(1.-smoothstep(.98,1.55,abs(p.x)))

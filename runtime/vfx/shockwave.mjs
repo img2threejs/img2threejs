@@ -56,6 +56,7 @@ const dustVertex = `
   attribute vec4 puff;
   uniform float age, key, radius, lift;
   varying vec4 cloud;
+  varying vec2 grain;
   ${noise}
   ${front}
   void main() {
@@ -73,8 +74,12 @@ const dustVertex = `
     vec3 eye=isOrthographic ? vec3(0.,0.,1.) : -normalize(p.xyz);
     vec3 right=normalize(cross(up,eye)+vec3(1e-6,0.,0.));
     float slant=dot(right,mat3(modelViewMatrix)*vec3(d.x,0.,d.y));
-    p.xyz+=right*(position.x*(1.11+1.03*scatter)*spread*length(modelViewMatrix[0].xyz) + slant*position.y*h*.80)
+    float wide=(1.11+1.03*scatter)*spread;
+    h=max(h,wide*mix(.16,.44,smoothstep(.12,.5,age)));
+    p.xyz+=right*(position.x*wide*length(modelViewMatrix[0].xyz) + slant*position.y*h*.42)
       +up*position.y*h;
+    // Equal noise scale on both axes: a wide, low puff must not stretch its texture.
+    grain=vec2(position.x*wide,position.y*h)/spread;
     cloud=vec4(position.xy,puff.w*53.+angle,smoothstep(.31,.63,sector)*smoothstep(0.,.040,t));
     gl_Position=projectionMatrix*p;
   }`;
@@ -82,22 +87,25 @@ const dustFragment = `
   uniform float age, gain;
   uniform vec3 tint;
   varying vec4 cloud;
+  varying vec2 grain;
   ${noise}
   void main() {
     vec2 p=cloud.xy;
-    vec2 q=vec2(p.x*3.55+.71*p.y,p.y*3.9)+vec2(cloud.z,cloud.z*.26-age*3.);
+    float old=smoothstep(.0,.32,age);
+    vec2 q=grain*mix(4.3,2.5,old)+vec2(cloud.z,cloud.z*.26-age*1.4);
     float roll=noise(q*.69);
     float billow=.65*noise(q+vec2(2.3,-1.4)*roll)+.35*noise(q*2.16);
     #if DETAIL == 1
-    billow=.86*billow+.14*noise(q*4.11+1.4);
+    billow=mix(billow,noise(q*4.11+1.4),.14*(1.-old));
     #endif
-    float envelope=(1.-smoothstep(.17,.51,abs(p.x))) * (1.-smoothstep(.12,.51,abs(p.y)));
-    float clump=smoothstep(.34,.78,billow+.23*envelope);
-    float grit=smoothstep(.49,.72,noise(vec2(q.x*.51,q.y*2.6))) * (1.-smoothstep(-.25,.28,p.y));
+    // The rim is eaten by the same noise, and the whole puff softens as it spreads.
+    float body=1.-length(p*2.)+(billow-.5)*.75;
+    float envelope=smoothstep(0.,mix(.55,1.25,old),body)*(1.-smoothstep(.36,.5,max(abs(p.x),abs(p.y))));
+    float clump=mix(smoothstep(.30,.74,billow+.2*envelope),.34+.34*billow,old);
     vec3 shadow=vec3(.037,.024,.019);
     vec3 lit=mix(vec3(.27,.159,.089),tint,.11+.15*exp(-age*9.));
-    vec3 color=mix(shadow,lit,smoothstep(.30,.83,.85*billow+.18*p.y)+.11*grit);
-    gl_FragColor=vec4(color,clamp(gain*cloud.w*envelope*(.92*clump+.22*grit),0.,.69));
+    vec3 color=mix(shadow,lit,mix(smoothstep(.30,.83,.85*billow+.18*p.y),.36+.24*billow+.12*p.y,old));
+    gl_FragColor=vec4(color,clamp(gain*cloud.w*envelope*clump*(1.-.15*old),0.,.69));
     #include <colorspace_fragment>
   }`;
 const smooth = (a,b,x) => {

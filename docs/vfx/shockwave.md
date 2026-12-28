@@ -1,6 +1,6 @@
 # Shockwave
 
-The base pressure travel follows `0.04 + 0.91 * (1 - (1 - t)^3.85)` times the authored radius; seeded sectors travel at different speeds. A narrow, broken hot edge runs ahead and fades by 17% of the cue. Lifted dust sheets bunch into torn wedges behind it, with gaps and stretched grit trails. Dust uses normal alpha, not a reflective dome or post-processing.
+The base pressure travel follows `0.04 + 0.91 * (1 - (1 - t)^3.85)` times the authored radius; seeded sectors travel at different speeds. A narrow, broken hot edge runs ahead and fades by 17% of the cue. Lifted dust bunches into torn puffs behind it, with gaps. Its noise has the same scale on both axes, so low, wide puffs do not look smeared, and it softens and thins as it spreads. It is a modest skirt; use a smoke effect for the main cloud. Dust uses normal alpha, not a reflective dome or post-processing.
 
 ```js
 import { createShockwave } from '../../runtime/vfx/shockwave.mjs';

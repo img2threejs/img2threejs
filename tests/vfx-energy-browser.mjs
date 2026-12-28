@@ -141,7 +141,7 @@ window.captureClean = () => {
   setCamera('layered');
   fxLayer.visible=false; render(); fxLayer.visible=true;
 };
-window.capture = async (id,quality,fraction,base=false) => {
+window.capture = async (id,quality,fraction,base=false,seed=159) => {
   setCamera(id);
   for(const entry of captured) entry.fx.dispose();
   if(id==='layered') {
@@ -159,7 +159,7 @@ window.capture = async (id,quality,fraction,base=false) => {
     const exhibit={lightning:{height:8.8,reach:5.1,mass:1}, energy:{radius:1.08,shape:'hammer'},
       fire:{mode:'plume',clearance:1.13,radius:1.36}, shockwave:{radius:5.8,height:2.4,dust:.98}};
     const target=id==='energy'?charge:id==='fire'?fireSocket:anchor;
-    captured=[await make(id,quality,159,0,exhibit[id],target)];
+    captured=[await make(id,quality,seed,0,exhibit[id],target)];
   }
   const time=id==='layered'?contact+fraction:fraction*captured[0].duration;
   for(const entry of captured) entry.fx.draw([entry.cue],time);
@@ -252,6 +252,13 @@ test('renders the five authored phases, each mobile frame, and a stacked hammer 
       await page.locator('canvas').screenshot({ path:join(shots,`layered-${quality}-clean.png`) });
     }
   }
+  const bolts = new Set();
+  for (const [i, seed] of [3, 17, 42, 159, 512, 982].entries()) {
+    await desktop.evaluate(([seed, at]) => window.capture('lightning', 'desktop', at, false, seed), [seed, i % 2 ? .3 : .235]);
+    const image = await desktop.locator('canvas').screenshot(shots ? { path: join(shots, `lightning-seed-${seed}.png`) } : {});
+    bolts.add(image.toString('base64'));
+  }
+  assert.equal(bolts.size, 6, 'different seeds must draw different bolts');
   await capture(desktop, 'layered', 'desktop', 0, 'layered-impact');
   if (baseline && shots) {
     await desktop.evaluate(() => window.capture('layered','desktop',0,true));

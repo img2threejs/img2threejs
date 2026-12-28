@@ -193,3 +193,73 @@ test('fire: impact birth throws embers beyond a normal plume', async () => {
   assert.ok(spread('burst') > spread('plume') * 1.8);
   fx.dispose();
 });
+
+// Rebuilds each centreline from the drawn index buffer, so only submitted geometry is judged.
+function centrelines(layer) {
+  const paths = [];
+  layer.traverseVisible(({ isMesh, geometry }) => {
+    if (!isMesh) return;
+    const { position } = geometry.attributes, index = geometry.index.array;
+    const at = i => new THREE.Vector3().fromBufferAttribute(position, i);
+    for (let i = 0, last = -1; i < geometry.drawRange.count; i += 6) {
+      if (index[i] !== last) paths.push([at(index[i])]);
+      last = index[i+2];
+      paths.at(-1).push(at(last));
+    }
+  });
+  return paths;
+}
+
+const degrees = 180 / Math.PI;
+for (const quality of Object.keys(QUALITY)) {
+  test(`lightning: ${quality} channels never fold and keep bounded turns over 200 seeds`, async () => {
+    const [meta, create] = await moduleFor('lightning');
+    const anchor = new THREE.Object3D();
+    const worst = { turn: 0, heading: 0, detour: 0, branch: 0, low: Infinity }, joints = { count: 0, sharp: 0, bent: 0 };
+    for (let seed = 1; seed <= 200; seed++) {
+      const layer = new THREE.Group(), fx = create(THREE, layer, { quality, seed });
+      for (const mode of meta.params.mode.values) {
+        // Both weights, the contact and a re-strike; every fifth seed uses the roughest allowed setting.
+        for (const [mass, fraction] of [[0, .24], [1, .24], [1, .6]]) {
+          const jitter = seed % 5 ? .85 : meta.params.jitter.max;
+          fx.draw([{ at: 0, anchor, vfx: { lightning: { mode, mass, jitter, height: 8.8, reach: 5.75 } } }], fraction*1.1);
+          const paths = centrelines(layer);
+          assert.ok(paths.length > 5);
+          for (const [i, path] of paths.entries()) {
+            const chord = path.at(-1).clone().sub(path[0]);
+            let previous, length = 0;
+            for (let j = 1; j < path.length; j++) {
+              const step = path[j].clone().sub(path[j-1]);
+              length += step.length();
+              worst.heading = Math.max(worst.heading, step.angleTo(chord)*degrees);
+              if (previous) {
+                const turn = step.angleTo(previous)*degrees;
+                worst.turn = Math.max(worst.turn, turn);
+                joints.count++; joints.sharp += Number(turn > 40); joints.bent += Number(turn > 4);
+              }
+              worst.low = Math.min(worst.low, path[j].y);
+              previous = step;
+            }
+            worst.detour = Math.max(worst.detour, length/chord.length());
+            // A child starts exactly on an earlier channel and must leave along its travel direction.
+            for (const parent of paths.slice(0, i)) {
+              const k = parent.findIndex(point => point.distanceToSquared(path[0]) < 1e-10);
+              if (k <= 0 || k === parent.length-1) continue;
+              worst.branch = Math.max(worst.branch, chord.angleTo(parent.at(-1).clone().sub(parent[0]))*degrees);
+              break;
+            }
+          }
+        }
+      }
+      fx.dispose();
+    }
+    const report = JSON.stringify({ worst, joints });
+    assert.ok(worst.heading < 70, `segment backtracks or runs sideways: ${report}`);
+    assert.ok(worst.turn <= 50, `turn exceeds 50 degrees: ${report}`);
+    assert.ok(joints.sharp < joints.count*.03, `too many sharp corners: ${report}`);
+    assert.ok(joints.bent > joints.count*.5, `channels are too straight: ${report}`);
+    assert.ok(worst.detour < 1.4, `channel wanders from its target: ${report}`);
+    assert.ok(worst.branch > 5 && worst.branch < 65, `branch angle is not acute: ${report}`);
+    assert.ok(worst.low > 0, `channel dips below the ground: ${report}`);
+  });
+}
