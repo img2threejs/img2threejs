@@ -257,12 +257,48 @@ window.matter = {
     layer.dispose();
     return keys.map((src, i) => keys.indexOf(src, 0) === i ? i : keys.indexOf(src));
   },
-  frame(ids, quality, age, w, h, orbit, layered = ids.length !== 1) {
+  // Longest horizontal run whose brightness steps between two rows: a card cut by the floor, not a soft cloud.
+  mistSeam(quality, age, seed = 923) {
+    setup(900, 570);
+    hammer.visible = false;
+    const baseline = sample(), cues = layeredTimeline(['atmosphere']);
+    const [[, air]] = make(['atmosphere'], quality, seed);
+    air.draw(cues, strikeTime+age);
+    const applied = sample(), w = canvas.width;
+    air.dispose();
+    hammer.visible = true;
+    const veil = i => applied[i]+applied[i+1]+applied[i+2]-baseline[i]-baseline[i+1]-baseline[i+2];
+    let longest = 0, strength = 0;
+    for (let y = 1; y < canvas.height; y++) {
+      let run = 0, sign = 0;
+      for (let x = 0; x < w; x++) {
+        const at = (y*w+x)*4, step = veil(at)-veil(at-w*4);
+        strength = Math.max(strength, Math.abs(veil(at)));
+        run = Math.abs(step) >= 5 && Math.sign(step) === sign ? run+1 : Math.abs(step) >= 5 ? 1 : 0;
+        sign = Math.sign(step);
+        longest = Math.max(longest, run);
+      }
+    }
+    return { longest, strength };
+  },
+  closeup(quality, age, w, h, seed = 923) {
+    setup(w, h);
+    camera.position.set(4.5, 4.3, 6.2);
+    camera.lookAt(0, .15, 0);
+    hammer.visible = false;
+    const layers = make(['destruction'], quality, seed), cues = layeredTimeline(['destruction']);
+    for (const [, effect] of layers) effect.draw(cues, strikeTime+age);
+    document.body.replaceChildren(canvas);
+    renderer.render(scene, camera);
+    for (const [, effect] of layers) effect.dispose();
+    hammer.visible = true;
+  },
+  frame(ids, quality, age, w, h, orbit, layered = ids.length !== 1, seed = 923) {
     setup(w, h, orbit);
     document.body.replaceChildren(canvas);
     if (layered) hammerPose(age);
     const baseline = sample();
-    const layers = make(ids, quality, 923);
+    const layers = make(ids, quality, seed);
     const cues = layered ? layeredTimeline(ids) : timeline(ids);
     for (const [, effect] of layers) effect.draw(cues, (layered ? strikeTime : cues[0].at) + age);
     const applied = sample();

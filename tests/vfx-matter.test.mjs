@@ -217,3 +217,97 @@ test('destruction: rotating rocks contact the ground through bounce and rest wit
   assert.ok(airborne);
   effect.dispose();
 });
+
+function slabsOf(scene) {
+  let ground;
+  scene.traverseVisible(mesh => { if (mesh.isMesh && mesh.geometry.attributes.aPivot) ground = mesh; });
+  const { position, aSurface, aPivot } = ground.geometry.attributes, slabs = new Map();
+  for (let i = 0; i < position.count; i += 3) {
+    const kind = aSurface.getX(i);
+    if (kind !== 1 && kind !== 2) continue;
+    const key = `${aPivot.getX(i)}:${aPivot.getY(i)}`;
+    const slab = slabs.get(key) ?? { outline: [], tops: [], bottoms: [] };
+    slabs.set(key, slab);
+    for (let j = i; j < i+3; j++) (kind === 2 && aSurface.getY(j) === 1 ? slab.bottoms : slab.tops).push(position.getY(j));
+    // Each top triangle is center, next corner, corner.
+    if (kind === 1) slab.outline.push([position.getX(i+2), position.getZ(i+2)]);
+  }
+  return [...slabs.values()];
+}
+const cross = (a, b, c) => (b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);
+const between = (a, b) => Math.hypot(a[0]-b[0], a[1]-b[1]);
+const edgesOf = outline => outline.map((p, k) => [p, outline[(k+1)%outline.length]]);
+const areaOf = outline => edgesOf(outline).reduce((sum, [a, b]) => sum+(a[0]*b[1]-b[0]*a[1])/2, 0);
+const contains = (outline, p) => edgesOf(outline).reduce((inside, [a, b]) =>
+  (a[1] > p[1]) !== (b[1] > p[1]) && p[0] < (b[0]-a[0])*(p[1]-a[1])/(b[1]-a[1])+a[0] ? !inside : inside, false);
+const collide = (a, b) => a.some(p => contains(b, p)) || b.some(p => contains(a, p))
+  || edgesOf(a).some(([p, q]) => edgesOf(b).some(([r, s]) => cross(p,q,r)*cross(p,q,s) < 0 && cross(r,s,p)*cross(r,s,q) < 0));
+
+test('destruction: 120 seeds break one disc into chunky, near-convex, matching slabs on every tier', async () => {
+  const [, factory] = await load('destruction');
+  for (const quality of Object.keys(QUALITY)) for (let seed = 1; seed <= 120; seed++) {
+    const { scene, effect, cues } = make('destruction', factory, { quality, seed, maxActive: 1 });
+    effect.draw(cues, .5);
+    const slabs = slabsOf(scene), at = `${quality} seed ${seed}`;
+    assert.ok(slabs.length >= { mobile: 8, desktop: 20, cinematic: 32 }[quality], `${at}: ${slabs.length} slabs`);
+    let shared = 0, seams = 0;
+    for (const { outline, tops, bottoms } of slabs) {
+      const area = areaOf(outline), size = Math.sqrt(area);
+      let diameter = 0;
+      for (const p of outline) for (const q of outline) diameter = Math.max(diameter, between(p,q));
+      assert.ok(area > 0, `${at}: outline folds over itself`);
+      assert.ok(diameter < .29 && diameter > .06, `${at}: diameter ${diameter}`);
+      assert.ok(diameter/size < 2.4, `${at}: sliver ${diameter/size}`);
+      assert.ok(Math.max(...tops)-Math.min(...tops) < 1e-6, `${at}: original surface is not flat`);
+      assert.ok(Math.min(...tops)-Math.max(...bottoms) >= .034, `${at}: paper-thin slab`);
+      outline.forEach((p, k) => {
+        const a = outline.at(k-1), b = outline[(k+1)%outline.length], turn = cross(a,p,b);
+        if (turn < 0) assert.ok(-turn/between(a,b) <= Math.min(.017, .12*diameter), `${at}: notch ${-turn/between(a,b)} in ${diameter}`);
+        const angle = Math.acos(((a[0]-p[0])*(b[0]-p[0])+(a[1]-p[1])*(b[1]-p[1]))/between(a,p)/between(b,p));
+        if (turn > 0) assert.ok(angle > .5, `${at}: razor tip of ${angle} rad`);
+      });
+    }
+    for (let i = 0; i < slabs.length; i++) for (let j = i+1; j < slabs.length; j++) {
+      assert.ok(!collide(slabs[i].outline, slabs[j].outline), `${at}: slabs ${i} and ${j} overlap before lifting`);
+    }
+    slabs.forEach(({ outline }, i) => edgesOf(outline).forEach(([a, b]) => {
+      seams++;
+      const near = (p, q) => between(p,q) < .016;
+      if (slabs.some((other, j) => j !== i && edgesOf(other.outline).some(([c, d]) => near(a,d) && near(b,c)))) shared++;
+    }));
+    assert.ok(shared/seams > .3, `${at}: only ${shared}/${seams} edges match a neighbour`);
+    const areas = slabs.map(({ outline }) => areaOf(outline));
+    assert.ok(Math.max(...areas)/Math.min(...areas) < 9, `${at}: size ratio ${Math.max(...areas)/Math.min(...areas)}`);
+    const byReach = slabs.map(({ outline }) => [Math.hypot(...outline.reduce((s, p) => [s[0]+p[0]/outline.length, s[1]+p[1]/outline.length], [0,0])), areaOf(outline)])
+      .sort((a, b) => a[0]-b[0]), third = Math.floor(byReach.length/3);
+    const mean = list => list.reduce((sum, [, area]) => sum+area, 0)/list.length;
+    assert.ok(mean(byReach.slice(0, third)) < mean(byReach.slice(-third)), `${at}: inner slabs are not smaller`);
+    effect.dispose();
+  }
+});
+
+test('destruction: every settled rock leaves the contact point visible from a low camera on any side', async () => {
+  const [, factory] = await load('destruction');
+  const m = new THREE.Matrix4(), point = new THREE.Vector3();
+  for (const quality of ['mobile', 'desktop']) for (let seed = 1; seed <= 100; seed++) {
+    const { scene, effect, cues } = make('destruction', factory, { quality, seed, maxActive: 1 });
+    const params = [{ duration: 6 }, { duration: 6, radius: 6.55, force: 1.42 }, { duration: 6, radius: 2, force: .4 }][seed%3];
+    cues[0].vfx.destruction = params;
+    effect.draw(cues, .25+3.45);
+    scene.updateMatrixWorld(true);
+    scene.traverseVisible(mesh => {
+      if (!mesh.isInstancedMesh) return;
+      const attr = mesh.geometry.attributes.position;
+      for (let i = 0; i < mesh.count; i++) {
+        mesh.getMatrixAt(i, m);
+        m.premultiply(mesh.matrixWorld);
+        // tan(20 degrees): the sight line to the contact point from a camera that low.
+        for (let j = 0; j < attr.count; j++) {
+          point.fromBufferAttribute(attr, j).applyMatrix4(m);
+          assert.ok(point.y <= .364*Math.hypot(point.x,point.z)+1e-5, `${quality} seed ${seed}: rock at ${point.toArray()} hides the contact point`);
+        }
+      }
+    });
+    effect.dispose();
+  }
+});

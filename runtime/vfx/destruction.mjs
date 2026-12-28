@@ -19,57 +19,144 @@ const output = `
   #include <colorspace_fragment>
 `;
 
-function groundGeometry(THREE, random, rays, rings) {
+// Convex Voronoi cell of site `index`; neighbouring cells meet on exactly the same fracture line.
+function fractureCell(sites, index) {
+  const [sx, sz] = sites[index];
+  let cell = [[-1,-1], [1,-1], [1,1], [-1,1]];
+  for (let other = 0; other < sites.length; other++) {
+    if (other === index) continue;
+    const nx = sites[other][0]-sx, nz = sites[other][1]-sz;
+    const limit = (sites[other][0]**2+sites[other][1]**2-sx*sx-sz*sz)/2;
+    const next = [];
+    for (let k = 0; k < cell.length; k++) {
+      const a = cell[k], b = cell[(k+1)%cell.length];
+      const da = a[0]*nx+a[1]*nz-limit, db = b[0]*nx+b[1]*nz-limit;
+      if (da <= 0) next.push(a);
+      if (da*db < 0) next.push([a[0]+(b[0]-a[0])*da/(da-db), a[1]+(b[1]-a[1])*da/(da-db)]);
+    }
+    cell = next;
+  }
+  return cell;
+}
+function areaOf(outline) {
+  return outline.reduce((sum, a, k) => {
+    const b = outline[(k+1)%outline.length];
+    return sum + (a[0]*b[1]-b[0]*a[1])/2;
+  }, 0);
+}
+
+// One disc broken by jittered rings of sites: cells widen away from the pit and share every edge.
+function fractureDisc(random, { rings, pit, rim, merge, edges: edgeBudget }) {
+  const sites = [], ringOf = [];
+  for (const [row, [count, radius, keep]] of [[5, pit*.5, 0], ...rings, [rings.at(-1)[0]+7, rim, 0]].entries()) {
+    const phase = random();
+    let skipped = true;
+    for (let i = 0; i < count; i++) {
+      const a = TAU*(i+phase+(random()-.5)*.52)/count, r = radius+(random()-.5)*(keep ? Math.min(.17*radius,.05) : .07*radius);
+      sites.push([Math.cos(a)*r, Math.sin(a)*r]);
+      const emit = keep > 0 && (skipped || random() < keep);
+      skipped = keep > 0 && !emit;
+      ringOf.push(emit ? row : 0);
+    }
+  }
+  // Weld near-coincident junctions once for all cells, so slivers vanish without opening the seams.
+  const joints = [];
+  const weld = p => {
+    let id = joints.findIndex(q => Math.hypot(p[0]-q[0],p[1]-q[1]) < merge);
+    if (id < 0) id = joints.push(p)-1;
+    return id;
+  };
+  const cells = [];
+  for (let i = 0; i < sites.length; i++) {
+    if (!ringOf[i]) continue;
+    const ids = fractureCell(sites, i).map(weld).filter((id, k, all) => id !== all[(k+1)%all.length]);
+    if (ids.length > 2) cells.push({ ids, row: ringOf[i] });
+  }
+  let used = cells.reduce((sum, { ids }) => sum+ids.length, 0);
+  const keyOf = (a, b) => `${Math.min(a,b)}:${Math.max(a,b)}`;
+  const seamKeys = ids => ids.map((id, k) => keyOf(id, ids[(k+1)%ids.length]));
+  // Over budget, the most isolated slab goes first: the rest still visibly belong to one broken disc.
+  while (used > edgeBudget) {
+    const uses = new Map();
+    for (const { ids } of cells) for (const key of seamKeys(ids)) uses.set(key, (uses.get(key) ?? 0)+1);
+    const contact = cells.map(({ ids }) => seamKeys(ids).filter(key => uses.get(key) > 1).length/ids.length);
+    used -= cells.splice(contact.indexOf(Math.min(...contact)), 1)[0].ids.length;
+  }
+  // A shallow break in a shared edge bulges one slab and chips its neighbour by the same amount.
+  const seams = new Map();
+  for (const { ids } of cells) ids.forEach((id, k) => {
+    const to = ids[(k+1)%ids.length], key = keyOf(id,to);
+    const seam = seams.get(key) ?? { a: joints[Math.min(id,to)], b: joints[Math.max(id,to)], cost: 0 };
+    seam.cost++;
+    seams.set(key, seam);
+  });
+  const length = ({ a, b }) => Math.hypot(b[0]-a[0], b[1]-a[1]);
+  for (const seam of [...seams.values()].sort((a, b) => b.cost-a.cost || length(b)-length(a))) {
+    const f = .3+random()*.4, bend = (random() < .5 ? -1 : 1)*(.035+random()*.036);
+    if (used+seam.cost > edgeBudget || length(seam) < .045) continue;
+    const { a, b } = seam, dx = b[0]-a[0], dz = b[1]-a[1];
+    seam.kink = [a[0]+dx*f-dz*bend, a[1]+dz*f+dx*bend];
+    used += seam.cost;
+  }
+  return cells.map(({ ids, row }) => {
+    const line = ids.flatMap((id, k) => {
+      const { kink } = seams.get(keyOf(id, ids[(k+1)%ids.length]));
+      return kink ? [joints[id], kink] : [joints[id]];
+    });
+    // Constant-width kerf: both sides of each seam retreat by the same distance.
+    const outline = line.map((p, k) => {
+      const a = line[(k+line.length-1)%line.length], b = line[(k+1)%line.length];
+      const la = Math.hypot(p[0]-a[0],p[1]-a[1]), lb = Math.hypot(b[0]-p[0],b[1]-p[1]);
+      const nx = -(p[1]-a[1])/la, nz = (p[0]-a[0])/la, mx = -(b[1]-p[1])/lb, mz = (b[0]-p[0])/lb;
+      const miter = .0021/Math.max(.35, 1+nx*mx+nz*mz);
+      return [p[0]+(nx+mx)*miter, p[1]+(nz+mz)*miter];
+    });
+    return { outline, row };
+  });
+}
+
+const slabTop = .0042;
+function groundGeometry(THREE, random, { cracks, segments, forks, floor, slabs, limit }) {
   const xyz = [], surface = [], pivots = [], fixed = [0,0,0,0];
   const push = (p, kind, param, l, shade, pivot = fixed) => {
     xyz.push(...p); surface.push(kind, param, l, shade); pivots.push(...pivot);
   };
-  const azimuth = Array.from({ length: rays }, (_, i) => TAU*(i+(random()-.5)*.66)/rays);
-  const contours = [.18, .40, .59].map((radius, row) => azimuth.map(a => {
-    const r = radius*(.68+random()*.58), bend = a + (random()-.5)*.53/Math.sqrt(row+1);
-    return [Math.cos(bend)*r, 0, Math.sin(bend)*r];
-  }));
-  // A dark floor under the raised rim. The caller's floor remains intact.
-  for (let i = 0; i < rays; i++) {
-    const a = contours[2][i], b = contours[2][(i+1)%rays];
+  // The shader sinks a parallax-correct pit and a gravel bed into this flat disc.
+  for (let i = 0; i < floor; i++) {
+    const a = TAU*i/floor, b = TAU*(i+1)/floor;
     push([0,.0011,0], 0, 0, 0, 0);
-    push([b[0],.0011,b[2]], 0, 1, 0, 0);
-    push([a[0],.0011,a[2]], 0, 1, 0, 0);
+    push([Math.cos(b)*.66,.0011,Math.sin(b)*.66], 0, 0, 0, 0);
+    push([Math.cos(a)*.66,.0011,Math.sin(a)*.66], 0, 0, 0, 0);
   }
-  for (let row = 0; row < rings; row++) {
-    for (let i = 0; i < rays; i++) {
-      if (rings === 1 ? i%4 === 3 : row === 1 && i%2 === 0) continue;
-      const j = (i+1)%rays, inside = contours[row], outside = contours[row+1];
-      const rim = [inside[i], outside[i], outside[j], inside[j]];
-      const cx = rim.reduce((sum,p) => sum+p[0], 0)*.25, cz = rim.reduce((sum,p) => sum+p[2], 0)*.25;
-      const trim = .66+random()*.30, thickness = .011+random()*.057;
-      const pivot = [cx, cz, .33+random()*.83, (random()-.46)*(row ? 1.1 : 1.8)];
-      const distance = Math.hypot(cx,cz), shade = random();
-      const top = rim.map(([x,,z]) => [cx+(x-cx)*trim, .005+random()*.021, cz+(z-cz)*trim]);
-      // Break two edges at dissimilar positions, not a bevel around a rectangular outline.
-      for (const k of [3, 1]) {
-        const a = top[k], b = top[(k+1)%4], f = .22+random()*.54;
-        const x = a[0]+(b[0]-a[0])*f, z = a[2]+(b[2]-a[2])*f;
-        const nick = k === 1 ? -.64+random()*.44 : (random()-.40)*.91;
-        top.splice(k+1, 0, [x+(x-cx)*nick, .004+random()*.041, z+(z-cz)*nick]);
-      }
-      const bottom = top.map(([x,,z]) => [cx+(x-cx)*(.52+random()*.47), -.005-thickness*(.32+random()*.68),
-        cz+(z-cz)*(.53+random()*.43)]);
-      const crest = [cx+(top[1][0]-cx)*.31, .020+random()*.039, cz+(top[1][2]-cz)*.34];
-      for (let k = 0; k < top.length; k++) {
-        const n = (k+1)%top.length;
-        const put = (p, face) => push(p, 1, distance, face, shade, pivot);
-        put(crest,1); put(top[n],.73); put(top[k],.73);
-        put(top[k],.26); put(top[n],.36); put(bottom[k],-.85);
-        put(top[n],.36); put(bottom[n],-.60); put(bottom[k],-.85);
-      }
+  const crackCost = cracks*(4+(segments-1)*2)+forks*4;
+  const field = fractureDisc(random, { ...slabs, edges: Math.floor((limit-floor-crackCost)/3) });
+  for (const { outline, row } of field) {
+    const n = outline.length, rank = row/slabs.rings.length, shade = random();
+    const cx = outline.reduce((sum,p) => sum+p[0], 0)/n, cz = outline.reduce((sum,p) => sum+p[1], 0)/n;
+    // Lip slabs stay low around the pit, the next ring forms the raised rim, the outside settles unevenly.
+    const [low, high] = row === 1 ? [.16,.42] : rank < 1 ? [.40,.92] : [.12,.74];
+    const pivot = [cx, cz, low+random()*(high-low), row === 1 ? .12+random()*.32 : .14+random()**1.3*.62];
+    const thickness = .034+Math.sqrt(areaOf(outline))*(.13+random()*.16);
+    const top = outline.map(([x,z]) => [x, slabTop, z]);
+    const bottom = outline.map(([x,z]) => {
+      const inset = .80+random()*.17;
+      return [cx+(x-cx)*inset, slabTop-thickness*(1+random()*.32), cz+(z-cz)*inset];
+    });
+    for (let k = 0; k < n; k++) {
+      const j = (k+1)%n, a = top[k], b = top[j];
+      const apothem = Math.abs((b[0]-a[0])*(cz-a[2])-(b[2]-a[2])*(cx-a[0]))/Math.hypot(b[0]-a[0],b[2]-a[2]);
+      // Signed distance to one line through the slab: a single hairline that never closes into a ring.
+      const put = (p, kind, param) => push(p, kind, param, (p[0]-cx)*Math.cos(shade*19)+(p[2]-cz)*Math.sin(shade*19)+(shade-.5)*.05, shade, pivot);
+      put([cx,slabTop,cz],1,apothem); put(b,1,0); put(a,1,0);
+      put(a,2,0); put(b,2,0); put(bottom[k],2,1);
+      put(b,2,0); put(bottom[j],2,1); put(bottom[k],2,1);
     }
   }
-  function crack(x, z, start, angle, reach, width, segments, trench, forks) {
+  function crack(x, z, start, angle, reach, width, segments, trench, fork) {
     let l = start, section;
     for (let i = 0; i < segments; i++) {
       const len = (reach/segments)*(.45+random()*1.05);
-      angle += (random()-.51)*(i%2 === 0 ? 1.37 : .89);
+      angle += (random()-.51)*(i%2 === 0 ? 1.1 : .89);
       const dx = Math.cos(angle), dz = Math.sin(angle);
       const xx = x + dx*len, zz = z + dz*len;
       const taper = (1-(i+1)/segments)**.76;
@@ -83,25 +170,29 @@ function groundGeometry(THREE, random, rays, rings) {
       if (i < trench) {
         for (let side = 0; side < 2; side++) {
           const j = side+1, s = side-1;
-          push(a[side],2,l,s,slag); push(a[j],2,l,s+1,slag); push(b[side],2,l+len,s,slag);
-          push(a[j],2,l,s+1,slag); push(b[j],2,l+len,s+1,slag); push(b[side],2,l+len,s,slag);
+          push(a[side],3,l,s,slag); push(a[j],3,l,s+1,slag); push(b[side],3,l+len,s,slag);
+          push(a[j],3,l,s+1,slag); push(b[j],3,l+len,s+1,slag); push(b[side],3,l+len,s,slag);
         }
       } else {
         const end = l+len;
-        push(a[0],2,l,-1,slag); push(a[2],2,l,1,slag); push(b[0],2,end,-1,slag);
-        push(a[2],2,l,1,slag); push(b[2],2,end,1,slag); push(b[0],2,end,-1,slag);
+        push(a[0],3,l,-1,slag); push(a[2],3,l,1,slag); push(b[0],3,end,-1,slag);
+        push(a[2],3,l,1,slag); push(b[2],3,end,1,slag); push(b[0],3,end,-1,slag);
       }
-      if (forks && (i === 1 || (forks > 1 && i === 4))) {
+      if (fork && i === 1) {
         const turn = (random() < .5 ? -1 : 1)*(.53+random()*1.03);
-        crack(xx,zz,l+len,angle+turn,reach*(.16+random()*.32),width*(.19+taper*.36), 2, 0, 0);
+        crack(xx,zz,l+len,angle+turn,reach*(.20+random()*.32),width*(.19+taper*.36), 2, 0, false);
       }
       section = b; l += len; x = xx; z = zz;
     }
   }
-  for (let i = 0; i < rays; i++) {
-    const a = azimuth[i], reach = (.66+random()*.53)*(i%4 === 0 ? 1.12 : .91);
-    crack(Math.cos(a)*.038, Math.sin(a)*.038, .02, a, reach, .008+random()*.014,
-      rings === 1 ? 5 : 7, rings === 1 ? 1 : 2, i%2 === 0 ? rings : 0);
+  // Long cracks continue the slab seams from the outer corners of the broken field.
+  const corners = field.flatMap(({ outline }) => outline);
+  for (let i = 0; i < cracks; i++) {
+    const a = TAU*(i+(random()-.5)*.6)/cracks, reachAlong = p => p[0]*Math.cos(a)+p[1]*Math.sin(a);
+    const from = corners.reduce((best, p) => reachAlong(p) > reachAlong(best) ? p : best);
+    const r = Math.hypot(...from), heading = Math.atan2(from[1], from[0]);
+    crack(from[0]*.93, from[1]*.93, r*.93, heading, (.36+random()*.34)*(i%3 === 0 ? 1.25 : 1), (floor < 8 ? .013 : .010)+random()*.012,
+      segments, 1, i < forks);
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(xyz, 3));
@@ -114,64 +205,140 @@ const groundVertex = `
   attribute vec4 aSurface, aPivot;
   uniform float clock, radius, lift;
   varying vec4 vSurface;
-  varying vec3 vPos;
-  varying vec2 vGrain;
+  varying vec3 vPos, vRest, vRay;
   void main() {
     vec3 p = position;
-    if (aSurface.x > .5 && aSurface.x < 1.5) {
-      float t = max(0., clock-aSurface.y*.21);
+    if (aSurface.x > .5 && aSurface.x < 2.5) {
+      float t = max(0., clock-length(aPivot.xy)*.21);
       float kick = (1.-exp(-t*44.)) * (.74 + .43*exp(-t*7.4));
-      vec2 d = aPivot.xy, axis = normalize(d+vec2(.00001));
-      vec2 offset = p.xz-d;
-      float inward = -dot(offset,axis)*3.55;
-      float shear = dot(offset,vec2(axis.y,-axis.x))*aPivot.w*4.2;
-      p.y = .0017+p.y*kick + (aPivot.z*.72+inward*.92+shear)*kick*lift/radius;
-      p.xz += axis * kick * lift/radius * (aPivot.z-.18)*.39;
+      float power = lift/radius;
+      vec2 axis = normalize(aPivot.xy+vec2(.00001)), side = vec2(-axis.y,axis.x);
+      // Rigid tilt about the slab's own center, then an unequal roll. The inner edge rises.
+      float tilt = aPivot.w*kick*min(1.25,power*8.), roll = (aSurface.w-.5)*(.12+tilt)*kick*1.2;
+      vec3 q = p-vec3(aPivot.x,${slabTop},aPivot.y);
+      float u = dot(q.xz,axis), w = dot(q.xz,side), h = q.y;
+      float y = h*cos(tilt)-u*sin(tilt);
+      u = u*cos(tilt)+h*sin(tilt);
+      p.xz = aPivot.xy+axis*u+side*(w*cos(roll)-y*sin(roll));
+      p.y = ${slabTop}+y*cos(roll)+w*sin(roll)+aPivot.z*kick*power;
+      p.xz += axis*kick*power*(.16+.38*aPivot.z);
+      // Whole slabs break loose as the front reaches them, so its edge is jagged rather than a circle.
+      if (clock < length(aPivot.xy)*.21) p = vec3(aPivot.x,0.,aPivot.y);
     }
     vPos = (modelMatrix * vec4(p, 1.)).xyz;
     vSurface = aSurface;
-    vGrain = position.xz;
+    vRest = position;
+    mat4 toModel = inverse(modelMatrix);
+    vRay = isOrthographic ? -(toModel*vec4(viewMatrix[0].z,viewMatrix[1].z,viewMatrix[2].z,0.)).xyz
+      : position-(toModel*vec4(cameraPosition,1.)).xyz;
     gl_Position = projectionMatrix * viewMatrix * vec4(vPos,1.);
   }
 `;
 const groundFragment = `
-  uniform float clock, fade, heat, force;
+  uniform float clock, fade, heat, force, pit, rim;
   uniform vec3 stone, glow;
   varying vec4 vSurface;
-  varying vec3 vPos;
-  varying vec2 vGrain;
+  varying vec3 vPos, vRest, vRay;
   float grain(vec2 p) {
     vec2 q = fract(p*vec2(.1031,.1379));
     q += dot(q,q.yx+19.19);
     return fract(q.x*q.y*43.4);
   }
+  float mottle(vec2 p) {
+    vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f);
+    return mix(mix(grain(i),grain(i+vec2(1,0)),f.x),mix(grain(i+vec2(0,1)),grain(i+vec2(1,1)),f.x),f.y);
+  }
+  // Broken stones: offset to the nearest center, gap to the next stone, stone id.
+  vec4 rubble(vec2 p) {
+    vec2 cell = floor(p), f = fract(p), near = vec2(0.);
+    float first = 9., second = 9., id = 0.;
+    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+      vec2 o = vec2(float(x),float(y)), k = cell+o;
+      vec2 d = o+.12+.76*vec2(grain(k+3.7),grain(k*1.3+41.9))-f;
+      float m = dot(d,d);
+      if (m < first) { second = first; first = m; near = d; id = grain(k*1.7+11.3); }
+      else second = min(second,m);
+    }
+    return vec4(near,sqrt(second)-sqrt(first),id);
+  }
   void main() {
     float kind = vSurface.x, r = vSurface.y, alpha;
+    vec2 p = vRest.xz;
     vec3 c;
     if (kind < .5) {
-      alpha = (1.-smoothstep(.54,1.,r)) * smoothstep(0.,.05,clock) * .95;
-      float scar = grain(floor(vGrain*164.)), strata = grain(floor(vGrain*37.));
-      c = stone*(.018 + scar*.032 + strata*.048 + .24*r*r) + glow*heat*exp(-r*r*18.)*.15;
-    } else if (kind < 1.5) {
-      float age = clock-vSurface.y*.21;
-      if (age < 0.) discard;
-      vec3 n = normalize(cross(dFdx(vPos),dFdy(vPos)));
-      float ridge = smoothstep(-.60,.86,vSurface.z);
-      float chip = grain(floor(vec2(vGrain.x+vPos.y*.07,vGrain.y)*232.));
-      vec2 bands = vec2(vGrain.x*.83+vGrain.y*.61,vGrain.y*.90-vGrain.x*.17);
-      float strata = grain(floor(bands*vec2(24.,99.)+vPos.y*vec2(4.9,6.2)));
+      r = length(p);
+      vec3 ray = normalize(vRay), n = vec3(0.,1.,0.);
+      float deep = 0.;
+      if (r < pit) {
+        // Follow the eye ray through the ground plane to a paraboloid floor below it.
+        float bend = .60/pit;
+        float A = bend*dot(ray.xz,ray.xz), B = 2.*bend*dot(p,ray.xz)-ray.y, C = bend*(r*r-pit*pit);
+        p += ray.xz*(-2.*C/(B+sqrt(B*B-4.*A*C)));
+        deep = clamp(1.-dot(p,p)/(pit*pit),0.,1.);
+        n = normalize(vec3(-2.*bend*p.x,1.,-2.*bend*p.y));
+      }
+      float dirt = mottle(p*64.)*.6+mottle(p*190.)*.4, body = 0., tone = 0.;
+      // Bent cells: gravel with crooked sides instead of tiles.
+      vec2 warp = p+(vec2(mottle(p*83.+3.),mottle(p*83.+57.))-.5)*.019;
+      vec3 bed = n;
+      #ifdef FINE_GRAVEL
+        vec4 fines = rubble(warp*66.+31.7);
+        body = smoothstep(.06,.30,fines.z)*step(.42,fines.w);
+        tone = body*(.08+.75*fract(fines.w*9.1));
+        n = normalize(mix(n,n+vec3(-fines.x,0.,-fines.y)*1.3,body));
+      #endif
+      // Sparse larger stones lie over the fines, and collect on the pit floor.
+      vec4 rock = rubble(warp*(r < pit ? 23. : 27.)+7.3);
+      float large = smoothstep(.08,.24,rock.z)*step(mix(.66,.22,smoothstep(.45,.8,deep)),rock.w);
+      vec2 facet = rock.xy*1.4+(vec2(fract(rock.w*13.1),fract(rock.w*7.7))-.5)*1.3;
+      n = normalize(mix(n,bed+vec3(-facet.x,0.,-facet.y),large));
+      tone = mix(tone,.38+.85*fract(rock.w*5.3),large);
+      body = max(body,large);
       float light = max(0.,dot(n,${up}));
-      float pit = .57+.43*smoothstep(.08,.36,length(vGrain));
-      c = stone*(.12+light*.73)*(.53+.48*ridge+.42*chip+.29*strata+.28*vSurface.w)
-        * (.66+.34*ridge)*pit;
-      c += glow*heat*(1.-ridge)*(.09+.17*force)*exp(-length(vGrain)*3.);
-      alpha = smoothstep(0.,.044,age);
+      // The upper pit wall is torn rock with ledges, not loose stones.
+      float wall = smoothstep(0.,.06,deep)*(1.-smoothstep(.5,.74,deep));
+      float ledge = mottle(p*38.+deep*vec2(9.,14.))*.5+mottle(p*120.+deep*31.)*.5;
+      tone = mix(tone,ledge*1.25,wall);
+      c = stone*(.08+.86*light)*(.10+tone)*(.55+.75*dirt);
+      c *= mix(.86,.21,smoothstep(0.,.62,deep));
+      c += glow*heat*(1.-body)*(.08+.26*force)*exp(-dot(p,p)*16.)*dirt;
+      // Outside the broken field only separate stones remain; the ground between them stays the caller's.
+      float scatter = smoothstep(rim-.24,rim-.10,r);
+      body *= mix(1.,smoothstep(.42,.60,mottle(p*11.+5.)),scatter);
+      alpha = (1.-smoothstep(rim-.14,rim+.06,r+(rock.w-.5)*.20))*mix(1.,body,scatter);
+      alpha *= smoothstep(0.,.05,clock-r*.12);
+    } else if (kind < 2.5) {
+      vec3 dx = dFdx(vPos), dy = dFdy(vPos), n = normalize(cross(dx,dy));
+      float soft = mottle(p*31.+vSurface.w*17.), grit = grain(floor(p*410.)), fine = mottle(p*115.)*.6+mottle(p*270.)*.4;
+      if (kind < 1.5) {
+        // Worn original surface with irregular chipped arrises; r is the exact distance to the edge.
+        float chip = 1.-smoothstep(.35,1.,r/(.004+.036*soft*fine));
+        vec3 gx = cross(dy,n), gy = cross(n,dx);
+        vec3 away = -(gx*dFdx(r)+gy*dFdy(r))*sign(dot(dx,gx));
+        n = normalize(n+normalize(away+vec3(.00001))*chip*1.2+(vec3(fine,.5,mottle(p*150.+5.))-.5)*.5);
+        float light = max(0.,dot(n,${up}));
+        float hairline = 1.-smoothstep(.0004,.0022,abs(vSurface.z+(mottle(p*27.)-.5)*.034+(fine-.5)*.006));
+        c = stone*(.15+.80*light)*(.36+.40*vSurface.w+.30*soft+.62*fine+.18*grit);
+        c *= (1.-.55*hairline*smoothstep(.3,.6,mottle(p*13.+vSurface.w*50.)))*(1.+chip*.24);
+      } else {
+        // Fresh fracture: layered, darker toward the underside, still glowing where it left the bed.
+        vec3 face = cross(dFdx(vRest),dFdy(vRest));
+        float along = dot(p,normalize(vec2(-face.z,face.x)+vec2(.0000001)));
+        float strata = mottle(vec2(along*41.,vRest.y*230.+vSurface.w*31.));
+        float bite = mottle(vec2(along*150.,vRest.y*140.))*.6+mottle(vec2(along*390.,vRest.y*360.))*.4;
+        n = normalize(n+(vec3(strata,bite,mottle(vec2(along*88.,vRest.y*71.)+9.))-.5)*1.1);
+        float light = max(0.,dot(n,${up}));
+        c = stone*(.22+.72*light)*(.24+.40*strata+.78*bite+.16*grit)*(1.-.50*smoothstep(.2,1.,r));
+        c += glow*heat*smoothstep(.1,1.,r)*(.10+.20*force)*exp(-length(p)*2.6)*(.4+bite);
+      }
+      if (!gl_FrontFacing) c = stone*.018;
+      alpha = 1.;
     } else {
       float front = clock - r*.18;
       if (front < 0.) discard;
-      float chipped = grain(floor(vGrain*196.));
+      float chipped = grain(floor(p*196.));
       float side = abs(vSurface.z + .12*(chipped-.5)), vein = exp(-side*side*38.);
-      float grit = grain(floor(vGrain*435.));
+      float grit = grain(floor(p*435.));
       float ember = (.22+.68*vSurface.w*vSurface.w+.22*grit) * exp(-front*3.7) * (1.-smoothstep(.62,1.16,r));
       c = stone*(.052+.12*side+.12*grit*side) + glow*(.35+force*.62)*heat*vein*ember;
       alpha = (1.-smoothstep(.68,1.,side)) * (1.-smoothstep(.90,1.42,r)) * smoothstep(0.,.019,front);
@@ -279,16 +446,22 @@ function retreat(progress) {
   return 1-s*s*(3-2*s);
 }
 
+// Slab rings are [sites, radius, chance of keeping a site]; radii are fractions of the effect radius.
+const tiers = {
+  mobile: { cap: 24, sides: 4, damage: { limit: 232, floor: 6, cracks: 5, segments: 4, forks: 2,
+    slabs: { pit: .15, rim: .48, merge: .030, rings: [[8,.205,.80], [10,.340,.76]] } } },
+  desktop: { cap: 70, sides: 5, damage: { limit: 612, floor: 8, cracks: 10, segments: 5, forks: 5,
+    slabs: { pit: .16, rim: .55, merge: .020, rings: [[11,.212,.80], [12,.312,.82], [13,.435,.70]] } } },
+  cinematic: { cap: 140, sides: 6, damage: { limit: 867, floor: 10, cracks: 14, segments: 5, forks: 7,
+    slabs: { pit: .16, rim: .58, merge: .016, rings: [[12,.208,.84], [14,.292,.86], [15,.388,.82], [16,.495,.68]] } } },
+};
+
 export function createDestruction(THREE, parent, { quality = 'desktop', seed = 1, maxActive = 4 } = {}) {
   const limit = qualityOf(quality);
   if (!Number.isInteger(maxActive) || maxActive < 1 || maxActive > 8) throw new RangeError('maxActive must be in [1, 8]');
-  const { cap, rays, rings, sides } = {
-    mobile: { cap: 24, rays: 8, rings: 1, sides: 4 },
-    desktop: { cap: 70, rays: 12, rings: 2, sides: 5 },
-    cinematic: { cap: 140, rays: 17, rings: 2, sides: 6 },
-  }[quality];
+  const { cap, sides, damage } = tiers[quality];
   const random = createRandom(seed ^ 0x4fdc913b);
-  const ground = groundGeometry(THREE, random, rays, rings);
+  const ground = groundGeometry(THREE, random, damage);
   const variants = Array.from({ length: 3 }, (_, i) => rockGeometry(THREE, random, sides, i));
   const trailCap = { mobile: 20, desktop: 62, cinematic: 118 }[quality];
   const trailQuad = new THREE.Float32BufferAttribute([-1,-1,0, 1,-1,0, -1,1,0, 1,1,0], 3);
@@ -296,8 +469,9 @@ export function createDestruction(THREE, parent, { quality = 'desktop', seed = 1
     const root = new THREE.Group();
     const uniforms = { stone: { value: new THREE.Color() }, glow: { value: new THREE.Color() },
       fade: { value: 0 }, debrisFade: { value: 0 }, heat: { value: 0 }, clock: { value: 0 },
-      force: { value: 1 }, radius: { value: 1 }, lift: { value: 0 } };
-    const plateMat = new THREE.ShaderMaterial({ uniforms, vertexShader: groundVertex, fragmentShader: groundFragment,
+      force: { value: 1 }, radius: { value: 1 }, lift: { value: 0 },
+      pit: { value: damage.slabs.pit }, rim: { value: damage.slabs.rim } };
+    const plateMat = new THREE.ShaderMaterial({ uniforms, defines: quality === 'mobile' ? {} : { FINE_GRAVEL: 1 }, vertexShader: groundVertex, fragmentShader: groundFragment,
       transparent: true, depthWrite: true, side: THREE.DoubleSide, forceSinglePass: true });
     const plates = new THREE.Mesh(ground, plateMat);
     plates.frustumCulled = false;
@@ -405,12 +579,15 @@ export function createDestruction(THREE, parent, { quality = 'desktop', seed = 1
           const velocity = energy*Math.sqrt(radius/5.6) * (hero ? 10.8+data[j+4]*3.5 : trapped ? 2.1+2.4*data[j+4]
             : (3.7+data[j+4]*8.3)/(1+.72*mass));
           const stop = 2*velocity/gravity*(1+bounce+bounce*bounce);
-          const angle = hero ? 1.07+i/7*TAU/3 + (data[j]-.5)*.47 : TAU*data[j];
+          const angle = hero ? 2.12+i/7*TAU/3 + (data[j]-.5)*.47 : TAU*data[j];
           const dx = Math.cos(angle), dz = Math.sin(angle);
           const flight = flightAt(t,velocity,bounce);
           const roll = Math.min(t,stop), drag = hero ? 1.85 : 2.63+data[j+1];
           const start = radius*(trapped ? .16+.16*data[j+5] : .025+.31*data[j+5]**1.6);
-          const reach = radius*(trapped ? .068+.19*data[j+8] : .45+data[j+8]*(hero ? .83 : 1.07))*energy;
+          const thrown = radius*(trapped ? .068+.19*data[j+8] : .45+data[j+8]*(hero ? .83 : 1.07))*energy;
+          // Anything big enough to hide the contact point comes to rest far enough out to be seen past.
+          const clearance = hero || medium ? .2*radius+5*size : 0;
+          const reach = Math.max(thrown, (clearance-start)/-Math.expm1(-stop*drag));
           const travel = start - reach*Math.expm1(-roll*drag);
           axis.set(data[j+6]-.5,.22+data[j+7],data[j+8]-.5).normalize();
           rotation.setFromAxisAngle(axis, data[j+7]*TAU + roll*(4+data[j+6]*20)/(1+.43*mass)*(1-.35*roll/stop));
