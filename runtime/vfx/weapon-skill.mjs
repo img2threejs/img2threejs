@@ -6,12 +6,31 @@ const TIERS = ['mobile', 'desktop', 'cinematic'];
 const SLOW_FRAME = 0.025;
 const FAST_FRAME = 0.019;
 const SLOW_SAMPLES = 4;
+// A frame callback carries the time its frame began, which can precede the click that started playback.
+const LATE_FRAME = 1;
 // Admit legible contact, motion and consequence before the supporting layers.
 const PRIORITY = ['lightning', 'destruction', 'weapon-trail', 'shockwave', 'spirit',
   'fire', 'energy', 'particles', 'smoke', 'atmosphere', 'camera-fx'];
 
 function checkTime(value) {
   if (!Number.isFinite(value) || value < 0) throw new RangeError('Expected a finite, nonnegative time in seconds');
+}
+
+function readPreset(preset) {
+  if (typeof preset === 'string') {
+    if (!Object.hasOwn(PRESETS, preset)) throw new RangeError(`Unknown weapon VFX preset: ${preset}`);
+    return PRESETS[preset];
+  }
+  if (!(Number.isFinite(preset?.duration) && preset.duration > 0)) throw new RangeError('A custom preset needs a positive duration in seconds');
+  if (!Array.isArray(preset.cues)) throw new TypeError('A custom preset needs an array of cues');
+  const ids = new Set();
+  for (const { id, at, hitStop = 0, vfx } of preset.cues) {
+    if (typeof id !== 'string' || !id || ids.has(id)) throw new RangeError(`Preset cue ids must be unique, nonempty strings: ${id}`);
+    ids.add(id);
+    if (![at, hitStop].every(x => Number.isFinite(x) && x >= 0) || at > preset.duration) throw new RangeError(`Preset cue ${id} has an invalid at or hitStop`);
+    if (!vfx || typeof vfx !== 'object') throw new TypeError(`Preset cue ${id} needs a vfx object`);
+  }
+  return preset;
 }
 
 function effectParams(meta, params, intensity) {
@@ -32,6 +51,7 @@ function compile(preset, { modules, metadata, weapon, anchors, effects, intensit
   const cueIds = new Set(preset.cues.map(cue => cue.id));
   const effectIds = new Set(preset.cues.flatMap(cue => Object.keys(cue.vfx)));
   for (const [id, override] of Object.entries(effects)) {
+    if (override !== false && (!override || typeof override !== 'object')) throw new TypeError(`Override ${id} must be an object or false`);
     if (cueIds.has(id)) {
       const cue = preset.cues.find(cue => cue.id === id);
       for (const name of Object.keys(override)) {
@@ -43,7 +63,7 @@ function compile(preset, { modules, metadata, weapon, anchors, effects, intensit
   const cues = preset.cues.map(({ id, at, anchor, vfx, hitStop }) => {
     const params = {};
     for (const [name, defaults] of Object.entries(vfx)) {
-      const global = effects[name], local = effects[id]?.[name];
+      const global = effects[name], local = effects[id] === false ? false : effects[id]?.[name];
       if (global === false || local === false || (name === 'sound' && !audio) || (name === 'camera-fx' && !camera)
         || (name === 'spirit' && metadata && !spiritModel)) continue;
       const create = Object.hasOwn(modules, name) ? modules[name] : undefined;
@@ -112,12 +132,11 @@ export function createWeaponSkill(THREE, {
   effects = {}, audio, quality = 'desktop', qualityHint = 'desktop', seed = 1, modules = {},
   metadata, spiritModel, reducedMotion = false, depthTexture,
 } = {}) {
-  if (!Object.hasOwn(PRESETS, preset)) throw new RangeError(`Unknown weapon VFX preset: ${preset}`);
   if (!Number.isFinite(intensity) || intensity < 0) throw new RangeError('Intensity must be finite and nonnegative');
   const adaptive = quality === 'adaptive';
   let tier = adaptive ? qualityHint : quality;
   let budget = qualityOf(tier);
-  const { cues, duration, factories } = compile(PRESETS[preset], {
+  const { cues, duration, factories } = compile(readPreset(preset), {
     modules, metadata, weapon, anchors, effects, intensity, audio, camera, spiritModel,
   });
   const timing = hitStops(cues);
@@ -128,7 +147,7 @@ export function createWeaponSkill(THREE, {
       for (const id of PRIORITY) {
         const create = factories.get(id);
         if (!create) continue;
-        instances.push(create(THREE, parent, { quality, seed, weapon, camera, model: spiritModel, reducedMotion, depthTexture }));
+        instances.push(create(THREE, parent, { quality, seed, weapon, camera, model: spiritModel, reducedMotion, depthTexture, cues }));
       }
       return instances;
     } catch (error) {
@@ -194,8 +213,8 @@ export function createWeaponSkill(THREE, {
 
   function updatePosition(now) {
     checkTime(now);
-    if (now < lastNow) throw new RangeError('Advance and pause require a monotonic timestamp; use seek for discontinuities');
-    lastNow = now;
+    if (now < lastNow - LATE_FRAME) throw new RangeError('Advance and pause require a monotonic timestamp; use seek for discontinuities');
+    lastNow = now = Math.max(now, lastNow);
     hostPosition = baseHost + (now - baseNow);
     const tolerance = 2 * Number.EPSILON * Math.max(1, now, hostPosition);
     const position = timing.toAction(hostPosition, tolerance);
@@ -205,14 +224,13 @@ export function createWeaponSkill(THREE, {
   function adapt(frameSeconds) {
     if (!adaptive || tier === 'mobile' || frameSeconds === undefined) return;
     if (frameSeconds >= SLOW_FRAME) slow++;
-    else if (frameSeconds <= FAST_FRAME) slow = Math.max(0, slow - 2);
+    else slow = Math.max(0, slow - (frameSeconds <= FAST_FRAME ? 2 : .25));
     if (slow < SLOW_SAMPLES) return;
     const nextTier = TIERS[TIERS.indexOf(tier) - 1];
+    // Clear first: a new spirit must find the caller's own materials, not the old tier's ghost.
+    for (const instance of visuals) instance.clear();
     const next = createVisuals(nextTier);
-    for (const instance of visuals) {
-      instance.clear();
-      instance.dispose();
-    }
+    for (const instance of visuals) instance.dispose();
     visuals = next;
     tier = nextTier;
     budget = qualityOf(tier);
@@ -226,7 +244,14 @@ export function createWeaponSkill(THREE, {
       if (position > duration) throw new RangeError('Sample target must be in [0, duration]');
       return timing.toHost(position);
     },
-    unlockSound() { return sound?.unlock?.() ?? Promise.resolve(false); },
+    async unlockSound() {
+      const ready = await sound?.unlock?.() ?? false;
+      // Mixes are built in the background, so neither the click nor the contact frame waits for synthesis.
+      if (ready) void sound.prepare?.(cues.flatMap(cue => cue.sound?.preset ?? []));
+      return ready;
+    },
+    // Call after rendering: takes the kick off the camera before controls or other code read it.
+    restoreCamera() { for (const instance of visuals) instance.restore?.(); },
     setMuted(value) { sound?.setMuted?.(value); },
     play(now) {
       if (clock.state === 'playing' || clock.state === 'disposed') return;

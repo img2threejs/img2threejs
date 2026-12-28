@@ -72,3 +72,16 @@ export function activeUses(meta, cues, position, maxActive) {
   }
   return live.length > maxActive ? live.slice(-maxActive) : live;
 }
+
+// Uniform world scale of an updated object: view-space sizes, light reach and camera kicks follow the parent.
+export function worldScale(object) {
+  const e = object.matrixWorld.elements;
+  return Math.hypot(e[0], e[1], e[2]);
+}
+
+// An effect light stays in the scene at zero intensity while idle. Toggling `visible` would change the
+// scene's light count, and Three.js would then rebuild every lit material the host owns.
+export function restLight(light) {
+  light.intensity = light.distance = 0;
+  light.position.set(0, 0, 0);
+}

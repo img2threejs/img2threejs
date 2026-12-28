@@ -688,6 +688,9 @@ export function mountWeaponUltimate(T, host, { autoFrame = true, initialQuality 
   listen(quality, 'change', () => configure(preset, true));
   listen(reduce, 'change', () => configure(preset, true));
   listen(motion, 'change', () => { reduce.checked = motion.matches; configure(preset, true); });
+  function showSound(on) {
+    mute.disabled = !on; enableSound.disabled = on; enableSound.textContent = on ? 'Sound enabled' : 'Enable sound';
+  }
   listen(enableSound, 'click', async () => {
     try {
       if (!audioContext) {
@@ -695,15 +698,14 @@ export function mountWeaponUltimate(T, host, { autoFrame = true, initialQuality 
         if (!Audio) throw new Error('Web Audio unavailable');
         audioContext = new Audio();
         listen(audioContext, 'statechange', () => {
-          if (audioContext.state === 'running') return;
-          audioReady = false;
-          mute.disabled = true; enableSound.disabled = false; enableSound.textContent = 'Enable sound';
+          // After an interruption the skill resumes by itself; the button follows it.
+          if (audioReady) showSound(audioContext.state === 'running');
         });
         configure(preset, true);
       }
       if (!await skill.unlockSound() || disposed) return;
       audioReady = true;
-      mute.disabled = false; enableSound.disabled = true; enableSound.textContent = 'Sound enabled'; status.hidden = true;
+      showSound(true); status.hidden = true;
     } catch {
       status.textContent = 'Could not enable sound. Try again or continue silently.'; status.hidden = false;
     }
@@ -714,6 +716,7 @@ export function mountWeaponUltimate(T, host, { autoFrame = true, initialQuality 
   });
   listen(deck.querySelector('.ultimate-reset'), 'click', () => { azimuth = az0; elevation = el0; distance = HOME_DISTANCE; refresh(); });
   const canvas = renderer.domElement;
+  listen(canvas, 'webglcontextrestored', () => { needsDraw = true; });
   listen(canvas, 'pointerdown', event => {
     if (!event.isPrimary || event.button !== 0) return;
     drag = [event.pointerId, event.clientX, event.clientY]; canvas.setPointerCapture(event.pointerId);

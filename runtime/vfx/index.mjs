@@ -36,7 +36,7 @@ export const WEAPON_VFX_MODULES = Object.freeze({
   lightning: createLightning, fire: createFire, smoke: createSmoke, 'weapon-trail': createWeaponTrail,
   shockwave: createShockwave, destruction: createDestruction, energy: createEnergy, particles: createParticles,
   atmosphere: createAtmosphere, spirit: createSpirit,
-  'camera-fx': (THREE, _parent, { camera, ...options }) => createCameraFx(THREE, camera, options),
+  'camera-fx': (THREE, parent, { camera, ...options }) => createCameraFx(THREE, camera, { ...options, parent }),
   sound: (_THREE, _parent, { audio, seed }) => createSound({ seed, ...audio }),
 });
 

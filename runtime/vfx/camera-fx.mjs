@@ -1,4 +1,4 @@
-import { activeUses, createRandom, qualityOf } from './core.mjs';
+import { activeUses, createRandom, qualityOf, worldScale } from './core.mjs';
 
 export const META = {
   id: 'camera-fx',
@@ -16,32 +16,81 @@ export const META = {
 const RAD = Math.PI / 180;
 const ZERO = Object.freeze({ drawCalls: 0, triangles: 0, particles: 0, lights: 0 });
 
-export function createCameraFx(THREE, camera, { quality = 'desktop', seed = 1, maxActive = 4, reducedMotion = false } = {}) {
-  qualityOf(quality);
-  if (!camera?.isCamera) throw new TypeError('camera-fx needs a Three.js camera');
-  if (!Number.isInteger(maxActive) || maxActive < 1 || maxActive > 8) throw new RangeError('camera-fx maxActive must be in [1, 8]');
+// Every instance on one camera shares a rig, so overlapping kicks lift off together in any order.
+const rigs = new WeakMap();
+function rigOf(THREE, camera) {
+  let rig = rigs.get(camera);
+  if (rig) return rig;
+  const kicks = new Map();
   const basePosition = new THREE.Vector3(), appliedPosition = new THREE.Vector3(), offset = new THREE.Vector3();
   const baseRotation = new THREE.Quaternion(), appliedRotation = new THREE.Quaternion(), delta = new THREE.Quaternion();
   const angles = new THREE.Euler(0, 0, 0, 'YXZ');
-  let baseFov, appliedFov, moved = false, rotated = false, zoomed = false, disposed = false;
+  let baseFov, appliedFov, moved = false, rotated = false, zoomed = false;
+  rig = {
+    kicks,
+    get applied() { return moved || rotated || zoomed; },
+    lift() {
+      // Restore only the channels still owned by this sample; do not overwrite a new authored pose.
+      if (moved && camera.position.equals(appliedPosition)) camera.position.copy(basePosition);
+      if (rotated && camera.quaternion.equals(appliedRotation)) camera.quaternion.copy(baseRotation);
+      if (zoomed && camera.fov === appliedFov) {
+        camera.fov = baseFov;
+        camera.updateProjectionMatrix();
+      }
+      moved = rotated = zoomed = false;
+    },
+    put() {
+      let x = 0, y = 0, z = 0, pitch = 0, yaw = 0, roll = 0, fov = 0;
+      for (const kick of kicks.values()) {
+        x += kick.x; y += kick.y; z += kick.z;
+        pitch += kick.pitch; yaw += kick.yaw; roll += kick.roll;
+        fov += kick.fov;
+      }
+      if (x || y || z) {
+        basePosition.copy(camera.position);
+        appliedPosition.copy(camera.position.add(offset.set(x, y, z).applyQuaternion(camera.quaternion)));
+        moved = true;
+      }
+      if (pitch || yaw || roll) {
+        baseRotation.copy(camera.quaternion);
+        camera.quaternion.multiply(delta.setFromEuler(angles.set(pitch, yaw, roll)));
+        appliedRotation.copy(camera.quaternion);
+        rotated = true;
+      }
+      if (camera.isPerspectiveCamera && fov) {
+        baseFov = camera.fov;
+        appliedFov = camera.fov = THREE.MathUtils.clamp(baseFov + fov, 1, 179);
+        camera.updateProjectionMatrix();
+        zoomed = true;
+      }
+    },
+  };
+  rigs.set(camera, rig);
+  return rig;
+}
 
-  function restore() {
-    // Restore only the channels still owned by this sample; do not overwrite a new authored pose.
-    if (moved && camera.position.equals(appliedPosition)) camera.position.copy(basePosition);
-    if (rotated && camera.quaternion.equals(appliedRotation)) camera.quaternion.copy(baseRotation);
-    if (zoomed && camera.fov === appliedFov) {
-      camera.fov = baseFov;
-      camera.updateProjectionMatrix();
-    }
-    moved = rotated = zoomed = false;
+export function createCameraFx(THREE, camera, { quality = 'desktop', seed = 1, maxActive = 4, reducedMotion = false, parent } = {}) {
+  qualityOf(quality);
+  if (!camera?.isCamera) throw new TypeError('camera-fx needs a Three.js camera');
+  if (!Number.isInteger(maxActive) || maxActive < 1 || maxActive > 8) throw new RangeError('camera-fx maxActive must be in [1, 8]');
+  const rig = rigOf(THREE, camera), key = {}, offset = new THREE.Vector3();
+  const { clamp } = THREE.MathUtils;
+  let disposed = false;
+
+  function clear() {
+    const others = rig.applied;
+    rig.lift();
+    rig.kicks.delete(key);
+    if (others) rig.put();
   }
 
   return {
     draw(cues, position) {
       if (disposed) return;
-      restore();
+      rig.lift();
+      rig.kicks.delete(key);
       const uses = activeUses(META, cues, position, maxActive);
-      if (!uses.length) return;
+      if (!uses.length) { rig.put(); return; }
       let x = 0, y = 0, z = 0, pitch = 0, yaw = 0, roll = 0, fov = 0;
       for (const { params: p, age, index } of uses) {
         const rise = Math.min(0.018, p.duration * 0.18);
@@ -66,31 +115,18 @@ export function createCameraFx(THREE, camera, { quality = 'desktop', seed = 1, m
         roll += angle * 0.13 * Math.cos(oscillation + phase);
         fov += p.fov * impulse * Math.exp(-after * 14);
       }
-      if (x || y || z) {
-        basePosition.copy(camera.position);
-        offset.set(x, y, z).clampLength(0, 0.8).applyQuaternion(camera.quaternion);
-        appliedPosition.copy(camera.position.add(offset));
-        moved = true;
-      }
-      if (pitch || yaw || roll) {
-        baseRotation.copy(camera.quaternion);
-        const limit = 5 * RAD;
-        angles.set(THREE.MathUtils.clamp(pitch, -limit, limit), THREE.MathUtils.clamp(yaw, -limit, limit),
-          THREE.MathUtils.clamp(roll, -limit, limit));
-        camera.quaternion.multiply(delta.setFromEuler(angles));
-        appliedRotation.copy(camera.quaternion);
-        rotated = true;
-      }
-      if (camera.isPerspectiveCamera && fov) {
-        baseFov = camera.fov;
-        appliedFov = camera.fov = THREE.MathUtils.clamp(baseFov + THREE.MathUtils.clamp(fov, -12, 12), 1, 179);
-        camera.updateProjectionMatrix();
-        zoomed = true;
-      }
+      parent?.updateWorldMatrix(true, false);
+      const unit = parent ? worldScale(parent) : 1, limit = 5 * RAD;
+      offset.set(x, y, z).clampLength(0, 0.8).multiplyScalar(unit);
+      rig.kicks.set(key, { x: offset.x, y: offset.y, z: offset.z,
+        pitch: clamp(pitch, -limit, limit), yaw: clamp(yaw, -limit, limit), roll: clamp(roll, -limit, limit),
+        fov: clamp(fov, -12, 12) });
+      rig.put();
     },
-    restore,
-    clear: restore,
-    dispose() { restore(); disposed = true; },
+    // Hands the host its own pose back; the next draw of any skill on this camera kicks again.
+    restore() { rig.lift(); },
+    clear,
+    dispose() { if (!disposed) clear(); disposed = true; },
     stats() { return ZERO; },
   };
 }

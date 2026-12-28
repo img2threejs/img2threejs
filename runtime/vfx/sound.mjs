@@ -1,5 +1,7 @@
 import { createRandom } from './core.mjs';
 
+const SLICE = 4; // milliseconds of background synthesis before the page gets a turn
+
 // Layer entries are [source, onset in seconds, linear gain]. MIDI/musical samples are not used.
 const RECIPES = {
   'electric-charge': [['electric-charge', 0, 1], ['air-rip', 0.27, 0.16]],
@@ -92,7 +94,13 @@ function scatter(t, n, band, events, window, decay, density) {
   return out;
 }
 
-function synthesize(context, [seconds, target, response], random) {
+const finish = work => {
+  let step = work.next();
+  while (!step.done) step = work.next();
+  return step.value;
+};
+
+function* synthesize(context, [seconds, target, response], random) {
   // Cap synth buffers at 48 kHz; Web Audio resamples for other output rates.
   const rate = Math.min(48000, context.sampleRate);
   const buffer = context.createBuffer(1, Math.ceil(rate*seconds), rate);
@@ -104,6 +112,7 @@ function synthesize(context, [seconds, target, response], random) {
   const midPole = -Math.expm1(-TAU * 1300 / rate), lowPole = -Math.expm1(-TAU * 135 / rate);
   const groundPole = -Math.expm1(-TAU * 920 / rate);
   for (let i = 0; i < data.length; i++) {
+    if (i % 2048 === 2047) yield;
     const t = i/rate, u = i / (data.length - 1);
     const noise = 2*random()-1;
     mid += midPole * (noise - mid);
@@ -131,7 +140,7 @@ export function createSound({ context, destination = context.destination, maxVoi
   }
   limiter.curve = curve;
   limiter.connect(destination);
-  let disposed = false, unlocked = false, muted = false, unlocking;
+  let disposed = false, allowed = false, unlocked = false, muted = false, unlocking;
 
   function disconnect(voice, stop) {
     if (!voices.delete(voice)) return;
@@ -145,15 +154,20 @@ export function createSound({ context, destination = context.destination, maxVoi
   }
   function cancel() { for (const voice of voices) disconnect(voice, true); }
   function stateChanged() {
-    if (context.state !== 'running') { unlocked = false; cancel(); }
+    // A call or a screen lock interrupts the context; the user's permission outlives it.
+    unlocked = allowed && context.state === 'running';
+    if (!unlocked) cancel();
   }
   if (!offline) context.addEventListener('statechange', stateChanged);
 
+  function layerWork(name) {
+    return synthesize(context, LAYERS[name], createRandom(seed ^ Math.imul(Object.keys(LAYERS).indexOf(name) + 1, 0x9e3779b1)));
+  }
   function layer(name, substitute) {
     if (Object.hasOwn(substitute ?? {}, name) && substitute[name]?.getChannelData) return substitute[name];
     let data = cache.get(name);
     if (!data) {
-      data = synthesize(context, LAYERS[name], createRandom(seed ^ Math.imul(Object.keys(LAYERS).indexOf(name) + 1, 0x9e3779b1)));
+      data = finish(layerWork(name));
       cache.set(name, data);
     }
     return data;
@@ -181,10 +195,35 @@ export function createSound({ context, destination = context.destination, maxVoi
     get muted() { return muted; },
     async unlock() {
       if (disposed || context.state === 'closed') return false;
-      if (offline || context.state === 'running') return unlocked = true;
+      if (offline || context.state === 'running') return allowed = unlocked = true;
       if (!unlocking) unlocking = context.resume().finally(() => { unlocking = undefined; });
       await unlocking;
-      return unlocked = !disposed && context.state === 'running';
+      return allowed = unlocked = !disposed && context.state === 'running';
+    },
+    // Builds the mixes these presets need in short slices. A cue that arrives first still builds its own at once.
+    async prepare(presets = PRESETS) {
+      let since = performance.now();
+      const pause = async () => {
+        if (performance.now() - since < SLICE) return;
+        await new Promise(resolve => setTimeout(resolve));
+        since = performance.now();
+      };
+      for (const preset of new Set(presets)) {
+        for (const [name] of RECIPES[preset]) {
+          if (disposed || cache.has(name)) continue;
+          const work = layerWork(name);
+          let step = work.next();
+          while (!step.done) {
+            await pause();
+            if (disposed) return;
+            step = work.next();
+          }
+          if (!cache.has(name)) cache.set(name, step.value);
+        }
+        if (disposed) return;
+        presetMix(preset);
+        await pause();
+      }
     },
     setMuted(value) {
       if (disposed) return;
@@ -256,7 +295,7 @@ export function createSound({ context, destination = context.destination, maxVoi
     dispose() {
       if (disposed) return;
       disposed = true;
-      unlocked = false;
+      allowed = unlocked = false;
       cancel();
       limiter.disconnect();
       cache.clear();

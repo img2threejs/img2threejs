@@ -1,4 +1,4 @@
-import { activeUses, createRandom, qualityOf } from './core.mjs';
+import { activeUses, createRandom, qualityOf, restLight, worldScale } from './core.mjs';
 
 export const META = {
   id: 'lightning',
@@ -96,7 +96,7 @@ export function createLightning(THREE, parent, { quality = 'desktop', seed = 1, 
     root.add(mesh);
     // Highest-priority cue uses the first slot. At most one or a few local, unshadowed lights.
     const light = i < Math.min(limit.lights, lightCapacity) ? new THREE.PointLight(0xffffff, 0, 0, 2) : null;
-    if (light) root.add(light);
+    if (light) parent.add(light);
     root.visible = false;
     parent.add(root);
     return { root, mesh, light };
@@ -283,18 +283,24 @@ export function createLightning(THREE, parent, { quality = 'desktop', seed = 1, 
     slot.mesh.material.uniforms.decay.value = t < .22 ? .18 : Math.min(1-.64*mass, Math.max(0, (t-last-.02)/.13));
     if (slot.light) {
       const flash = t < .22 ? 0 : Math.exp(-(t-last)*31)*(event === 0 ? 1 : .24);
-      slot.light.intensity = Math.min(225, (23+76*mass)*flash*p.intensity + (t >= .22 ? 7*envelope + 96*charged : 0));
-      slot.light.visible = slot.light.intensity > .16;
-      slot.light.position.set(.18-.73*mass, crawl ? .45 : 1.02-.26*mass, .32+.34*mass);
-      slot.light.distance = Math.min(20, Math.max(2.5, p.reach*(1.55+.62*mass)));
-      slot.light.color.set(p.color).lerp(white, .44);
-      if (slot.light.visible) lights++;
+      const power = Math.min(225, (23+76*mass)*flash*p.intensity + (t >= .22 ? 7*envelope + 96*charged : 0));
+      if (power > .16) {
+        const unit = worldScale(parent);
+        slot.light.intensity = power*unit*unit;
+        slot.light.position.set(.18-.73*mass, crawl ? .45 : 1.02-.26*mass, .32+.34*mass).add(slot.root.position);
+        slot.light.distance = unit*Math.min(20, Math.max(2.5, p.reach*(1.55+.62*mass)));
+        slot.light.color.set(p.color).lerp(white, .44);
+        lights++;
+      } else restLight(slot.light);
     }
     slot.root.visible = true;
   }
 
   function hideFrom(i) {
-    for (let j = i; j < active; j++) pool[j].root.visible = false;
+    for (let j = i; j < active; j++) {
+      pool[j].root.visible = false;
+      if (pool[j].light) restLight(pool[j].light);
+    }
     active = i;
   }
   function clear() { hideFrom(0); triangles = lights = 0; }
@@ -314,7 +320,7 @@ export function createLightning(THREE, parent, { quality = 'desktop', seed = 1, 
       if (disposed) return;
       clear(); disposed = true;
       for (const { root, mesh, light } of pool) {
-        root.removeFromParent(); mesh.geometry.dispose(); mesh.material.dispose(); light?.dispose();
+        root.removeFromParent(); light?.removeFromParent(); mesh.geometry.dispose(); mesh.material.dispose(); light?.dispose();
       }
     },
     stats() { return { drawCalls: active, triangles, particles: 0, lights }; },

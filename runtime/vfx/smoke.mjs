@@ -1,4 +1,4 @@
-import { activeUses, createRandom, qualityOf } from './core.mjs';
+import { activeUses, createRandom, qualityOf, worldScale } from './core.mjs';
 
 export const META = { id: 'smoke', params: {
   duration: { type: 'number', min: 0.15, max: 8, default: 3.6 },
@@ -30,21 +30,23 @@ const vertexShader = `
     vec2 up = mix(vec2(0.,1.), along, .75);
     up = length(up) > .001 ? normalize(up) : vec2(0.,1.);
     streak = flow.w;
-    vec2 offset = vec2(up.y,-up.x) * q.x * centerWidth.w + up * q.y * puff.w;
+    float unit = length(modelViewMatrix[0].xyz); // the caller may scale the parent
+    vec2 offset = unit * (vec2(up.y,-up.x) * q.x * centerWidth.w + up * q.y * puff.w);
     vec2 vertical = mat3(viewMatrix)[0].xy * groundNormal.x
       + mat3(viewMatrix)[1].xy * groundNormal.y + mat3(viewMatrix)[2].xy * groundNormal.z;
     height = centerWidth.y - groundY + dot(vertical, offset);
     vec3 lamp = (viewMatrix * vec4(source, 1.)).xyz - center.xyz;
     range = length(lamp);
-    toLight = lamp / max(range, .001);
+    toLight = lamp / max(range, .001*unit);
+    range /= unit;
     center.xy += offset;
-    eyeZ = -center.z;
+    eyeZ = -center.z / unit;
     gl_Position = projectionMatrix * center;
   }
 `;
 const fragmentShader = `
   uniform vec3 dustColor, rimColor;
-  uniform float flash, clock, softRange;
+  uniform float flash, clock, softRange, worldUnit;
   #ifdef SOFT_DEPTH
     uniform sampler2D opaqueDepth;
     uniform vec4 viewport;
@@ -84,7 +86,7 @@ const fragmentShader = `
       vec2 uv = (gl_FragCoord.xy - viewport.xy) / viewport.zw;
       float d = texture2D(opaqueDepth, uv).r;
       vec4 sceneView = inverseProjection * vec4(uv*2.-1., d*2.-1., 1.);
-      alpha *= smoothstep(0., softRange, -sceneView.z / sceneView.w - eyeZ);
+      alpha *= smoothstep(0., softRange, -sceneView.z / sceneView.w / worldUnit - eyeZ);
     #endif
     if (alpha < .004) discard;
     vec3 normal = normalize(vec3(q + (vec2(coarse, fine)-.5)*.86, thickness));
@@ -118,7 +120,7 @@ export function createSmoke(THREE, parent, { quality = 'desktop', seed = 1, maxA
     geometry.instanceCount = 0;
     const uniforms = { dustColor: { value: new THREE.Color() }, rimColor: { value: new THREE.Color() },
       flash: { value: 0 }, source: { value: new THREE.Vector3() }, groundNormal: { value: new THREE.Vector3() },
-      groundY: { value: 0 }, clock: { value: 0 }, softRange: { value: 1 } };
+      groundY: { value: 0 }, clock: { value: 0 }, softRange: { value: 1 }, worldUnit: { value: 1 } };
     const defines = quality === 'mobile' ? { LIGHT_MOBILE: 1 } : {};
     if (depthTexture) {
       defines.SOFT_DEPTH = 1;
@@ -178,6 +180,7 @@ export function createSmoke(THREE, parent, { quality = 'desktop', seed = 1, maxA
         uniforms.dustColor.value.set(color);
         uniforms.rimColor.value.set(lightColor);
         uniforms.softRange.value = softness;
+        uniforms.worldUnit.value = worldScale(parent);
         let count = 0;
         for (let i = 0; i < capacity; i++) {
           const j = i*7, band = i%12, column = band < 4, jet = band >= 4 && band < 8, wake = band >= 8;

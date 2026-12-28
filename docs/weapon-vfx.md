@@ -7,9 +7,13 @@ sound plays without an explicit unlock. Individual factory imports such as
 `index.mjs` exports the twelve factories, `META` by module ID, `CATALOGUE`, `QUALITY`, `PRESETS`,
 `WEAPON_VFX_MODULES` and `createWeaponSkill`.
 
+Three.js r160 to r186 has been checked; r158 and older lack a buffer method the library needs.
+`logarithmicDepthBuffer: true` is not supported: the floor would hide every ground effect.
+
 ## Try the warhammer
 
-From a checkout, run `npm install --ignore-scripts --no-package-lock` and
+The demo page needs a source checkout; it cannot find Three.js from inside an installed npm
+package. From the checkout, run `npm install --ignore-scripts --no-package-lock` and
 `python3 -m http.server --bind 127.0.0.1 8080`. Open
 [`http://127.0.0.1:8080/docs/examples/weapon-ultimate.html`](examples/weapon-ultimate.html).
 Drag to orbit, choose a preset, and use Play, Pause, Replay or the seek bar. Audio is off until
@@ -41,19 +45,29 @@ const skill = createWeaponSkill(THREE, {
   intensity: 1,
   seed: 17,
   effects: { contact: { lightning: { intensity: 0.8 } } },
+  reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
 });
 
 playButton.onclick = () => skill.play(performance.now() / 1000);
 enableSoundButton.onclick = () => skill.unlockSound();
 muteButton.onclick = () => skill.setMuted(true);
-function frame(nowInSeconds, frameSeconds) {
-  skill.advance(nowInSeconds, frameSeconds);
+let last = performance.now() / 1000;
+function frame() {
+  const now = performance.now() / 1000;
+  controls?.update();                   // optional, for example OrbitControls
+  skill.advance(now, now - last);
   renderer.render(scene, camera);
+  skill.restoreCamera();                // hand the camera back before anything else reads it
+  last = now;
+  requestAnimationFrame(frame);
 }
+requestAnimationFrame(frame);
 // When leaving the scene: skill.dispose();
 ```
 
-Use the same monotonic host clock for transport commands and `advance`. `pause(now)` freezes the
+Use the same monotonic host clock for transport commands and `advance`. A frame up to one second
+older than the last command, such as a `requestAnimationFrame` timestamp taken just before a click,
+holds the current position; anything older is treated as a different clock and throws. `pause(now)` freezes the
 sampled pose and cuts voices; `seek(actionSeconds, now)` draws the exact pose without replaying
 sounds. `stop()` rewinds and clears; play after natural completion restarts. Hit-stop freezes the
 visual position without delaying the contact sound. `duration` is in action seconds;
@@ -64,16 +78,29 @@ original effects and respects the authored `duration`, `preset`, `gain` and `pit
 The trail needs a deterministic `sampleBlade` whenever it is enabled: sample both real endpoints
 at the requested time without moving the current render pose. `samplePose` runs before FX and
 on clear. `anchors[cueId]` can override a cue's default mount. Without a camera, audio context,
-or spirit model, the corresponding optional adapter is omitted. The camera delta is additive;
-disposal leaves the borrowed models, anchors, camera and audio context intact. A supplied
+or spirit model, the corresponding optional adapter is omitted. The camera kick is
+added to your pose for the frame being drawn. Call `restoreCamera()` after rendering: controls
+that read the kicked camera would otherwise adopt the kick as their own position. Several skills
+may share one camera, in any order. `reducedMotion` drops camera rotation and zoom and most of the
+kick; it is `false` unless you pass it. Disposal leaves the borrowed models, anchors, camera and audio context intact. A supplied
 `depthTexture` can enable smoke's soft opaque-depth intersection; the caller must provide the
 opaque prepass matching the current camera and framebuffer viewport.
+
+Presets are authored for a weapon about three units long. To fit another size, scale `parent`
+uniformly: sprites, light reach and the camera kick follow it. The effect lights stay in the scene
+at zero intensity between uses, so the first flash does not make Three.js rebuild your materials.
+They count as scene lights from creation until disposal: one for lightning and two for
+fire, only if the preset uses their light.
+
+`unlockSound()` must follow a user gesture. It then prepares the preset's sounds in short
+background slices. After a phone call or screen lock, sound resumes when the browser returns the
+context to `running`; if it leaves the context suspended, call `unlockSound()` from the next gesture.
 
 ## Presets
 
 | Preset | Signature |
 |---|---|
-| `thunder-judgment` | Charge and lifting dust at −1.5 s, convergence at −0.8 s, falling ribbon at −0.26 s; bolt, fissures and hold at contact; rock wave at +0.05 s, grit at +0.15 s, ground arcs at +0.5 s, apparition at +1.5 s, settling at +3 s. |
+| `thunder-judgment` | Charge and lifting dust at −1.5 s, convergence at −0.8 s, falling ribbon at −0.26 s; bolt, fissures and hold at contact; rocks, grit and rock wave from contact, a brief ground flash at +0.05 s, late dust at +0.15 s, ground arcs at +0.5 s, apparition at +1.5 s, settling at +3 s. |
 | `soul-reaper` | Two quick purple cuts, a pause, then the broad final sweep with much heavier sound, rupture and a spirit. |
 | `phoenix-rebirth` | Low embers build into an orange rising bird, a wing pulse and ashfall. |
 | `frost-shatter` | A cold, low bank with a brittle icy break, fast shards and lingering ground mist. |
@@ -94,16 +121,18 @@ clears any layer that cannot fit after higher-priority layers; it does not multi
 effect count. World lighting, weapon/arena topology and post passes are not in these counts. The
 example uses no post pass; the post scale ceiling is for hosts that add one. These are resource
 budgets, not FPS. Adaptive mode drops a tier after four samples ≥25 ms; each sample ≤19 ms cancels
-two slow samples. It stays in the current action and does not restart audio or upgrade quality.
+two slow samples, and frames in between slowly do the same. It stays in the current action and does not restart audio or upgrade quality.
 
 ## Author a preset
 
-1. Copy a definition in [`runtime/vfx/presets.mjs`](../runtime/vfx/presets.mjs) under a new name.
+1. Copy a definition in [`runtime/vfx/presets.mjs`](../runtime/vfx/presets.mjs) into your
+   own code and pass the object itself: `preset: { duration, cues }`.
    Place charge, commitment, contact, consequence and recovery at separate action times. Attach
    bounded `hitStop` to contact only where a hold serves the action. Give each cue a stable `id` and
    named `anchor`; `ground` must be world-static. Keep the loudest cue distinct.
 2. Fill `vfx` with module IDs and only parameters in their `META.params`. `effects[moduleId]`
    overrides a layer, and `effects[cueId][moduleId]` overrides one cue; either can be `false`.
+   `effects[cueId]: false` silences a whole cue and keeps its hit-stop, so the timing stays.
    Explicit inputs are validated first; strength, opacity, density, gain, mist, haze, camera
    kick/shake and square-root radius then scale within META bounds. Long cues extend the action.
    A custom registry can attach `META` to each factory or supply `modules.META[id]`.

@@ -490,7 +490,7 @@ const trailVertex = `
     alpha = dust.w;
     variation = dust.x + dust.z;
     vec4 p = modelViewMatrix * vec4(dust.xyz,1.);
-    p.xy += q * vec2(1.,.68) * (.24 + dust.w*.68);
+    p.xy += q * vec2(1.,.68) * (.24 + dust.w*.68) * length(modelViewMatrix[0].xyz);
     gl_Position = projectionMatrix * p;
   }
 `;

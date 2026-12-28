@@ -18,15 +18,16 @@ const vertexShader = `
   varying vec4 look;
   void main() {
     vec4 center = modelViewMatrix * vec4(centerSize.xyz, 1.);
-    vec2 dir = (modelViewMatrix * vec4(velocityLife.xyz, 0.)).xy;
+    float unit = length(modelViewMatrix[0].xyz); // the caller may scale the parent
+    vec2 dir = (modelViewMatrix * vec4(velocityLife.xyz, 0.)).xy / unit;
     float speed = length(dir);
     float spark = 1. - step(.5, kindSpin.x);
     vec2 axis = speed > .001 && spark > .5 ? dir/speed : vec2(cos(kindSpin.y), sin(kindSpin.y));
     float lengthen = spark * min(centerSize.w*21., speed*.048) * (.57+.43*kindSpin.z);
     q = position.xy;
     look = vec4(kindSpin.x, velocityLife.w, kindSpin.zw);
-    center.xy += axis * (q.x * (centerSize.w + lengthen) - lengthen * .79)
-               + vec2(-axis.y, axis.x) * q.y * centerSize.w;
+    center.xy += unit * (axis * (q.x * (centerSize.w + lengthen) - lengthen * .79)
+               + vec2(-axis.y, axis.x) * q.y * centerSize.w);
     gl_Position = projectionMatrix * center;
   }
 `;

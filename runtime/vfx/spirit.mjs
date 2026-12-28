@@ -1,4 +1,4 @@
-import { activeUses, createRandom, qualityOf } from './core.mjs';
+import { activeUses, createRandom, qualityOf, worldScale } from './core.mjs';
 
 export const META = {
   id: 'spirit',
@@ -26,23 +26,24 @@ varying vec4 vStyle;
 varying float vBurn;
 void main() {
   vec4 mv = modelViewMatrix * vec4(center, 1.0);
+  float unit = length(modelViewMatrix[0].xyz); // the caller may scale the parent
   vLocal = position.xy;
   vStyle = vec4(shape.z, shape.w, textureKey);
   vBurn = streak.w;
   if (flame > 0.5) {
     // Embers and tongues lie along their own motion; loose feathers tumble.
-    vec2 heading = (modelViewMatrix * vec4(streak.xyz, 0.0)).xy;
+    vec2 heading = (modelViewMatrix * vec4(streak.xyz, 0.0)).xy / unit;
     float speed = length(heading), loose = textureKey.x * step(0.001, streak.w);
     vec2 axis = loose < 0.5 && speed > 0.001 ? heading / speed : vec2(cos(shape.y), sin(shape.y));
     float stretch = loose > 0.5 ? 1.0 : textureKey.x > 0.5 ? 1.25 : 1.0 + min(9.0, speed * 1.5);
     float girth = loose > 0.5 ? 0.30 + 0.10 * sin(shape.y * 1.7) : textureKey.x > 0.5 ? 0.42 : 0.46;
-    mv.xy += shape.x * (axis * (position.x * stretch - (stretch - 1.0) * 0.7) + vec2(-axis.y, axis.x) * position.y * girth);
+    mv.xy += unit * shape.x * (axis * (position.x * stretch - (stretch - 1.0) * 0.7) + vec2(-axis.y, axis.x) * position.y * girth);
     gl_Position = projectionMatrix * mv;
     return;
   }
   float c = cos(shape.y), s = sin(shape.y);
   vec2 ellipse = position.xy * vec2(mix(0.53, 1.0, textureKey.x), mix(1.35, 1.0, textureKey.x));
-  mv.xy += mat2(c, s, -s, c) * ellipse * shape.x;
+  mv.xy += mat2(c, s, -s, c) * ellipse * shape.x * unit;
   gl_Position = projectionMatrix * mv;
 }`;
 const heatRamp = `vec3 burning(float heat) {
@@ -327,6 +328,8 @@ export function createSpirit(THREE, parent, { model, quality = 'desktop', seed =
   const toLocal = new THREE.Matrix4(), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
   const origin = new THREE.Vector3(), modelOrigin = new THREE.Vector3(), velocity = new THREE.Vector3();
 
+  let unit = 1; // world size of one authored unit
+
   function restoreModel() {
     if (!installed) return;
     for (const { object, original, shell } of originals) if (object.material === shell) object.material = original;
@@ -359,7 +362,7 @@ export function createSpirit(THREE, parent, { model, quality = 'desktop', seed =
   // Flame spirits: tongues and sparks stream off the plumage, then the release throws embers and burning feathers.
   function burn(i, s, a, p, age, gather, travel, released, opacity) {
     const feather = i < smoke;
-    const side = a.x < modelOrigin.x ? -1 : 1, wing = Math.min(1, Math.abs(a.x - modelOrigin.x) * 0.42);
+    const side = a.x < modelOrigin.x ? -1 : 1, wing = Math.min(1, Math.abs(a.x - modelOrigin.x) / unit * 0.42);
     const start = p.duration * (1 - p.release * (1 - BURST * s.delay)), loose = released ? Math.max(0, age - start) : 0;
     const flicker = Math.sin(Math.min(age, start) * (5.1 + s.key*3.4) + s.phase);
     let vx = side * (0.35 + 0.9*wing), vy = feather ? 0.55 - 0.9*wing : 0.4 - 0.5*wing, vz = -0.75, burnt = 0;
@@ -368,16 +371,17 @@ export function createSpirit(THREE, parent, { model, quality = 'desktop', seed =
     let heat = 0.46 + 0.42*s.key, angle = s.phase;
     // Sparks ride a short way down the slipstream while the form holds.
     const slip = feather ? 0.05 : (0.05 + 0.75 * ((age*(0.8 + s.key) + s.delay) % 1)) * (1 - gather);
-    a.x += vx*slip*p.spread*0.5; a.y += vy*slip*p.spread*0.5; a.z += vz*slip*p.spread*0.5;
+    const slide = unit*slip*p.spread*0.5;
+    a.x += vx*slide; a.y += vy*slide; a.z += vz*slide;
     if (loose > 0) {
       const drag = feather ? 2.3 : 1.7, fall = feather ? -1.15 : s.key < 0.30 ? -1.45 : -2.1;
       const power = p.spread * (feather ? 1.7 + 2.4*s.distance : 1.6 + 5.2*s.distance**1.6);
       const reach = -Math.expm1(-drag*loose) / drag, slow = Math.exp(-drag*loose);
       const dx = s.x*0.8 + side*wing*0.75, dy = 0.10 + s.y*0.72, dz = s.z*0.8;
       const sway = feather ? 0.16*Math.sin(loose*3.1 + s.phase) * Math.min(1, loose*2) : 0;
-      a.x += dx*power*reach + sway;
-      a.y += dy*power*reach + 0.5*fall*loose*loose;
-      a.z += dz*power*reach;
+      a.x += unit*(dx*power*reach + sway);
+      a.y += unit*(dy*power*reach + 0.5*fall*loose*loose);
+      a.z += unit*dz*power*reach;
       vx = dx*power*slow; vy = dy*power*slow + fall*loose; vz = dz*power*slow;
       // Some sparks sink slowly around the weapon and are the last to go out.
       const life = feather ? 0.95 + 0.60*s.key : s.key < 0.30 ? 2.1 + 1.6*s.key : 0.50 + 1.15*s.key;
@@ -426,6 +430,7 @@ export function createSpirit(THREE, parent, { model, quality = 'desktop', seed =
       }
       parent.updateWorldMatrix(true, false);
       toLocal.copy(parent.matrixWorld).invert();
+      unit = worldScale(parent);
       const cuePhase = createRandom(seed ^ Math.imul(index + 1, 0xc2b2ae35))() * Math.PI * 2;
       shellUniforms.spiritTint.value.set(p.color);
       shellUniforms.spiritFlame.value = Number(p.flame);
@@ -439,7 +444,7 @@ export function createSpirit(THREE, parent, { model, quality = 'desktop', seed =
         const breakaway = ease(((t - 1 + p.release) / p.release - s.delay*(p.flame ? BURST : 0.39)) / 0.61);
         const phase = age * (5.1 + s.key * 3.4) + s.phase + cuePhase;
         const drift = Math.sin(phase);
-        const distance = p.spread * s.distance * (gather * (cue.anchor ? 0.20 : 1) + 0.96 * breakaway +
+        const distance = unit * p.spread * s.distance * (gather * (cue.anchor ? 0.20 : 1) + 0.96 * breakaway +
           (fog ? 0.27 + 0.17*drift : 0.044 + 0.035*drift));
         s.object.getVertexPosition(s.ia, a);
         s.object.getVertexPosition(s.ib, b);
@@ -447,7 +452,7 @@ export function createSpirit(THREE, parent, { model, quality = 'desktop', seed =
         a.multiplyScalar(s.u).addScaledVector(b, s.v).addScaledVector(c, s.w).applyMatrix4(s.object.matrixWorld);
         if (cue.anchor && gather > 0) {
           a.lerp(origin, gather);
-          const curl = p.spread * travel * gather * (0.36 + 0.77 * s.distance);
+          const curl = unit * p.spread * travel * gather * (0.36 + 0.77 * s.distance);
           a.x += curl * Math.cos(phase + travel * 7);
           a.z += curl * Math.sin(phase + travel * 7);
           a.y += curl * 0.65;

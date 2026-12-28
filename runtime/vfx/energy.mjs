@@ -41,12 +41,13 @@ const laneFragment = `
     #include <colorspace_fragment>
   }`;
 const moteVertex = `
+  uniform float pixelRatio;
   attribute float glow;
   varying float power;
   void main() {
     vec4 p=modelViewMatrix*vec4(position,1.);
     power=glow;
-    gl_PointSize=clamp((16.+42.*min(glow,1.))/max(1.,-p.z),1.,8.);
+    gl_PointSize=pixelRatio*clamp((16.+42.*min(glow,1.))/max(1.,-p.z/length(modelViewMatrix[0].xyz)),1.,8.);
     gl_Position=projectionMatrix*p;
   }`;
 const moteFragment = `
@@ -161,7 +162,7 @@ export function createEnergy(THREE, parent, { quality = 'desktop', seed = 1, max
     const root=new THREE.Group(), ribbon=ribbonOf(segments,indices), particles=new THREE.BufferGeometry();
     particles.setAttribute('position',dynamic(motes,3)); particles.setAttribute('glow',dynamic(motes,1));
     particles.setDrawRange(0,0);
-    const uniforms={tint:{value:new THREE.Color()}, heart:{value:.79}, corewidth:{value:.21}};
+    const uniforms={tint:{value:new THREE.Color()}, heart:{value:.79}, corewidth:{value:.21}, pixelRatio:{value:1}};
     const opt={uniforms,transparent:true,depthWrite:false,toneMapped:false,blending:THREE.AdditiveBlending};
     const arcs=new THREE.Mesh(ribbon,new THREE.ShaderMaterial({...opt,vertexShader:laneVertex,fragmentShader:laneFragment,
       side:THREE.DoubleSide,forceSinglePass:true}));
@@ -170,6 +171,7 @@ export function createEnergy(THREE, parent, { quality = 'desktop', seed = 1, max
       uniforms:{tint:uniforms.tint, clock:{value:0}, opacity:{value:0}, refraction:{value:0}, behind:{value:null}, screen:{value:screen}}, vertexShader:lensVertex, fragmentShader:lensFragment,
       depthWrite:false, transparent:true,
     }));
+    dust.onBeforeRender=renderer=>{ uniforms.pixelRatio.value=renderer.getPixelRatio(); };
     lens.name='Event horizon';
     lens.onBeforeRender=renderer=>grab(renderer,lens.material.uniforms);
     lens.frustumCulled=arcs.frustumCulled=dust.frustumCulled=false;

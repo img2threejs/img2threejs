@@ -38,17 +38,18 @@ const vertexShader = `
     }
     vec4 center = modelViewMatrix * vec4(p, 1.);
     vec4 focus = modelViewMatrix * vec4(0.,0.,0.,1.);
-    depthBank = smoothstep(-radius*.32, radius*.60, focus.z-center.z);
+    float unit = length(modelViewMatrix[0].xyz); // the caller may scale the parent
+    depthBank = smoothstep(-radius*.32, radius*.60, (focus.z-center.z)/unit);
     if (beam > .5) {
       vec3 vector = vec3((-.31 + dir.x*.44)*radius, climb*(.72+randomB.x*.39), dir.y*radius*.37);
       vec2 line = (modelViewMatrix * vec4(vector, 0.)).xy;
-      float len = max(length(line), .001);
+      float len = max(length(line), .001*unit);
       vec2 axis = line / len;
-      center.xy += line*q.y*.58 + vec2(axis.y,-axis.x)*q.x*radius*(.10+randomB.z*.11)*(1.15-q.y*.46);
+      center.xy += line*q.y*.58 + vec2(axis.y,-axis.x)*q.x*unit*radius*(.10+randomB.z*.11)*(1.15-q.y*.46);
     } else {
       // Push the elevated bank behind the subject without putting a veil on the weapon.
-      center.z -= (1.-low) * max(0., center.z-focus.z+radius*.17);
-      center.xy += q * vec2(sx*(1.+depthBank*.80),sy*(1.+depthBank*.30));
+      center.z -= (1.-low) * max(0., center.z-focus.z+unit*radius*.17);
+      center.xy += unit * q * vec2(sx*(1.+depthBank*.80),sy*(1.+depthBank*.30));
     }
     field = vec4(kind, randomB.w, randomA.z, randomB.x);
     // Height over the anchor plane, in cloud heights: the fragment fades to nothing before the floor cuts a card.

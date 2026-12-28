@@ -1,4 +1,4 @@
-import { activeUses, createRandom, qualityOf } from './core.mjs';
+import { activeUses, createRandom, qualityOf, worldScale } from './core.mjs';
 
 export const META = {
   id: 'weapon-trail',
@@ -129,7 +129,7 @@ export function createWeaponTrail(THREE, parent, { quality = 'desktop', seed = 1
     const reach = heavy ? Math.min(1, p.history * 1.65) : p.history;
     const window = Math.min(age, reach);
     if (typeof cue.sampleBlade !== 'function' || window <= 0 || opacity <= 0) return 0;
-    const step = window / (samples - 1);
+    const step = window / (samples - 1), unit = worldScale(parent), still = 1e-5*unit; // sockets are sampled in world space
     const { position: vertices, uv, heat } = mesh.geometry.attributes;
     let rows = 0, lastAge = 0, newest = 0, span01 = 1;
     function row(t, center, span, speed) {
@@ -173,7 +173,7 @@ export function createWeaponTrail(THREE, parent, { quality = 'desktop', seed = 1
       a.subVectors(h.base, prev.base);
       b.subVectors(h.tip, prev.tip);
       const travel = Math.max(a.length(), b.length());
-      if (travel < 1e-5) {
+      if (travel < still) {
         if (!distance) first = last = i;
         continue;
       }
@@ -206,8 +206,8 @@ export function createWeaponTrail(THREE, parent, { quality = 'desktop', seed = 1
     for (let i = bestStart + 1; i <= bestEnd; i++) {
       const h = history[i];
       const travel = Math.max(h.base.distanceTo(previous.base), h.tip.distanceTo(previous.tip));
-      if (travel < 1e-5) continue;
-      const speed = travel / (previous.t - h.t);
+      if (travel < still) continue;
+      const speed = travel / (previous.t - h.t) / unit;
       if (!rows) {
         headSpeed = speed;
         row(previous.t, center.addVectors(previous.base, previous.tip).multiplyScalar(0.5),
