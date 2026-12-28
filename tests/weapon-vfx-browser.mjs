@@ -14,7 +14,7 @@ const browserArgs = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '
 const presets = [['Thunder Judgment', 5.45], ['Soul Reaper', 4.86], ['Phoenix Rebirth', 4.45],
   ['Frost Shatter', 4.68], ['Void Collapse', 5.05], ['Solar Eruption', 4.65]];
 
-test('the 390px touch deck can play, pause, seek and replay every preset, unlock audio and dispose', { timeout: 70_000 }, async t => {
+test('the 390px touch deck can play, pause, seek and replay every preset, unlock audio and dispose', { timeout: 120_000 }, async t => {
   const server = createServer(async (req, res) => {
     const pathname = new URL(req.url, 'http://localhost').pathname;
     const path = assets.test(pathname) ? new URL(`..${pathname}`, import.meta.url)
@@ -87,6 +87,8 @@ test('the 390px touch deck can play, pause, seek and replay every preset, unlock
     const restarted = await page.evaluate(() => {
       document.querySelector('.ultimate-buttons button:last-child').click();
       const { state, position } = window.weaponUltimate.stats();
+      // Recorded; a running action would only slow the next tap on a software renderer.
+      document.querySelectorAll('.ultimate-buttons button')[1].click();
       return { state, position };
     });
     assert.deepEqual(restarted, { state: 'playing', position: 0 });
