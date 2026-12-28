@@ -29,6 +29,7 @@ NOTES = {
     "consequence": "Debris has cleared the front bevel.",
     "aftermath": "Hammer face is clean and the view is steady.",
 }
+SEEN = {"visible": True, "where": "Lower right of the crop", "evidence": "Both bevels and the haft stand clear of the floor light."}
 KEYS = {"anticipation": .1, "commitment": .2, "contact": .3, "consequence": .4, "aftermath": 2.8, "end": 3}
 SHORT_KEYS = {**KEYS, "aftermath": 1.9, "end": 2}
 
@@ -264,7 +265,7 @@ class DirectorTests(unittest.TestCase):
     def visual(self, report):
         return save(report.parent / "visual.json", {"captureSha256": load(report)["captureSha256"],
                     "reviewer": "synthetic-test-control", "decision": "pass",
-                    "beats": NOTES})
+                    "beats": NOTES, "weaponAtContact": SEEN})
 
     def test_metrics_flag_visual_defects(self):
         self.assert_exit(0, self.make_brief())
@@ -388,21 +389,20 @@ class DirectorTests(unittest.TestCase):
             ("contrast", dim_contact, {"weak-contact-contrast": "At 0.64s the face reads against the floor without a light burst."}),
             ("hold", hold_pose, {
                 "weak-motion": "The weapon holds the same image pose until the grip releases.",
-                "subject-obscured": "The head remains readable to the left in the held commitment pose.",
-                # The FX-off weapon is elsewhere, so its outline is absent where the mask expects it.
-                "subject-hidden": "Mask follows the later pose; the held silhouette sits left of it.",
-                "weak-contact-contrast": "At 0.64s the bright rim remains sharp against the floor."}),
+                "subject-obscured": "The head remains readable to the left in the held commitment pose."}),
         ]
+        places = {
+            "relight": [("subject-obscured", "contact")],
+            "contrast": [("weak-contact-contrast", "contact")],
+            # The held image leaves the FX-off weapon's place empty at commitment, and nowhere else.
+            "hold": [("weak-motion", "commitment"), ("subject-obscured", "commitment")],
+        }
         for name, effect, reasons in cases:
             with self.subTest(effect=name):
                 frames = self.capture(name, effect=effect)
                 result, report, _ = self.review(frames)
                 self.assert_exit(1, result)
-                flags = {flag["code"] for flag in load(report)["flags"]}
-                target = {"relight": "subject-obscured", "contrast": "weak-contact-contrast", "hold": "weak-motion"}
-                self.assertIn(target[name], flags)
-                self.assertLessEqual(flags, reasons.keys())
-                reasons = {code: reasons[code] for code in flags}
+                self.assertEqual(places[name], [(f["code"], f["where"]) for f in load(report)["flags"]])
                 visual = self.visual(report)
                 record = load(visual)
                 for invalid in ({code: "  " for code in reasons}, {**reasons, "strobing": "Do not waive safety flags."}):
@@ -745,8 +745,9 @@ class DirectorTests(unittest.TestCase):
             with self.subTest(name=name):
                 report = measured(lambda at, label, x, y, s, c: effect(x, y, s, c) if label == "contact" else c,
                                   fps=24, size=(48, 30))
-                found = {f["where"]: f["value"] for f in report["flags"] if f["code"] == "subject-hidden"}
-                self.assertEqual({"contact"} if hidden else set(), found.keys())
+                found = {f["where"]: f["signs"] for f in report["flags"] if f["code"] == "subject-obscured"}
+                self.assertLessEqual(found.keys(), {"contact"})
+                self.assertEqual(hidden, "low-visibility" in found.get("contact", ()))
                 value = report["beats"]["contact"]["subjectVisibility"]
                 self.assertEqual(hidden, value < .25, value)
                 self.assertAlmostEqual(1, report["beats"]["commitment"]["subjectVisibility"], places=3)
@@ -766,31 +767,125 @@ class DirectorTests(unittest.TestCase):
         self.assertLess(found["contact"]["visibility"], .6)
         self.assertGreater(found["consequence"]["visibility"], .9)
 
-    def test_hidden_contact_cannot_be_waived_and_other_beats_need_their_own_reasons(self):
+    def test_contact_answer_is_required_whatever_the_metrics_say(self):
+        from forge.vfx.review import visual_gate
+
+        self.assert_exit(0, self.make_brief())
+        frames = self.capture()
+        _, report, _ = self.review(frames)
+        self.assertEqual([], load(report)["flags"])
+        visual = self.visual(report)
+        valid = load(visual)
+        hidden = {"visible": False, "where": "Lower right of the crop", "evidence": "Only flat smoke where the head should be."}
+        for name, answer in (("missing", None), ("empty", {}), ("not an object", True), ("no evidence", {**SEEN, "evidence": " "}),
+                             ("filler", {**SEEN, "evidence": "yes yes yes"}), ("no place", {**SEEN, "where": ""}),
+                             ("text instead of true", {**SEEN, "visible": "true"}), ("number", {**SEEN, "visible": 1}),
+                             ("typo", {**SEEN, "visble": True}), ("hidden", hidden)):
+            with self.subTest(answer=name):
+                record = {key: value for key, value in {**valid, "weaponAtContact": answer}.items() if value is not None}
+                gate = visual_gate(load(report), record)
+                self.assertEqual("incomplete", gate["status"])
+                self.assertIn("weaponAtContact", " ".join(gate["problems"]))
+                if name in ("missing", "hidden"):
+                    result, _, _ = self.review(frames, save(visual, record))
+                    self.assert_exit(1, result)
+                    self.assertIn("weaponAtContact", result.stdout)
+                    self.assertEqual("blocked", load(report)["status"])
+        # A hidden weapon is an honest starting point for the correction loop, but never a pass.
+        self.assert_exit(1, self.review(frames, save(visual, {**valid, "decision": "refine", "weaponAtContact": hidden}))[0])
+        self.assertEqual("refine", load(report)["visual"]["status"])
+        self.assertEqual(hidden, load(report)["visual"]["weaponAtContact"])
+        self.assert_exit(0, self.review(frames, save(visual, valid))[0])
+        self.assert_exit(1, self.review(self.capture(shift=9), visual)[0])  # another capture needs another look
+
+    def repaint_contact(self, frames, paint, size=(40, 24)):
+        """Replace the contact images with paint(x, y) -> (beauty, clean, in_mask)."""
+        row = next(row for row in load(frames)["frames"] if row["at"] == .64)
+        looks = [paint(x, y) for y in range(size[1]) for x in range(size[0])]
+        for key, index in (("beauty", 0), ("clean", 1)):
+            (frames.parent / row[key]).write_bytes(png(*size, 3, bytes(c for look in looks for c in look[index])))
+        (frames.parent / row["subject"]).write_bytes(png(*size, 1, bytes(255 if look[2] else 0 for look in looks)))
+
+    def test_unclear_weapon_edges_are_flagged_but_only_the_reader_decides(self):
+        self.assert_exit(0, self.make_brief())
+        frames = self.capture("contact")
+
+        def head(x, y, grow=0):
+            return abs(x - 27) < 6 + grow and 6 - grow < y < 16 + grow
+
+        def ledge(x, y, metal=(140, 140, 140)):
+            if y >= 14:  # a dark ledge hides the haft; smoke of one level fills everything above it
+                return (32,) * 3, (32,) * 3, False
+            return (131,) * 3, metal if head(x, y) else (36,) * 3, head(x, y)
+
+        def textured(x, y):
+            return ledge(x, y, ((132,) * 3, (156,) * 3)[(x + y) // 2 % 2])
+
+        def rim(x, y):
+            clean = (118,) * 3 if head(x, y) else (24,) * 3
+            return ((222,) * 3 if head(x, y) else (219,) * 3 if head(x, y, 2) else clean), clean, head(x, y)
+
+        def dark(x, y):
+            return ((29,) * 3 if head(x, y) else (27,) * 3), ((20,) * 3 if head(x, y) else (18,) * 3), head(x, y)
+
+        def fog(x, y):
+            return (118,) * 3, (140,) * 3 if head(x, y) else (36,) * 3, head(x, y)
+
+        for name, paint, sign in (("ledge", ledge, "one-straight-edge"), ("textured ledge", textured, "one-straight-edge"),
+                                  ("rim", rim, "low-contrast"), ("dark on dark", dark, "low-contrast"),
+                                  ("fog", fog, "low-visibility")):
+            with self.subTest(contact=name):
+                self.repaint_contact(frames, paint)
+                _, report, _ = self.review(frames)
+                flags = {f["where"]: f for f in load(report)["flags"] if f["code"] == "subject-obscured"}
+                self.assertEqual({"contact"}, flags.keys())
+                self.assertIn(sign, flags["contact"]["signs"])
+                if name not in ("ledge", "rim"):
+                    continue  # the gate itself does not depend on the picture
+                visual = self.visual(report)
+                record = load(visual)
+                reasons = {f["code"]: f"The {f['code']} area sits beside the bright rim" for f in load(report)["flags"]}
+                reasons.pop("subject-obscured")
+                self.assert_exit(1, self.review(frames, save(visual, {**record, "acceptedFlags": reasons}))[0])
+                self.assertEqual("pass", load(report)["visual"]["status"])
+                copied = {**reasons, "subject-obscured": SEEN["evidence"]}
+                self.assert_exit(1, self.review(frames, save(visual, {**record, "acceptedFlags": copied}))[0])
+                reasons["subject-obscured"] = {"contact": "The hot rim is two pixels wide and the inset stays dark."}
+                self.assert_exit(0, self.review(frames, save(visual, {**record, "acceptedFlags": reasons}))[0])
+                hidden = {**SEEN, "visible": False}
+                self.assert_exit(1, self.review(frames, save(visual, {
+                    **record, "acceptedFlags": reasons, "weaponAtContact": hidden}))[0])
+
+    def test_contact_sheet_enlarges_the_weapon_clean_beside_beauty(self):
+        self.assert_exit(0, self.make_brief())
+        frames = self.capture("sheet")
+        self.repaint_contact(frames, lambda x, y: (
+            ((250, 10, 10), (10, 10, 250), True) if 24 <= x < 32 and 8 <= y < 16 else ((60, 0, 0), (0, 0, 60), False)))
+        _, report, sheet = self.review(frames)
+        left, top, right, bottom = load(report)["beats"]["contact"]["sheetCrop"]
+        self.assertTrue(left < 24 and right > 32 and top < 8 and bottom > 16)
+        self.assertLess((right - left) * (bottom - top), 40 * 24 / 2)
+        width, height, channels, pixels = decode(sheet.read_bytes())
+        self.assertEqual(3 * 40 + 8, width)
+        rows = [[tuple(pixels[(y * width + x) * channels:(y * width + x) * channels + 3]) for x in range(width)]
+                for y in range(2 * 24 + 8, height)]
+        for colour, side in (((10, 10, 250), 0), ((250, 10, 10), 1)):
+            half = [row[side * (width // 2):(side + 1) * (width // 2)] for row in rows]
+            # 64 weapon pixels fill at least nine times that area in their half, and none of the other look.
+            self.assertGreater(sum(row.count(colour) for row in half), 9 * 64)
+            other = (250, 10, 10) if side == 0 else (10, 10, 250)
+            self.assertFalse(any(other in row for row in half))
+
+    def test_each_flagged_beat_needs_its_own_reason(self):
         self.assert_exit(0, self.make_brief())
 
-        def wall(labels):
-            return lambda at, phase, x, y, subject, steel, look: (118, 120, 124) if phase in labels else look
+        def wall(at, phase, x, y, subject, steel, look):
+            return (118, 120, 124) if phase in ("consequence", "aftermath") else look
 
-        def flags_at(report, code):
-            return {f["where"] for f in load(report)["flags"] if f["code"] == code}
-
-        frames = self.capture("contact-fog", effect=wall({"contact"}))
+        frames = self.capture("two-beats", effect=wall)
         _, report, _ = self.review(frames)
-        self.assertEqual({"contact"}, flags_at(report, "subject-hidden"))
-        visual = self.visual(report)
-        reasons = {}
-        for flag in load(report)["flags"]:
-            reasons.setdefault(flag["code"], {})[flag["where"]] = f"Edge {len(reasons)} glows {flag['code']} beside the crater"
-        self.assert_exit(1, self.review(frames, save(visual, {**load(visual), "acceptedFlags": reasons}))[0])
-        reasons.pop("subject-hidden")
-        self.assert_exit(1, self.review(frames, save(visual, {**load(visual), "acceptedFlags": reasons}))[0])
-        self.assertEqual("pass", load(report)["visual"]["status"])
-
-        frames = self.capture("two-beats", effect=wall({"consequence", "aftermath"}))
-        _, report, _ = self.review(frames)
-        self.assertEqual({"consequence", "aftermath"}, flags_at(report, "subject-hidden"))
-        self.assertEqual({"subject-hidden"}, {f["code"] for f in load(report)["flags"]})
+        self.assertEqual([("subject-obscured", "consequence"), ("subject-obscured", "aftermath")],
+                         [(f["code"], f["where"]) for f in load(report)["flags"]])
         visual = self.visual(report)
         sentence = "Dust covers the head while the floor breaks."
         each = {"consequence": sentence, "aftermath": "The last smoke bank still crosses the shaft."}
@@ -799,11 +894,69 @@ class DirectorTests(unittest.TestCase):
                 ("same sentence twice", {"consequence": sentence, "aftermath": f"At 1.28s {sentence}"}, 1),
                 ("unmeasured beat", {**each, "contact": "The bright rim remains sharp."}, 1), ("each beat", each, 0)):
             with self.subTest(name=name):
-                result = self.review(frames, save(visual, {**load(visual), "acceptedFlags": {"subject-hidden": accepted}}))[0]
+                result = self.review(frames, save(visual, {**load(visual), "acceptedFlags": {"subject-obscured": accepted}}))[0]
                 self.assert_exit(code, result)
-        self.assertEqual({"subject-hidden": each}, load(report)["acceptedFlags"])
+        self.assertEqual({"subject-obscured": each}, load(report)["acceptedFlags"])
         self.assert_exit(0, self.cli("iterate.py", "init", self.tmp / "two.json", "--baseline", report,
                                      "--max-rounds", 1, "--weakness", ""))
+
+    def test_flashes_of_alternating_colour_count_as_one_series(self):
+        colours = {"red": (240, 24, 24), "cyan": (24, 216, 230), "blue": (24, 24, 240)}
+        for (first, second), count, fps, step in product(
+                (("red", "cyan"), ("red", "blue")), (3, 4), (24, 30, 60, 120), range(2)):
+            with self.subTest(colours=(first, second), count=count, fps=fps, phase=step):
+                def look(at, label, x, y, subject, clean):
+                    for index in range(count):
+                        if 0 <= at - .6 - .18 * index < .055 - 1e-7:
+                            return colours[(first, second)[index % 2]]
+                    return (24,) * 3
+                expected = {"strobing"} if count == 4 else {"brief-flicker"}
+                self.assertEqual(expected, flash_codes(measured(look, fps=fps, phase=step / 2, size=(3, 3), keys=SHORT_KEYS)))
+
+    def test_flash_size_follows_relative_luminance_as_well_as_rgb_levels(self):
+        # 200 to 240 is only 40 RGB levels but 0.29 of full luminance; 30 to 84 is 54 levels but only 0.08.
+        for low, high, expected in ((200, 240, {"strobing"}), (30, 84, set()), (30, 86, {"strobing"})):
+            with self.subTest(levels=(low, high)):
+                def look(at, label, x, y, subject, clean):
+                    return (high if .5 <= at < 1.7 and (5 * at + .01) % 1 < .5 else low,) * 3
+                self.assertEqual(expected, flash_codes(measured(look, size=(3, 3), keys=SHORT_KEYS)))
+
+    def test_slow_exposure_changes_and_fading_colour_do_not_complete_a_fourth_flash(self):
+        strokes = (.6, .71, .85)
+
+        def dip(at, restore):
+            level = 24 + 75 * max(0, 1 - at / .48)
+            return level + 75 * min(1, max(0, (at - .92) / .48)) if restore else level
+
+        def ember(at, start):  # white, then orange, then red, then dark: one flash
+            age = at - start
+            return None if age < 0 else (230,) * 3 if age < .04 else (230, 120, 24) if age < .08 else (230, 24, 24) if age < .12 else None
+
+        looks = {
+            "pull-down": lambda at: 200 if any(0 <= at - s < .05 - 1e-7 for s in strokes) else round(dip(at, False)),
+            "pull-down and recovery": lambda at: 200 if any(0 <= at - s < .05 - 1e-7 for s in strokes) else round(dip(at, True)),
+            "three embers": lambda at: next(filter(None, (ember(at, s) for s in (.5, .75, 1.0))), 24),
+        }
+        for (name, pick), fps in product(looks.items(), (24, 30, 60, 120)):
+            with self.subTest(name=name, fps=fps):
+                def look(at, label, x, y, subject, clean):
+                    value = pick(at)
+                    return value if isinstance(value, tuple) else (value,) * 3
+                self.assertEqual({"brief-flicker"}, flash_codes(measured(look, fps=fps, size=(3, 3), keys=SHORT_KEYS)))
+
+    def test_small_arcs_in_different_places_do_not_add_up_to_a_full_frame_flash(self):
+        def storm(strokes):
+            def look(at, label, x, y, subject, clean):
+                arc = .7 < at < 1.5 and (x - int((at + 1e-7) * 55)) % 20 == 0  # crosses every column in turn
+                return (205,) * 3 if arc or any(0 <= at - s < .05 - 1e-7 for s in strokes) else (32,) * 3
+            return look
+        for fps in (24, 30, 60, 120):
+            with self.subTest(fps=fps):
+                three = flash_codes(measured(storm((.8, .91, 1.05)), fps=fps, size=(20, 2), keys=SHORT_KEYS))
+                self.assertIn("brief-flicker", three)
+                self.assertNotIn("strobing", three)
+                four = flash_codes(measured(storm((.8, .91, 1.05, 1.2)), fps=fps, size=(20, 2), keys=SHORT_KEYS))
+                self.assertEqual({"strobing"}, four)
 
     def test_brief_burst_passes_only_with_a_reason(self):
         self.assert_exit(0, self.make_brief())
@@ -883,6 +1036,58 @@ class DirectorTests(unittest.TestCase):
             with self.subTest(recycled=name):
                 self.assert_exit(1, append("rounds.json", path))
         self.assertEqual(1, len(load(self.tmp / "rounds.json")["rounds"]))
+
+    def test_iteration_rechecks_the_whole_visual_record_and_every_recorded_round(self):
+        from forge.vfx._io import GateError
+        from forge.vfx.iterate import receipt
+
+        self.assert_exit(0, self.make_brief())
+        reports = []
+        for shift in (0, 6, 12):
+            frames = self.capture(shift=shift)
+            _, report, sheet = self.review(frames)
+            self.assert_exit(0, self.review(frames, self.visual(report))[0])
+            reports.append((report, sheet))
+        base = reports[0][0]
+
+        def init(name, baseline):
+            return self.cli("iterate.py", "init", self.tmp / name, "--baseline", baseline, "--max-rounds", 4,
+                            "--weakness", "Contact is light")
+
+        def append(after):
+            return self.cli("iterate.py", "record", self.tmp / "rounds.json", "--after", after, "--beat", "contact",
+                            "--change", "Lower the pose", "--before-evidence", "Floating", "--after-evidence", "Lower",
+                            "--choice", "revert", "--weakness", "Contact is light")
+
+        for name, edit in (("no reviewer", {"reviewer": None}), ("blank reviewer", {"reviewer": " "}), ("no notes", {"beats": None}),
+                           ("four notes", {"beats": {b: NOTES[b] for b in BEATS[:4]}}),
+                           ("repeated note", {"beats": {**NOTES, "contact": NOTES["commitment"]}}),
+                           ("no contact answer", {"weaponAtContact": None}),
+                           ("hidden at contact", {"weaponAtContact": {**SEEN, "visible": False}}),
+                           ("other capture", {"captureSha256": "0" * 64}), ("extra field", {"note": "approved"})):
+            with self.subTest(edited=name):
+                saved = load(base)
+                visual = {key: value for key, value in {**saved["visual"], **edit}.items() if value is not None}
+                edited = save(self.tmp / "edited-report.json", {**saved, "visual": visual})
+                with self.assertRaisesRegex(GateError, "visual"):
+                    receipt(edited)
+        self.assert_exit(1, init("edited.json", edited))
+        self.assertFalse((self.tmp / "edited.json").exists())
+        receipt(base)
+
+        self.assert_exit(0, init("rounds.json", base))
+        self.assert_exit(0, append(reports[1][0]))
+        before = load(self.tmp / "rounds.json")
+        rejected, sheet = reports[1]
+        for path, data in ((rejected, rejected.read_bytes() + b"\n"), (sheet, b"another picture")):
+            with self.subTest(changed=path.name):
+                original = path.read_bytes()
+                path.write_bytes(data)
+                result = append(reports[2][0])
+                path.write_bytes(original)
+                self.assert_exit(1, result)
+                self.assertEqual(before, load(self.tmp / "rounds.json"))
+        self.assert_exit(0, append(reports[2][0]))
 
     def test_notes_need_content_beyond_filler_and_work_without_spaces(self):
         self.assert_exit(0, self.make_brief())
@@ -977,7 +1182,9 @@ class DirectorTests(unittest.TestCase):
         source = Path(review.__file__).read_text(encoding="utf-8")
         self.assertEqual(set(re.findall(r'(?:flag\(|yield )"([a-z-]+)"', source)), rows.keys())
         self.assertEqual(review.REVIEWABLE_FLAGS, {code for code, answer in rows.items() if answer != "No"})
-        self.assertFalse(review.reviewable({"code": "subject-hidden", "where": "contact"}))
+        self.assertNotIn("subject-hidden", source)
+        # A reader who runs the blocks in order must not meet the export that needs the runtime first.
+        self.assertLess(document.index("\ncp forge/tests/fixtures"), document.index("\nnode forge/vfx/export_catalogue.mjs"))
 
     def test_documented_hammer_inputs_form_one_valid_workflow(self):
         import re

@@ -18,7 +18,8 @@
    on desktop and mobile, with cue sites, timing and the main silhouette intact. Do not call a
    dust approximation volumetric unless that implementation actually is.
 5. Capture the review times, FX-off comparisons and subject masks. Inspect the saved contact sheet,
-   playback and 390 px mobile view. Record separate visual evidence for every beat. Check sound
+   playback and 390 px mobile view. Record separate visual evidence for every beat, and say from the
+   enlarged clean/beauty pair whether the weapon is visible at contact. Check sound
    and seek/replay independently; a clean set of stills cannot verify them.
 6. Compare one change to the retained best round, with before/after evidence at the weakest beat.
    If the cap is reached, deliver the best passing result or clearly report the blocker and what

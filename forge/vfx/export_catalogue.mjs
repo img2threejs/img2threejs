@@ -1,5 +1,5 @@
 // Offline exporter for the integrated runtime. Import trusted local modules only.
-import { mkdir, realpath, stat, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, realpath, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, relative, isAbsolute, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -8,12 +8,14 @@ const IDS = ['lightning', 'fire', 'smoke', 'weapon-trail', 'shockwave', 'destruc
 
 // Resolve links in the part of the path that exists; the file or its folders may not exist yet.
 async function realOutput(path) {
-  try {
-    return await realpath(path);
-  } catch (error) {
-    if (error.code !== 'ENOENT' || dirname(path) === path) throw error;
-    return join(await realOutput(dirname(path)), basename(path));
-  }
+  const entry = await lstat(path).catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+  });
+  if (!entry) return join(await realOutput(dirname(path)), basename(path));
+  return realpath(path).catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+    throw new Error(`output path has a broken link: ${path}`);
+  });
 }
 
 async function main([runtime, option, out, ...extra]) {
@@ -29,21 +31,18 @@ async function main([runtime, option, out, ...extra]) {
     }
   }));
   const output = resolve(out);
-  const inside = relative(await realpath(runtime), await realOutput(output));
+  const target = await realOutput(output);
+  const inside = relative(await realpath(runtime), target);
   if (!isAbsolute(inside) && inside !== '..' && !inside.startsWith(`..${sep}`)) {
     throw new Error(`output path is inside the runtime folder: ${out}`);
   }
-  const target = await stat(output, { bigint: true }).catch(error => {
+  if (files.includes(target)) throw new Error(`output path is a runtime module: ${out}`);
+  // Writing through a link would change a file under another name.
+  const existing = await lstat(output).catch(error => {
     if (error.code !== 'ENOENT') throw error;
-    return null;
   });
-  if (target) {
-    for (const file of files) {
-      const input = await stat(file, { bigint: true });
-      if (input.dev === target.dev && input.ino === target.ino) {
-        throw new Error(`output path aliases a runtime module: ${out}`);
-      }
-    }
+  if (existing?.isSymbolicLink() || existing?.nlink > 1 && existing.isFile()) {
+    throw new Error(`output path is a link; name a new file or remove it: ${out}`);
   }
   const [{ QUALITY }, ...entries] = await Promise.all(files.map(file => import(pathToFileURL(file).href)));
   if (!QUALITY || typeof QUALITY !== 'object' || Array.isArray(QUALITY)) {

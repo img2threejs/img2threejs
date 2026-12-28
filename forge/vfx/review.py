@@ -5,6 +5,7 @@ import argparse
 from collections import deque
 import hashlib
 import json
+import math
 from pathlib import Path
 import re
 import sys
@@ -18,20 +19,21 @@ from forge.vfx._io import number, protect_inputs, read_json, run, text, write_js
 from forge.vfx.plan import BEATS, TIERS, TIME_TOLERANCE, validate_plan
 
 MAX_SAMPLE_GAP = 1 / 24
-METRIC_VERSION = 3
-REVIEWABLE_FLAGS = frozenset(("subject-obscured", "subject-hidden", "weak-contact-contrast", "weak-motion",
+METRIC_VERSION = 4
+REVIEWABLE_FLAGS = frozenset(("subject-obscured", "weak-contact-contrast", "weak-motion",
                               "brief-flicker", "partial-flicker"))
-VISUAL_FIELDS = frozenset(("captureSha256", "reviewer", "decision", "beats", "acceptedFlags"))
+VISUAL_FIELDS = frozenset(("captureSha256", "reviewer", "decision", "beats", "weaponAtContact", "acceptedFlags"))
 THRESHOLDS = {
     "whiteChannelMin": 250, "whiteFractionMax": 0.18,
     "blackLumaMax": 8, "blackFractionMin": 0.98,
-    # A flash is two opposing changes. Seven changes in under a second is more than three flashes.
-    "flashDeltaMin": 55, "flashWindowSeconds": 1.0, "flashGridMax": 24,
+    # A change is 55 of 255 levels in R, G or B, or 0.10 of relative luminance. A flash is two opposing
+    # changes, so seven changes in under a second is more than three flashes.
+    "flashDeltaMin": 55, "flashLuminanceMin": 0.10, "flashWindowSeconds": 1.0, "flashGridMax": 24,
     "strobeTransitionsMin": 7, "strobeAreaMin": 0.6, "partialFlickerAreaMin": 0.25,
-    "briefTransitionsMin": 5, "briefFlickerAreaMin": 0.6,
+    "briefTransitionsMin": 5, "briefFlickerAreaMin": 0.6, "slowChangeSeconds": 1 / 6,
     "contactContrastGainMin": 0.02, "motionMin": 0.01,
     "subjectDeltaMax": 48, "subjectRetentionMin": 0.35,
-    "edgeContrastCap": 24, "subjectVisibilityMin": 0.25, "subjectClearMin": 0.6,
+    "edgeContrastCap": 24, "edgeSupportMin": 8, "edgeContrastMin": 6, "subjectClearMin": 0.6,
     "residueDeltaMin": 20, "residueFractionMax": 0.02,
 }
 
@@ -97,19 +99,25 @@ def block_means(plane, width, spans_x, spans_y):
     """Mean level of each grid block, row by row."""
     means = []
     for top, bottom in spans_y:
-        starts = range(top * width, bottom * width, width)
+        rows = [plane[y * width:(y + 1) * width] for y in range(top, bottom)]
         for left, right in spans_x:
-            total = sum(sum(plane[start + left:start + right]) for start in starts)
+            total = sum(b"".join([row[left:right] for row in rows]))
             means.append(total / ((right - left) * (bottom - top)))
     return means
 
 
-class FlickerMeter:
-    """Count opposing brightness or colour changes per grid block, then add up the affected area.
+# Linear light for each sRGB byte, so sums over a block give relative luminance.
+LINEAR = bytes(round(255 * (v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4))
+               for v in (level / 255 for level in range(256)))
 
-    Each block keeps its last turning level in luma, R, G and B. A change counts once the level has
-    moved flashDeltaMin away from it, however many samples that takes, so ramps and frame rates do
-    not matter. Blocks are counted whatever their phase: two halves flashing in turn both count.
+
+class FlickerMeter:
+    """Count opposing changes in brightness or colour, per grid block and for the frame as a whole.
+
+    A block follows R, G, B and relative luminance. A track changes once it has moved a full step from
+    its last turning level, however many samples that takes, so ramps and frame rates do not matter.
+    Tracks that move together, or go on moving the same way, are one change. The frame changes when
+    enough blocks change at the same moment, whichever way each one goes.
     """
     def __init__(self, width, height):
         t, grid = THRESHOLDS, THRESHOLDS["flashGridMax"]
@@ -118,65 +126,136 @@ class FlickerMeter:
         self.width, (self.spans_x, self.spans_y) = width, spans
         self.weights = [(right - left) * (bottom - top) / (width * height)
                         for top, bottom in self.spans_y for left, right in self.spans_x]
-        self.low = self.high = None
-        self.rules = {"over": (t["strobeTransitionsMin"], t["partialFlickerAreaMin"]),
-                      "brief": (t["briefTransitionsMin"], t["briefFlickerAreaMin"])}
-        self.live = dict.fromkeys(self.rules)
-        self.peaks = dict.fromkeys(self.rules, 0.0)
-        self.episodes = []
+        self.history = [deque(maxlen=t["strobeTransitionsMin"]) for _ in self.weights]  # [time, was it slow]
+        self.signs = [{} for _ in self.weights]  # tracks in each block's latest change, and their direction
+        self.frame = deque(maxlen=t["strobeTransitionsMin"])  # [time, was it slow, area]
+        self.together, self.pool = set(), []  # blocks in the latest frame change; changes not yet in one
+        self.low = self.pixels = None
+        self.live, self.peaks, self.episodes = {}, {}, []
 
-    def add(self, at, luma, pixels, channels):
-        planes = [luma] if channels <= 2 else [luma, *(pixels[c::channels] for c in range(3))]
-        levels = [level for plane in planes for level in block_means(plane, self.width, self.spans_x, self.spans_y)]
-        if channels <= 2:
-            levels *= 4  # grey repeats in R, G and B
+    def levels(self, pixels, channels):
+        planes = [pixels[c::channels] for c in range(3 if channels >= 3 else 1)]
+        rgb = [block_means(plane, self.width, self.spans_x, self.spans_y) for plane in planes]
+        light = [block_means(plane.translate(LINEAR), self.width, self.spans_x, self.spans_y) for plane in planes]
+        if len(planes) == 1:
+            rgb, light = rgb * 3, light * 3
+        # Scaled so that one step means the same on every track.
+        scale = THRESHOLDS["flashDeltaMin"] / (255 * THRESHOLDS["flashLuminanceMin"])
+        luminance = [scale * (0.2126 * r + 0.7152 * g + 0.0722 * b) for r, g, b in zip(*light)]
+        return [*luminance, *rgb[0], *rgb[1], *rgb[2]]
+
+    def add(self, at, pixels, channels):
+        if pixels != self.pixels:  # held frames repeat exactly
+            self.pixels, self.current = pixels, self.levels(pixels, channels)
+        levels, step = self.current, THRESHOLDS["flashDeltaMin"]
         if self.low is None:
             self.low, self.high, self.direction = levels[:], levels[:], [0] * len(levels)
-            self.changes = [deque(maxlen=THRESHOLDS["strobeTransitionsMin"]) for _ in levels]
+            self.left_low, self.left_high = [at] * len(levels), [at] * len(levels)
             return
-        low, high, direction, step = self.low, self.high, self.direction, THRESHOLDS["flashDeltaMin"]
+        low, high, direction, fresh = self.low, self.high, self.direction, []
         for i, level in enumerate(levels):
             if direction[i] <= 0 and level - low[i] >= step:
-                direction[i] = 1
+                sign, since = 1, self.left_low[i]
             elif direction[i] >= 0 and high[i] - level >= step:
-                direction[i] = -1
+                sign, since = -1, self.left_high[i]
             else:
+                # A change starts at the last sample near the turning level; noise there is not a start.
                 low[i], high[i] = min(low[i], level), max(high[i], level)
+                if level <= low[i] + step / 5:
+                    self.left_low[i] = at
+                if level >= high[i] - step / 5:
+                    self.left_high[i] = at
                 continue
+            direction[i] = sign
             low[i] = high[i] = level
-            self.changes[i].append(at)
+            self.left_low[i] = self.left_high[i] = at
+            self.change(at, since, *divmod(i, len(self.weights)), sign, fresh)
+        if fresh:
+            self.frame_change(at, fresh)
+        n = THRESHOLDS["briefTransitionsMin"]
         since = at - THRESHOLDS["flashWindowSeconds"] + TIME_TOLERANCE
-        blocks = len(self.weights)
-        for kind, (needed, minimum) in self.rules.items():
-            active = {i % blocks for i, row in enumerate(self.changes) if len(row) >= needed and row[-needed] > since}
-            area = sum(self.weights[i] for i in active)
-            self.peaks[kind] = max(self.peaks[kind], area)
-            if area < minimum - 1e-9:
-                self.live[kind] = None
-                continue
-            episode = self.live[kind]
-            if episode is None:
-                episode = self.live[kind] = {"kind": kind, "start": at, "at": at, "area": area}
-                self.episodes.append(episode)
-            episode["end"] = at
-            if area > episode["area"] + 1e-9:
-                episode.update(at=at, area=area)
+        self.flag("strobing", at, min(row[2] for row in self.frame) if self.strobes(self.frame, since) else 0, "strobeAreaMin")
+        self.flag("partial-flicker", at, sum(
+            weight for weight, rows in zip(self.weights, self.history) if self.strobes(rows, since)), "partialFlickerAreaMin")
+        self.flag("brief-flicker", at, sum(
+            weight for weight, rows in zip(self.weights, self.history)
+            if len(rows) >= n and rows[-n][0] > since), "briefFlickerAreaMin")
+
+    def change(self, at, since, track, block, sign, fresh):
+        rows, signs = self.history[block], self.signs[block]
+        opposes = signs.get(track) == -sign or (track not in signs and sign not in signs.values())
+        if rows and (since < rows[-1][0] or not opposes):
+            signs.setdefault(track, sign)  # the same event, seen by one more track
+            return
+        self.signs[block] = {track: sign}
+        rows.append([at, self.slow(at - since)])
+        fresh.append((since, block))
+
+    @staticmethod
+    def slow(seconds):
+        return seconds > THRESHOLDS["slowChangeSeconds"] + TIME_TOLERANCE
+
+    def frame_change(self, at, fresh):
+        """Add a frame change if enough blocks were changing at one common moment."""
+        near = MAX_SAMPLE_GAP - TIME_TOLERANCE  # one 24 Hz sample: the same event at any capture rate
+        for since, block in fresh:
+            if self.frame and block not in self.together and (
+                    since < self.frame[-1][0] or at - self.frame[-1][0] <= near):
+                self.together.add(block)  # a late part of the previous frame change
+                self.frame[-1][2] += self.weights[block]
+            else:
+                self.pool.append((min(since, at - near), at, block))
+        self.pool = [row for row in self.pool if row[1] > at - THRESHOLDS["flashWindowSeconds"]]
+        earliest = min((row[0] for row in self.pool if row[1] == at), default=at)
+        for moment in {row[0] for row in self.pool if row[0] >= earliest}:
+            blocks = {block for start, end, block in self.pool if start <= moment < end}
+            area = sum(self.weights[block] for block in blocks)
+            if area >= THRESHOLDS["strobeAreaMin"] - 1e-9:
+                self.frame.append([at, self.slow(at - moment), area])
+                self.together, self.pool = blocks, []
+                return
+
+    @staticmethod
+    def strobes(rows, since):
+        """More than three flashes since then; a slow lead-in or recovery is not a part of them."""
+        return len(rows) == rows.maxlen and rows[0][0] > since and not rows[0][1] and not rows[-1][1]
+
+    def flag(self, kind, at, area, minimum):
+        self.peaks[kind] = max(self.peaks.get(kind, 0), area)
+        if area < THRESHOLDS[minimum] - 1e-9:
+            self.live[kind] = None
+            return
+        episode = self.live.get(kind)
+        if episode is None:
+            episode = self.live[kind] = {"kind": kind, "start": at, "at": at, "area": area}
+            self.episodes.append(episode)
+        episode["end"] = at
+        if area > episode["area"] + 1e-9:
+            episode.update(at=at, area=area)
 
     def flags(self):
-        strobes = [row for row in self.episodes
-                   if row["kind"] == "over" and row["area"] >= THRESHOLDS["strobeAreaMin"] - 1e-9]
+        strobes = [row for row in self.episodes if row["kind"] == "strobing"]
         for row in self.episodes:
-            if row in strobes:
-                yield "strobing", row["at"], row["area"]
-            elif row["kind"] == "over":
-                yield "partial-flicker", row["at"], row["area"]
-            elif not any(row["start"] <= s["end"] and s["start"] <= row["end"] for s in strobes):
-                yield "brief-flicker", row["at"], row["area"]
+            if row in strobes or not any(row["start"] <= s["end"] and s["start"] <= row["end"] for s in strobes):
+                yield row["kind"], row["at"], row["area"]
 
     def summary(self):
         return {"grid": [len(self.spans_x), len(self.spans_y)],
-                "peakAreaThreeFlashesPerSecond": round(self.peaks["brief"], 6),
-                "peakAreaOverThreeFlashesPerSecond": round(self.peaks["over"], 6)}
+                "peakAreaThreeFlashesPerSecond": round(self.peaks.get("brief-flicker", 0), 6),
+                "peakAreaOverThreeFlashesPerSecond": round(self.peaks.get("partial-flicker", 0), 6),
+                "peakAreaOverThreeFlashesTogether": round(self.peaks.get("strobing", 0), 6)}
+
+
+def one_line(points, limit) -> bool:
+    """Do all these points lie along one straight line, no wider than limit?"""
+    count = len(points)
+    if not count:
+        return False
+    mx, my = (sum(axis) / count for axis in zip(*points))
+    xx = sum((x - mx) ** 2 for x, _ in points) / count
+    yy = sum((y - my) ** 2 for _, y in points) / count
+    xy = sum((x - mx) * (y - my) for x, y in points) / count
+    return max(0, (xx + yy) / 2 - math.hypot((xx - yy) / 2, xy)) <= limit ** 2
 
 
 def weapon_visibility(actual, channels, clean, clean_channels, mask, width, height) -> dict:
@@ -186,12 +265,16 @@ def weapon_visibility(actual, channels, clean, clean_channels, mask, width, heig
     excess stays near zero. For a weapon whose own detail rivals its outline, the match between
     its FX-on and FX-off detail is used instead when it is higher. Contrast is the largest R, G or
     B difference, capped so a few bright bolts cannot stand in for the whole outline.
+
+    These numbers only point the reader at a contact frame worth a second look. They cannot prove
+    that a weapon is visible: any straight edge or glow in the right place adds contrast.
     """
     cap = THRESHOLDS["edgeContrastCap"]
     lag = max(1, round(min(width, height) / 130))
     fx, base = rgb_channels(actual, channels), rgb_channels(clean, clean_channels)
     sums = {True: [0] * 3, False: [0] * 3}  # across the edge / inside: pairs, FX-on and FX-off contrast
     cross = square = 0
+    seen_on, seen_off = [], []  # where the outline still shows contrast, FX-on and FX-off
 
     def contrast(planes, a, b):
         return min(cap, max(abs(plane[a] - plane[b]) for plane in planes))
@@ -203,7 +286,14 @@ def weapon_visibility(actual, channels, clean, clean_channels, mask, width, heig
                 b = a + step
                 if mask[a] or mask[b]:
                     on, off = contrast(fx, a, b), contrast(base, a, b)
-                    row = sums[mask[a] != mask[b]]
+                    edge = mask[a] != mask[b]
+                    if edge:
+                        point = (a % width + b % width, a // width + b // width)
+                        if on >= THRESHOLDS["edgeSupportMin"]:
+                            seen_on.append(point)
+                        if off >= THRESHOLDS["edgeSupportMin"]:
+                            seen_off.append(point)
+                    row = sums[edge]
                     row[0] += 1
                     row[1] += on
                     row[2] += off
@@ -217,31 +307,52 @@ def weapon_visibility(actual, channels, clean, clean_channels, mask, width, heig
     covariance, variance = cross / count - mean_on * mean_off, square / count - mean_off * mean_off
     # A clean contrast of a level or two is not a visible weapon either; the floors keep it near zero.
     score = max(0.0, excess / max(clean_excess, 2), covariance / max(variance, 4))
+    # Points are doubled midpoints, hence twice the lag. A blade that is itself one line is no surprise.
+    straight = one_line(seen_on, 2 * lag) and not one_line(seen_off, 2 * lag)
     return {"subjectVisibility": round(score, 6), "edgeContrast": round(edge_on / edges, 3),
-            "cleanEdgeContrast": round(edge_off / edges, 3)}
+            "cleanEdgeContrast": round(edge_off / edges, 3), "edgeOnOneLine": straight}
 
 
-def rgb_thumb(pixels: bytearray, channels: int, width: int, height: int, tw: int, th: int) -> bytes:
+def rgb_tile(pixels: bytearray, channels: int, width: int, box, tw: int, th: int) -> bytes:
+    """Copy the box (left, top, right, bottom) at tw by th pixels."""
+    left, top, right, bottom = box
     tile = bytearray()
     for y in range(th):
-        row = (y * height // th) * width
+        row = (top + y * (bottom - top) // th) * width + left
         for x in range(tw):
-            i = (row + x * width // tw) * channels
+            i = (row + x * (right - left) // tw) * channels
             tile.extend(pixels[i:i + 3] if channels >= 3 else bytes((pixels[i],)) * 3)
     return bytes(tile)
 
 
-def contact_sheet(tiles: list[bytes], width: int, height: int) -> bytes:
+def weapon_box(mask: bytes, width: int, height: int) -> list[int]:
+    """The weapon's bounds in the mask, with a margin of a fifth of its longer side."""
+    rows = [y for y in range(height) if 255 in mask[y * width:(y + 1) * width]]
+    columns = [x for x in range(width) if 255 in mask[x::width]]
+    margin = 2 + max(rows[-1] - rows[0], columns[-1] - columns[0]) // 5
+    return [max(0, columns[0] - margin), max(0, rows[0] - margin),
+            min(width, columns[-1] + 1 + margin), min(height, rows[-1] + 1 + margin)]
+
+
+def contact_sheet(tiles: list[bytes], width: int, height: int, crop) -> bytes:
+    """Six frames in two rows, then the weapon at contact enlarged: FX-off on the left, beauty on the right."""
     gap = 4
-    stride = width * 3
     across = 3 * width + gap * 2
-    down = 2 * height + gap
+    box, looks = crop
+    scale = min((across - gap) / 2 / (box[2] - box[0]), across / (box[3] - box[1]))
+    cw, ch = (max(1, int((box[i + 2] - box[i]) * scale)) for i in (0, 1))
+    down = 2 * (height + gap) + ch
     pixels = bytearray(b"\x18" * (across * down * 3))
-    for index, tile in enumerate(tiles):
-        col, row = index % 3, index // 3
-        for y in range(height):
-            start = ((row * (height + gap) + y) * across + col * (width + gap)) * 3
+
+    def paste(tile, stride, left, top):
+        for y in range(len(tile) // stride):
+            start = ((top + y) * across + left) * 3
             pixels[start:start + stride] = tile[y * stride:(y + 1) * stride]
+
+    for index, tile in enumerate(tiles):
+        paste(tile, width * 3, index % 3 * (width + gap), index // 3 * (height + gap))
+    for side, look in enumerate(looks):
+        paste(rgb_tile(*look, box, cw, ch), cw * 3, side * (across + gap) // 2, 2 * (height + gap))
     return png(across, down, 3, pixels)
 
 
@@ -307,7 +418,7 @@ def measure(manifest: dict, manifest_path: Path, times: dict, paths, binding) ->
     t = THRESHOLDS
     by_time = {at: label for label, at in times.items()}
     tiles, flags, samples, beats = [], [], [], {}
-    last_key_luma = size = flicker = None
+    last_key_luma = size = flicker = crop = None
 
     def flag(code, at, value, where=None):
         flags.append({"code": code, "at": at, "where": where or f"{at:.3f}s", "value": round(value, 6)})
@@ -330,7 +441,7 @@ def measure(manifest: dict, manifest_path: Path, times: dict, paths, binding) ->
             flag("clipped-white", at, white)
         if black >= t["blackFractionMin"]:
             flag("black-frame", at, black)
-        flicker.add(at, luma, pixels, channels)
+        flicker.add(at, pixels, channels)
 
         label = by_time.get(at)
         if label is None:
@@ -356,17 +467,22 @@ def measure(manifest: dict, manifest_path: Path, times: dict, paths, binding) ->
             if label in ("commitment", "contact") and motion < t["motionMin"]:
                 flag("weak-motion", at, motion, label)
         metric.update(weapon_visibility(pixels, channels, clean, clean_channels, mask_luma, width, height))
-        visibility = metric["subjectVisibility"]
-        if metric["subjectRetention"] < t["subjectRetentionMin"] or t["subjectVisibilityMin"] <= visibility < t["subjectClearMin"]:
+        signs = [sign for sign, unclear in (
+            ("few-pixels-kept", metric["subjectRetention"] < t["subjectRetentionMin"]),
+            ("low-visibility", metric["subjectVisibility"] < t["subjectClearMin"]),
+            ("low-contrast", metric["edgeContrast"] < t["edgeContrastMin"]),
+            ("one-straight-edge", metric["edgeOnOneLine"])) if unclear]
+        if signs:
             flag("subject-obscured", at, metric["subjectRetention"], label)
-            flags[-1]["visibility"] = visibility  # near 0 when buried, about 1 or more when merely relit
-        if visibility < t["subjectVisibilityMin"]:
-            flag("subject-hidden", at, visibility, label)
+            flags[-1].update(visibility=metric["subjectVisibility"], signs=signs)
+        if label == "contact":
+            metric["sheetCrop"] = weapon_box(mask_luma, width, height)
+            crop = metric["sheetCrop"], ((clean, clean_channels, width), (pixels, channels, width))
         if label == "end":
             metric["residue"] = residue_fraction(pixels, channels, clean, clean_channels, t["residueDeltaMin"], count)
             if metric["residue"] > t["residueFractionMax"]:
                 flag("end-residue", at, metric["residue"], label)
-        tiles.append(rgb_thumb(pixels, channels, width, height, tw, th))
+        tiles.append(rgb_tile(pixels, channels, width, (0, 0, width, height), tw, th))
         beats[label] = metric
         last_key_luma = luma
 
@@ -381,7 +497,7 @@ def measure(manifest: dict, manifest_path: Path, times: dict, paths, binding) ->
               "captureSha256": binding.hexdigest(), "sampleCount": len(samples), "thresholds": t,
               "samples": samples, "beats": {label: beats[label] for label in BEATS}, "end": beats["end"],
               "contactContrastGain": gain, "flicker": flicker.summary(), "flags": flags}
-    return result, contact_sheet(tiles, tw, th)
+    return result, contact_sheet(tiles, tw, th, crop)
 
 
 def unspaced(char: str) -> bool:
@@ -402,24 +518,20 @@ def meaningful_words(value) -> tuple[str, ...]:
     return ()
 
 
-def reviewable(flag: dict) -> bool:
-    return flag["code"] in REVIEWABLE_FLAGS and (flag["code"], flag.get("where")) != ("subject-hidden", "contact")
-
-
 def reason_for(flag: dict, reasons: dict):
     """The reason that covers this flag, or None if it still blocks."""
     reason = reasons.get(flag["code"])
     if isinstance(reason, dict):
         reason = reason.get(flag.get("where"))
-    return reason if reviewable(flag) else None
+    return reason if flag["code"] in REVIEWABLE_FLAGS else None
 
 
-def reason_problems(flags: list[dict], reasons) -> list[str]:
+def reason_problems(flags: list[dict], reasons, seen: set) -> list[str]:
     if not isinstance(reasons, dict):
         return ["acceptedFlags: expected an object keyed by flag code"]
-    problems, seen = [], set()
+    problems = []
     for code, value in reasons.items():
-        places = [flag.get("where") for flag in flags if flag["code"] == code and reviewable(flag)]
+        places = [flag.get("where") for flag in flags if flag["code"] == code and code in REVIEWABLE_FLAGS]
         if not places:
             problems.append(f"acceptedFlags.{code}: not a measured flag that can be accepted")
             continue
@@ -436,6 +548,22 @@ def reason_problems(flags: list[dict], reasons) -> list[str]:
             elif words in seen:
                 problems.append(f"acceptedFlags.{code}.{where}: reason repeats another one")
             seen.add(words)
+    return problems
+
+
+def contact_problems(answer, decision) -> list[str]:
+    """Only a person or model who looked can say that the weapon is visible; insist on that answer."""
+    if (not isinstance(answer, dict) or answer.keys() != {"visible", "where", "evidence"}
+            or type(answer["visible"]) is not bool):
+        return ['weaponAtContact: look at the enlarged contact crop, then write '
+                '{"visible": true or false, "where": "...", "evidence": "..."}']
+    problems = []
+    if not text(answer["where"]):
+        problems.append("weaponAtContact.where: say where in the crop the weapon is, or should be")
+    if not meaningful_words(answer["evidence"]):
+        problems.append("weaponAtContact.evidence: note is too short or only filler")
+    if decision == "pass" and not answer["visible"]:
+        problems.append("weaponAtContact: a weapon that is not visible at contact cannot pass; choose refine")
     return problems
 
 
@@ -464,12 +592,22 @@ def visual_gate(result: dict, record: dict | None) -> dict:
             elif words in seen:
                 problems.append(f"beats.{beat}: note repeats another beat")
             seen.add(words)
-    reasons = record.get("acceptedFlags", {})
-    problems += reason_problems(result["flags"], reasons)
+    answer = record.get("weaponAtContact")
+    contact = contact_problems(answer, record.get("decision"))
+    problems += contact
+    seen = set() if contact else {meaningful_words(answer["evidence"])}
+    problems += reason_problems(result["flags"], record.get("acceptedFlags", {}), seen)
     if problems:
         return {"status": "incomplete", "problems": problems}
-    return {"status": record["decision"], "reviewer": record["reviewer"], "beats": observations,
-            "acceptedFlags": reasons}
+    return {**record, "status": record["decision"]}
+
+
+def verdict(report: dict, visual: dict) -> dict:
+    """What the measured flags and a checked visual record add up to."""
+    accepted = visual.get("acceptedFlags", {}) if visual["status"] == "pass" else {}
+    blockers = sum(reason_for(flag, accepted) is None for flag in report["flags"])
+    passed = visual["status"] == "pass" and not blockers
+    return {"status": "pass" if passed else "blocked", "acceptedFlags": accepted, "blockers": blockers}
 
 
 def measurement_sha(report: dict, sheet: bytes) -> str:
@@ -480,7 +618,7 @@ def measurement_sha(report: dict, sheet: bytes) -> str:
 def split_report(report: dict) -> tuple[dict, str | None]:
     """Separate the measured part of a saved report from its checksum and review fields."""
     measured = {key: value for key, value in report.items()
-                if key not in ("measurementSha256", "acceptedFlags", "visual", "status", "contactSheet")}
+                if key not in ("measurementSha256", "acceptedFlags", "visual", "status", "blockers", "contactSheet")}
     return measured, report.get("measurementSha256")
 
 
@@ -528,18 +666,15 @@ def main() -> int:
     else:
         report, checksum = cached
     visual = visual_gate(report, read_json(args.visual_review) if args.visual_review else None)
-    accepted = visual.get("acceptedFlags", {}) if visual["status"] == "pass" else {}
-    blockers = sum(reason_for(flag, accepted) is None for flag in report["flags"])
-    passed = visual["status"] == "pass" and not blockers
-    report.update(visual=visual, acceptedFlags=accepted, status="pass" if passed else "blocked",
+    report.update(verdict(report, visual), visual=visual,
                   contactSheet=str(args.sheet.resolve()), measurementSha256=checksum)
     write_json(args.out, report)
     reuse_note = " (measurements reused)" if cached is not None else ""
-    print(f"{report['status']}: {len(report['flags'])} measured flags, {blockers} blocking; "
+    print(f"{report['status']}: {len(report['flags'])} measured flags, {report['blockers']} blocking; "
           f"visual review {visual['status']}{reuse_note}")
     for problem in visual.get("problems", ()):
         print(f"visual review: {problem}")
-    return 0 if passed else 1
+    return 0 if report["status"] == "pass" else 1
 
 
 if __name__ == "__main__":
