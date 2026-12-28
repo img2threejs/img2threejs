@@ -11,7 +11,7 @@ For the highest quality, we recommend **native procedural Three.js**. Refine the
 For a quick textured GLB draft, you can use **Hyper3D** or **Tripo**. Both generators are optional.
 
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg?logo=apache&logoColor=white)](LICENSE)
-[![Version](https://img.shields.io/badge/version-2.5.0-green.svg?logo=semver&logoColor=white)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-2.5.1-green.svg?logo=semver&logoColor=white)](CHANGELOG.md)
 [![npm downloads](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fimg2threejs%2Fimg2threejs%2Fdownload-stats%2Fbadge-npm.json&logo=npm&logoColor=white)](https://www.npmjs.com/package/img2threejs)
 [![git clones](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fimg2threejs%2Fimg2threejs%2Fdownload-stats%2Fbadge-clones.json&logo=git&logoColor=white)](https://github.com/img2threejs/img2threejs/tree/download-stats)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg?logo=github&logoColor=white)](CONTRIBUTING.md)
@@ -328,20 +328,19 @@ For the script-by-script reference and the full list of output artifacts, see [d
 
 ## Roadmap
 
-**Current version · v2.5.0 — Editable procedural details**
+**Current version · v2.5.1 — Optional action runtime**
 
 Start with [one photo](#try-it-with-one-photo) and build [close-up details](grimoire/build/detail_construction.md)
 in native Three.js. The [lens and radio studies](grimoire/build/studies/README.md) show how to
-change a dimension, rebuild the model and check the result from several angles.
+change a dimension, rebuild the model and check the result from several angles. The
+[optional action runtime](docs/action-runtime.md) is for applications that choose to import it.
 
-**Latest GitHub release · [v2.4](https://github.com/img2threejs/img2threejs/releases/tag/v2.4)** · 2026-12-14
+**Latest GitHub release · [v2.5.1](https://github.com/img2threejs/img2threejs/releases/tag/v2.5.1)** · 2026-12-28
 
-- **Textured GLB** — Tripo charges per generation. Blender inspects, normalizes and renders the mesh.
-- **Image review** — Choose and authorize the host model to compare renders with your photo. Jev is optional.
-- **Routing** — Select runtimes and see why a route was rejected. Routed tasks stay pending after selection.
-- **Browser export** — Inspect geometry in world space or compare mesh buffers in local space.
+- **Optional action runtime** — A projected-size triangle budget swaps a static mesh for lighter geometry your application builds. One action clock drives a ring and a sound from the same cue. Both are [opt-in](docs/action-runtime.md).
+- **Weapon prompt** — Copy a [starting prompt](#create-a-weapon-with-an-epic-ultimate) for a weapon with an ultimate attack.
 
-To use the current source before publication, [pin its full commit SHA](docs/INSTALL.md#install-a-pinned-release).
+To use source newer than this release, [pin its full commit SHA](docs/INSTALL.md#install-a-pinned-release).
 The installer expects a three-part release tag. For the two-part `v2.4` tag, use the
 [release commit](ROADMAP.md#version-labels).
 
@@ -361,6 +360,8 @@ The installer expects a three-part release tag. For the two-part `v2.4` tag, use
   `animated-character` served by `plugin-character`. The static `character` domain is still built into the core. The "plugin
   ecosystem and API" originally slotted for the Procedural World bundle, shipped first as its own major.
 - **v2.0.1** (2026-11-05) — Profile preflight and plugin setup guidance help users identify missing plugins before a build.
+- **v2.4** — textured GLB build path, host-model review with explicit permission, clearer routing and browser mesh exporters.
+- **v2.5.0 — Editable procedural details** — one-photo guide, shape helpers and editable lens and radio studies.
 
 **Future themes** — none has a confirmed date or number.
 - **Character split** — the in-repo static `character` domain joins `plugin-character`, so the base names no domain and the v2.0 plugin split closes.
