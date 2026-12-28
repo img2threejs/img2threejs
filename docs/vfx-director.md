@@ -69,7 +69,15 @@ Bind a floor or scene landmark separately: scene mounts are not weapon sockets.
 
 ## 2. Write and validate the plan
 
-Export the catalogue from the trusted local integrated checkout (Node.js 18+, no dependencies):
+For the worked example, use the [fixture catalogue](../forge/tests/fixtures/vfx/catalogue.json):
+
+```sh
+cp forge/tests/fixtures/vfx/catalogue.json vfx-catalogue.json
+```
+
+For a real weapon, export the catalogue from the trusted local integrated checkout instead
+(Node.js 18+, no dependencies). This needs the action runtime in `runtime/vfx`; without it the
+exporter stops with `missing runtime module core.mjs`:
 
 ```sh
 node forge/vfx/export_catalogue.mjs runtime/vfx --out vfx-catalogue.json
@@ -77,14 +85,10 @@ node forge/vfx/export_catalogue.mjs runtime/vfx --out vfx-catalogue.json
 
 The exporter imports the twelve named `.mjs` modules, verifies each `META.id`, and writes
 `{ "modules": [META, ...], "quality": QUALITY }` using `QUALITY` from `core.mjs`. The output must be
-outside the runtime folder; links into it are followed and refused too. The modules
+outside the runtime folder, also when a folder link leads into it. An output that is itself a
+symbolic link, even a broken one, or a file with more than one hard link is refused. The modules
 are `lightning`, `fire`, `smoke`, `weapon-trail`, `shockwave`, `destruction`, `energy`, `particles`,
-`atmosphere`, `spirit`, `camera-fx` and `sound`. For the worked example only, use the
-[fixture catalogue](../forge/tests/fixtures/vfx/catalogue.json) in place of the runtime export:
-
-```sh
-cp forge/tests/fixtures/vfx/catalogue.json vfx-catalogue.json
-```
+`atmosphere`, `spirit`, `camera-fx` and `sound`.
 
 Select only effects that serve the actual weapon; do not use fixture parameters in production.
 
@@ -93,17 +97,17 @@ Select only effects that serve the actual weapon; do not use fixture parameters 
 | `version`, `duration` | `1`, positive total action seconds. |
 | `beats[]` | Exactly `anticipation`, `commitment`, `contact`, `consequence`, `aftermath`, in order. Each row has `id`, `at` (first at `0`; every window at least 1/30 s), `intent` and optional `sample` (inside the window, defaults to `at`). Choose `sample` for a readable pose. |
 | `sceneAnchors` | Map a name like `ground` to `{"space":"world","placement":"Static floor point at impact"}`. Bind it to a real independently placed Object3D. A mount that moves with the weapon belongs in the brief as a socket, never in this map. |
-| `cues[]` | `id`, `at`, `module`, `anchor` and `params`. Use a brief socket or world-space anchor and parameters from the module's `META`. Omitted parameters use its defaults. A `weapon-trail` row also needs `trailSockets: {base, tip}` naming distinct weapon sockets. Start a visible cue in anticipation. On each tier, a cue with nonzero estimated cost must start in the contact window or start earlier and still be live at contact. From contact onward, cues with nonzero cost on any tier must spread over at least 1/30 s. A cue live across contact counts as starting at contact; zero-cost cues do not count. |
+| `cues[]` | `id`, `at`, `module`, `anchor` and `params`. Use a brief socket or world-space anchor and parameters from the module's `META`. Omitted parameters use its defaults. A `weapon-trail` row also needs `trailSockets: {base, tip}` naming distinct weapon sockets. Start a visible cue in anticipation. On each tier, a cue with nonzero estimated cost must start in the contact window or start earlier and still be live at contact, by more than 0.0001 s. From contact onward, cues with nonzero cost on any tier must spread over at least 1/30 s. A cue live across contact counts as starting at contact; zero-cost cues do not count. |
 | `hits[]` | All earlier hits in chronological order, ending at the contact beat's start. Each has `at` and planned `strength` in `(0,1]`. The finisher must strictly exceed every earlier hit. This is direction intent, not a judgment based on the rendered output. |
 | `camera` | A framing/motion intent keyed by each beat id. |
-| `hitStop` | `{at, duration}`; starts at contact, lasts at most 250 ms and ends before or at consequence. `0` is valid for a reduced-motion action. |
+| `hitStop` | `{at, duration}`; starts at contact, lasts at most 250 ms and ends before or at consequence (0.0001 s late is allowed there, but never more than 250 ms in total). `0` is valid for a reduced-motion action. |
 | `soundLayers[]` | `{cue, role}` for every `sound` cue exactly once: `charge`, `foley`, `transient`, `body`, `debris`, `tail` or `air`. Use `[]` for deliberate silence. Runtime SFX only, not a music score. |
 | `budgets`, cue `cost` | Each has `mobile`, `desktop`, `cinematic`. Budgets specify `particles`, `lights`, `debris`, `postScale`; visual cues estimate the same resources (omit zero fields). Sound cues have no visual cost. |
 
 The planner sweeps cue lifetimes `[at, at + duration)` (clipped to action end). Concurrent
 particles/lights/debris add, while `postScale`, a resolution ratio, takes the largest active value.
 Peak estimates must fit within the authored budget, and authored budgets within exported QUALITY.
-Beat windows, the stagger and the hit-stop limit allow 0.0001 s for rounded times. Costs are your own
+Beat windows, the stagger and the end of the hit-stop allow 0.0001 s for rounded times. Costs are your own
 estimates: the planner cannot tell that a one-particle finisher is too weak, and the frame review
 only measures what was rendered.
 An estimate is not a device measurement: check live counters and draw calls/triangles in the
@@ -182,8 +186,8 @@ For every beat sample and at the end also supply:
 Paths are relative to the manifest and cannot leave its directory. `clean` and `subject` must not
 be any beauty file in the manifest, directly or through a link. A byte copy of a beauty frame cannot
 be detected, because an honest clean end frame looks the same. Keep the weapon sharp and in the same
-pose in `beauty` and `clean`: motion blur, defocus or a camera offset at the outline reads as a
-hidden weapon. All captures must share image dimensions and be opaque. Frame rendering
+pose in `beauty` and `clean`: motion blur, defocus or a camera offset at the outline reads as an
+unclear weapon. All captures must share image dimensions and be opaque. Frame rendering
 remains the application's responsibility. The end sample must come from the same clock's clear
 path, not from an independently constructed idle shot.
 
@@ -255,8 +259,9 @@ python3 forge/vfx/review.py vfx-plan.json --brief weapon-brief.json --catalogue 
 ```
 
 The first run above produces evidence and exits `1` even if the measurements are clean. Read the
-saved 3×2 sheet (beats left to right and top to bottom, then end), check the individual images and
-watch playback. Thresholds and measurements are in the report; don't retouch evidence or cut the
+saved sheet: two rows of three frames (beats left to right and top to bottom, then end), and below them
+the weapon area at contact, enlarged, with `clean` on the left and `beauty` on the right. Check the
+individual images and watch playback. Thresholds and measurements are in the report; don't retouch evidence or cut the
 test window to hide a flag. Each flag has `code`, `at`, `value` and `where`: the beat name for beat
 measurements, otherwise the time.
 
@@ -264,57 +269,68 @@ measurements, otherwise the time.
 | --- | --- | --- |
 | `clipped-white` | More than 18% of a frame has R, G and B all at 250 or above. | No |
 | `black-frame` | At least 98% of a frame has luma 8 or below. | No |
-| `strobing` | At least 60% of the frame changes back and forth at least seven times in under one second: more than three flashes. | No |
+| `strobing` | At least 60% of the frame changes at the same moment, back and forth at least seven times in under one second: three flashes and possibly a fourth. | No |
 | `end-residue` | More than 2% of the end frame differs from `clean` by 20 levels in R, G or B. | No |
-| `subject-hidden` | `subjectVisibility` is below 0.25. | At contact no; at other beats and the end yes |
-| `subject-obscured` | Under 35% of the weapon's pixels stay within 48 luma levels of `clean`, or `subjectVisibility` is from 0.25 to below 0.6. | Yes |
+| `subject-obscured` | The weapon may be hard to see. `signs` lists why: `few-pixels-kept` (under 35% of its pixels stay within 48 luma levels of `clean`), `low-visibility` (`subjectVisibility` below 0.6), `low-contrast` (`edgeContrast` below 6 levels), `one-straight-edge` (all contrast left at the outline lies on one straight line). | Yes |
 | `brief-flicker` | At least 60% of the frame changes at least five times in under one second, for example a triple stroke, or a charge flash and a double stroke. Not repeated for a burst that is already `strobing`. | Yes |
-| `partial-flicker` | At least 25% but under 60% of the frame changes at least seven times in under one second. | Yes |
+| `partial-flicker` | At least 25% of the frame is in places that each change at least seven times in under one second, but not together. Not repeated during `strobing`. | Yes |
 | `weak-contact-contrast` | Contact differs from its clean frame by less than 2 points (of 100) more than commitment does. | Yes |
 | `weak-motion` | Commitment or contact differs from the previous beat by under 1% on average. | Yes |
 
-**Flicker.** The frame is divided into at most 24 × 24 blocks. For each block's average luma, R, G
-and B, a change counts when the level moves 55 of 255 levels away from its last turning point,
-however many samples that takes. A flash is two opposing changes. A block counts if any one channel
-reaches the limit, and all such blocks are added together, whether they flash in step or in turn.
-Red/blue or red/green flashes of equal luma are therefore caught, including saturated red. A single
-flash and a double stroke raise nothing by themselves, but every change within the same second
-counts: a contact flash followed by a full-frame triple stroke is four flashes. Steady full-frame
-flashing from 3.2 to 12 Hz is caught at 24, 30, 60 and 120 fps if the samples show it. A steady 3 Hz
-is the limit: `brief-flicker`, or `strobing` if it starts or stops part-way through a cycle and so
-adds a seventh change.
+**Flicker.** The frame is divided into at most 24 × 24 blocks. Each block follows its average R, G and
+B and its relative luminance (linear light from sRGB). A change counts when R, G or B moves 55 of 255
+levels, or relative luminance moves 0.10, away from the last turning point, however many samples that
+takes. A flash is two opposing changes. When several of the four move together, or one after the other
+in the same direction, that is one change. Alternating red and cyan flashes are therefore one series,
+red/blue and red/green swaps of equal luma are caught, and a white flash that fades through orange is
+one flash.
 
-The flicker check does not see:
+The hard stop needs at least 60% of the frame to change at one moment, within one 24 Hz sample. Blocks
+may go opposite ways, so two halves flashing in turn count. A small arc that sweeps across the frame
+after a triple stroke does not become a fourth full-frame flash; it raises `partial-flicker` at most.
+A slow exposure change (one that takes more than about 1/6 s to move one step) before or after three
+strokes does not count as part of a fourth flash either; the strokes stay `brief-flicker`. That time is
+sampled and allows for noise, so a sky that recovers in about 200 ms right after three strokes can still
+count as fast; 300 ms or longer is safer. A single flash
+and a double stroke raise nothing by themselves, but every change within the same second counts: a contact
+flash followed by a full-frame triple stroke is four flashes.
 
-- changes smaller than 55 levels, even where they would count as flashes under stricter
-  photosensitivity rules. There is no separate, lower limit for saturated red;
-- flashing under 25% of the frame, brief bursts under 60%, or patterns finer than a block that
-  cancel out in its average;
-- flashing that falls between samples, such as a rate at or above half the capture rate;
-- flashes that only build up when the action loops or replays.
+Three flashes are six changes. The script does not wait for an eighth change to prove a fourth flash: it
+treats seven fast changes conservatively as a possible fourth flash, because waiting would miss steady
+flashing just above three per second. One case is exempt: an unmatched ramp, such as a sky that dims over
+120 or 200 ms before exactly three strokes. It is unmatched when nothing in that place changed during the
+second before it, and a ramp when it takes longer than one 24 Hz sample (about 0.04 s). The strokes then
+stay `brief-flicker`, which you can accept with a reason. A jump cut in place of the ramp still counts. So
+does the ramp if another fast change follows within a second of the third stroke, or a slow one after
+strokes that did not go a full step past the level the ramp came from: that is a fourth flash fading out.
+A fourth light that comes on and stays lit for over a second is only `brief-flicker`, because it looks the
+same as a ramp and three dark strokes: check it yourself.
 
-It is not a photosensitivity certification. Inspect smaller flicker in playback.
-
-**Weapon visibility.** `subjectRetention` alone cannot separate a weapon lit by its own lightning
-from one buried in smoke: both can be 0. `subjectVisibility` can. It takes the contrast across the
-mask edge, subtracts the contrast inside the weapon, and divides by the same number from `clean`.
-Contrast is the largest R, G or B difference, capped at 24 levels so a few bolts cannot stand in for
-the outline. If the weapon's own detail matches `clean` more strongly than its outline does, that
-match is used. About 1 means as clear as FX-off, more means clearer, and near 0 means it cannot be
-seen. `edgeContrast` and `cleanEdgeContrast` give the raw levels, and `subject-obscured` flags carry
-`visibility`. In tests on real hammer captures, clearly visible weapons scored 0.79 or more. The same
-frames with the weapon covered by nearby fire, smoke or bolts scored 0.19 or less, and a hammer with
-only its pommel showing scored 0.46. Those masks were traced by hand, so treat the limits as a first
-calibration. Only the beat samples and the end have masks: a weapon hidden between them is not
-measured, and the script cannot tell a weapon-shaped glow from the weapon.
+**Weapon visibility.** The script cannot tell whether a weapon is visible, so it asks you. Every visual
+record must answer `weaponAtContact`, whatever the measurements say. `subject-obscured` only marks a
+frame that needs a closer look and a reason of its own. `subjectVisibility` takes the contrast across the
+mask edge, subtracts the contrast inside the weapon, and divides by the same number from `clean`. If
+the weapon's own detail matches `clean` more strongly than its outline does, that match is used.
+Contrast is the largest R, G or B difference, capped at 24 levels. The numbers are ratios of change,
+not of readability: 1 means as clear as `clean`, which may itself be unreadable. A sharp weapon with a
+glowing rim can score near 0, and a background edge behind a hidden weapon can score near 1.
 
 After looking, write `round-0/visual.json`. Replace the example hash with `captureSha256` from
 this capture's report, and write fresh observations: time, feature and location for every beat.
 Use your own reviewer id and choose `pass` or `refine`. Beat names, numbers and words made of one
 repeated character are ignored in notes. What remains needs three different words and 12 letters, or
 8 characters (5 different) in scripts written without spaces, such as Chinese, Japanese or Thai. The
-notes must differ from each other in more than the ignored parts. The script does not judge whether
-your observations are true. Unknown fields and refused notes are named in the output and under
+notes must differ from each other in more than the ignored parts.
+
+Answer `weaponAtContact` from the enlarged pair on the sheet. Compare the two sides: is the weapon that
+`clean` shows on the left still there in `beauty` on the right? Set `visible` to `true` or `false`, name
+`where` in the crop you see it or miss it (at least one letter or number, in any language), and give
+`evidence`, which follows the same length rule. A missing or empty answer blocks. So does `visible: false`: record it with `"decision": "refine"` and
+fix the shot. `captureSha256` binds the answer to this capture, so a new capture needs a new answer.
+Records made before this version need `weaponAtContact` and a fresh measurement (rerun `review.py`).
+Keep old iteration archives unchanged, and start a new iteration record after measuring again.
+
+The script does not judge whether your observations are true. Unknown fields and refused notes are named in the output and under
 `visual.problems`. Inspect the idle reset and verify audible sync separately if the output has sound.
 
 `visual.json`:
@@ -330,6 +346,11 @@ your observations are true. Unknown fields and refused notes are named in the ou
     "contact": "At 0.64s the lower edge reads against the bright floor strike.",
     "consequence": "At 0.84s the floor debris has cleared the front bevel.",
     "aftermath": "At 1.28s the hammer face is clear and the view holds steady."
+  },
+  "weaponAtContact": {
+    "visible": true,
+    "where": "Center of the right-hand crop, head on the floor line",
+    "evidence": "Head corners and both haft edges stand clear of the strike light."
   },
   "acceptedFlags": {}
 }
@@ -347,7 +368,7 @@ flagged at several places, give each its own reason, keyed by the flag's `where`
 }
 ```
 
-Every reason must be different, and follows the same length rule as the notes. A place left out
+Every reason must be different, also from the contact `evidence`, and follows the same length rule as the notes. A place left out
 still blocks. The contrast proxy measures the boost over commitment and motion counts camera and
 lighting too; explain why the effect still reads, not why a gate is inconvenient. Unmeasured codes or
 places, too-short or repeated reasons and hard-stop acceptances are refused. A passing report
@@ -361,6 +382,28 @@ sequence cost the same per frame. PNG filters, CPU load and capture resolution a
 Exit `0` requires a capture-bound passing visual record and no unaccepted flags. Exit `1` is a
 rejected plan or blocked review; exit `2` is invalid CLI/capture/read input. A stale or absent
 visual file cannot confer a pass. No output may alias an input, including any source frame.
+
+### What the script cannot detect
+
+This is not a photosensitivity certification, and a run with no flags does not prove the action is
+safe or readable. Watch playback for the following:
+
+- **A weapon that is not there.** Smoke, a ledge or a weapon-shaped glow can produce outline contrast
+  without a weapon and may raise no flag. Your answer about contact is a statement, not a measurement.
+  A weapon hidden between the beat samples is not looked at by anyone unless you do.
+- **Rates close to three flashes per second.** A steady 3 Hz is at the limit. From about 2.8 to 3.05 Hz
+  the result depends on where the samples fall and on whether the flashing starts or stops part-way
+  through a cycle, which adds a seventh change: the same effect may be `brief-flicker` or `strobing`.
+  Changes that span one second to within 0.0001 s count as a full second. Add samples at each
+  flash start and end if you are near the limit.
+- **Small or local changes.** Changes below both steps, flashing under 25% of the frame, brief bursts
+  under 60%, and patterns finer than a block that cancel out in its average. There is no separate,
+  lower limit for saturated red.
+- **Flashes that sweep.** Large areas that flash at different moments, more than one 24 Hz sample
+  apart, are reviewable, not a hard stop.
+- **Anything between samples,** such as a rate at or above half the capture rate. At 24 or 30 Hz a stroke
+  that fades within about 0.04 s can lose its peak and go uncounted; 60 Hz samples are safer.
+- **Repeats.** Flashes that only build up when the action loops or replays.
 
 ## 4. Bound the correction loop
 
@@ -378,10 +421,13 @@ python3 forge/vfx/iterate.py record vfx-iterations.json --after round-1/review.j
   --choice keep --weakness 'Debris still hides the lower bevel'
 ```
 
-`before` is always the current best round. The record verifies that its saved report has not changed,
-and that every report and its contact sheet still match the checksum `review.py` wrote, so a report
-with edited measurements or deleted flags is refused. That checksum catches stale or edited files;
-it is not a signature. Each round needs a new report and a new capture: the same file, a link to it or
+`before` is always the current best round. Each command checks the new report, and `record` also checks
+the baseline and every earlier round, rejected ones included. Their files must be unchanged, their
+measurements and contact sheet must match the checksum `review.py` wrote, and their visual record must be
+one `review.py` accepts: reviewer, five notes, contact answer and reasons. Keep the folders of
+rejected rounds until the loop ends. The checksum covers the measurements and the sheet, not the visual
+record, and is not a signature: it catches stale or edited files, not a determined forgery. The source
+frames are not read again. Each round needs a new report and a new capture: the same file, a link to it or
 a copy of an earlier round is refused. The model chooses `keep` or `revert` after looking at
 both; numeric metrics do not rank creative quality, but keep the passing round whenever only
 one passes. At the round cap, stop, retain the best and report the exact remaining weakness. To finish

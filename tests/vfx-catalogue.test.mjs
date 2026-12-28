@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, readFile, rm, symlink, writeFile, mkdir } from 'node:fs/promises';
+import { link, mkdtemp, readFile, rm, symlink, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -79,4 +79,46 @@ test('refuses any output inside the runtime folder', async t => {
   await assert.rejects(readFile(join(runtime, 'new.json')), { code: 'ENOENT' });
   const sibling = run(`${runtime}-catalogue.json`);
   assert.equal(sibling.status, 0, sibling.stderr);
+});
+
+test('refuses a link as the output, wherever it leads', async t => {
+  const { runtime, output, run } = await setup(t);
+  const helper = join(runtime, 'presets.mjs');
+  await writeFile(helper, 'export const PRESETS = {};\n');
+  const outside = `${output}.old`;
+  await writeFile(outside, 'previous catalogue');
+  const cases = [
+    ['dangling into the runtime', () => symlink(join(runtime, 'future.json'), output)],
+    ['dangling elsewhere', () => symlink(`${output}.future`, output)],
+    ['to an ordinary file', () => symlink(outside, output)],
+    ['hard link to a runtime helper', () => link(helper, output)],
+    ['hard link to an ordinary file', () => link(outside, output)],
+  ];
+  for (const [name, create] of cases) {
+    await create();
+    const result = run();
+    await rm(output);
+    assert.notEqual(result.status, 0, name);
+    assert.match(result.stderr, /output path.*link/, name);
+  }
+  await symlink(join(runtime, 'missing folder'), `${output}.dir`);
+  assert.match(run(join(`${output}.dir`, 'catalogue.json')).stderr, /output path.*link/);
+  assert.equal(await readFile(helper, 'utf8'), 'export const PRESETS = {};\n');
+  assert.equal(await readFile(outside, 'utf8'), 'previous catalogue');
+  for (const path of [join(runtime, 'future.json'), join(runtime, 'missing folder'), `${output}.future`]) {
+    await assert.rejects(readFile(path), { code: 'ENOENT' });
+  }
+});
+
+test('refuses a module file that the runtime only links to', async t => {
+  const { core, output, run } = await setup(t);
+  const shared = `${output}.core.mjs`;
+  const original = await readFile(core, 'utf8');
+  await writeFile(shared, original);
+  await rm(core);
+  await symlink(shared, core);
+  const result = run(shared);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /output path/);
+  assert.equal(await readFile(shared, 'utf8'), original);
 });

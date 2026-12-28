@@ -11,7 +11,7 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from forge.vfx._io import parse_json, protect_inputs, read_json, require, run, text, write_json
 from forge.vfx.plan import BEATS, TIERS
-from forge.vfx.review import measurement_sha, reason_for, reason_problems, split_report
+from forge.vfx.review import measurement_sha, split_report, verdict, visual_gate
 
 
 def receipt(path: Path) -> dict:
@@ -28,16 +28,16 @@ def receipt(path: Path) -> dict:
     flags = report.get("flags")
     require(isinstance(flags, list) and all(isinstance(flag, dict) and text(flag.get("code")) for flag in flags),
             "iteration: report must list measured flags")
-    if report["status"] == "pass":
-        accepted = report.get("acceptedFlags", {})
-        require(visual["status"] == "pass" and not reason_problems(flags, accepted)
-                and accepted == visual.get("acceptedFlags", {})
-                and all(reason_for(flag, accepted) is not None for flag in flags),
-                "iteration: passing status conflicts with the visual record or unaccepted measured flags")
     measured, checksum = split_report(report)
     require(text(report.get("contactSheet")), "iteration: report names no contact sheet")
     require(checksum == measurement_sha(measured, Path(report["contactSheet"]).read_bytes()),
             "iteration: the report or its contact sheet differs from the original measurement; rerun review.py")
+    record = {key: value for key, value in visual.items() if key != "status"}
+    checked = visual_gate(report, record)
+    require(checked == visual, "iteration: the report's visual record is not one review.py would accept "
+            f"({'; '.join(checked.get('problems', [checked['status']]))}); rerun review.py")
+    require(all(report.get(key) == value for key, value in verdict(report, visual).items()),
+            "iteration: report status conflicts with its visual record or unaccepted measured flags")
     beats = report.get("beats")
     require(isinstance(beats, dict) and set(beats) == set(BEATS)
             and all(isinstance(row, dict) and text(row.get("frame")) and "at" in row for row in beats.values()),
@@ -78,13 +78,15 @@ def append_round(args) -> dict:
     history = [record.get("baseline"), *(row.get("after") if isinstance(row, dict) else None for row in rounds)]
     require(all(isinstance(entry, dict) and text(entry.get("report")) for entry in [before, *history]),
             "iteration: record is missing a previously recorded report path")
-    best_path = Path(before["report"])
     after_path = args.after.resolve()
-    known = {entry["report"] for entry in history}
-    require(str(after_path) not in known
-            and not any(Path(path).exists() and after_path.samefile(path) for path in known),
-            "iteration: each round needs a new report path; do not overwrite earlier evidence")
-    require(receipt(best_path) == before, "iteration: retained best report changed since it was recorded")
+    for entry in history:
+        path = Path(entry["report"])
+        require(after_path != path and not after_path.samefile(path),
+                "iteration: each round needs a new report path; do not overwrite earlier evidence")
+        saved = receipt(path)
+        require(all(entry.get(key) == saved[key] for key in ("reportSha256", "captureSha256")),
+                f"iteration: {path} changed since it was recorded")
+    require(receipt(Path(before["report"])) == before, "iteration: retained best report changed since it was recorded")
     after = receipt(after_path)
     require(before["quality"] == after["quality"], "iteration: compare frames at the same quality tier")
     require(after["captureSha256"] not in {before["captureSha256"], *(entry.get("captureSha256") for entry in history)},
@@ -97,7 +99,7 @@ def append_round(args) -> dict:
     entry = {"round": index, "beat": args.beat, "change": args.change, "choice": args.choice,
              "before": {"report": before["report"], "captureSha256": before["captureSha256"],
                         **before["beats"][args.beat], "evidence": args.before_evidence},
-             "after": {"report": after["report"], "captureSha256": after["captureSha256"],
+             "after": {**{key: after[key] for key in ("report", "reportSha256", "captureSha256")},
                        **after["beats"][args.beat], "evidence": args.after_evidence},
              "remainingWeakness": args.weakness}
     if args.choice == "keep":
