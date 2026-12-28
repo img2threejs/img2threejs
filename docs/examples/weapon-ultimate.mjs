@@ -456,7 +456,7 @@ function lighting(T, renderer, scene) {
   for (const part of studio.children) { part.material.dispose(); part.geometry.dispose(); }
   scene.environment = environment.texture;
   // r188 adds specular fill from the hemisphere light. Keep the authored metal and floor contrast.
-  const reflectsFill = Number(T.REVISION) >= 188;
+  const reflectsFill = parseInt(T.REVISION, 10) >= 188;
   if (reflectsFill) scene.environmentIntensity = .90;
   for (const [x, y, z, color, strength] of [[-4, 8, 4, 0xc9deff, 1.07], [3, 4, -6, 0x9cceff, 3.1], [3.4, 2.7, 6, 0xffc38b, .39]]) {
     const light = new T.DirectionalLight(color, strength);

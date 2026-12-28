@@ -10,6 +10,8 @@ sound plays without an explicit unlock. Individual factory imports such as
 The minimum supported Three.js is r160. All six presets were drawn on r160, r164, r165, r170,
 r186 and r188 with Chromium/WebGL 2. The demo uses the pinned 0.188.0 dev dependency.
 r158 and older lack a buffer method the library needs.
+From r188, hemisphere and ambient lights also reflect on standard and physical materials, so metal in
+your scene may look brighter; lower that light if needed. The effects' own shaders are unchanged.
 `logarithmicDepthBuffer: true` is not supported: the floor would hide every ground effect.
 
 ## Try the warhammer
