@@ -31,11 +31,11 @@ const laneVertex = `
   }`;
 const laneFragment = `
   uniform vec3 tint;
-  uniform float heart;
+  uniform float heart, corewidth;
   varying vec2 beam;
   void main() {
     float x=abs(beam.x);
-    float core=1.-smoothstep(.05,.21,x);
+    float core=1.-smoothstep(.05,corewidth,x);
     float halo=exp(-x*x*4.)*(1.-smoothstep(.7,1.,x));
     gl_FragColor=vec4(mix(tint,vec3(.94,.97,1.),core*heart),min(1.,beam.y*(.25*halo+.9*core)));
     #include <colorspace_fragment>
@@ -161,7 +161,7 @@ export function createEnergy(THREE, parent, { quality = 'desktop', seed = 1, max
     const root=new THREE.Group(), ribbon=ribbonOf(segments,indices), particles=new THREE.BufferGeometry();
     particles.setAttribute('position',dynamic(motes,3)); particles.setAttribute('glow',dynamic(motes,1));
     particles.setDrawRange(0,0);
-    const uniforms={tint:{value:new THREE.Color()}, heart:{value:.79}};
+    const uniforms={tint:{value:new THREE.Color()}, heart:{value:.79}, corewidth:{value:.21}};
     const opt={uniforms,transparent:true,depthWrite:false,toneMapped:false,blending:THREE.AdditiveBlending};
     const arcs=new THREE.Mesh(ribbon,new THREE.ShaderMaterial({...opt,vertexShader:laneVertex,fragmentShader:laneFragment,
       side:THREE.DoubleSide,forceSinglePass:true}));
@@ -192,7 +192,7 @@ export function createEnergy(THREE, parent, { quality = 'desktop', seed = 1, max
       const u=j/swirl, q=samples[j], k=(i*(swirl+1)+j)*2;
       const pulse=Math.exp(-((u-crest)**2)*38), enter=smooth(0,.30,u), leave=1-smooth(.90,1,u);
       const lit=strength*enter*leave*(.13+.60*pulse+.22*u)*(.45+.55*phase);
-      const w=(.0035+.050*(1-u)**1.25*(.5+.5*phase))*(.12+.88*enter)*(.42+.58*shrink);
+      const w=(.0048+.032*(1-u)**1.25*(.5+.5*phase))*(.12+.88*enter)*(.42+.58*shrink);
       tangent.subVectors(samples[Math.min(swirl,j+1)],samples[Math.max(0,j-1)]);
       for(let s=0;s<2;s++) {
         position.setXYZ(k+s,q.x,q.y,q.z);
@@ -212,6 +212,7 @@ export function createEnergy(THREE, parent, { quality = 'desktop', seed = 1, max
     if(vortex) slot.swirl ??= ribbonOf(swirl,swirlIndices);
     slot.arcs.geometry=vortex ? slot.swirl : slot.ribbon;
     slot.uniforms.heart.value=vortex ? .55 : .79;
+    slot.uniforms.corewidth.value=vortex ? .52 : .21;
     const segs=vortex ? swirl : segments;
     ribbonTriangles+=lanes*segs*2;
     if(vortex) {

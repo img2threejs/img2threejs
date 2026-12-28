@@ -57,15 +57,15 @@ export const PRESETS = {
     cues: [
       { id: 'draw-in', at: .08, anchor: 'weapon', vfx: { energy: { duration: .58, radius: .61, intensity: .42, flow: 2.2, color: '#8940bd' } } },
       { id: 'slash-1', at: .61, anchor: 'weapon', vfx: {
-        'weapon-trail': { ...trail(.33, .60, .60, '#86ccff'), glow: 1.5, taper: 1, history: .30, tear: .22 },
+        'weapon-trail': { ...trail(.33, .60, .60, '#3f9cff', 'heavy'), glow: 2.0, taper: 1, history: .19, tear: .22 },
         sound: sound('slash', .3, .49, 1.27),
       } },
       { id: 'slash-2', at: .95, anchor: 'weapon', vfx: {
-        'weapon-trail': { ...trail(.44, .62, .62, '#bb86ff'), glow: 1.9, taper: 1, history: .34, tear: .30 },
+        'weapon-trail': { ...trail(.44, .62, .62, '#a268ff', 'heavy'), glow: 2.4, taper: 1, history: .21, tear: .28 },
         sound: sound('slash', .38, .63, 1.09),
       } },
       { id: 'slash-3', at: 1.51, anchor: 'weapon', vfx: {
-        'weapon-trail': { ...trail(.83, 1, 1, '#e070ff', 'heavy'), glow: 1.75, taper: 1, history: .30, tear: .42, referenceSpeed: 6 },
+        'weapon-trail': { ...trail(.83, 1, 1, '#e070ff', 'heavy'), glow: 2.1, taper: 1, history: .30, tear: .36, referenceSpeed: 6 },
       } },
       { id: 'finisher-contact', at: 1.76, anchor: 'weapon', hitStop: .12, vfx: {
         energy: { duration: .24, radius: 1.44, intensity: 1.45, flow: 4.1, shape: 'hammer', color: '#cf7bff' },
@@ -96,7 +96,7 @@ export const PRESETS = {
         duration: 2.25, mode: 'plume', radius: 1.72, height: 6.0, intensity: 2.04, turbulence: 1.67, light: 74,
       } } },
       { id: 'take-flight', at: 1.21, anchor: 'spirit', vfx: {
-        spirit: { duration: 2.95, opacity: 1, release: .45, assembly: .085, spread: 1.15, flame: true,
+        spirit: { duration: 3.2, opacity: 1, release: .45, assembly: .08, spread: 1.15, flame: true,
           particleSize: .085, smokeSize: .52, color: '#ffa326' },
       } },
       { id: 'wing-flare', at: 1.36, anchor: 'ground', hitStop: .05, vfx: {
@@ -106,8 +106,14 @@ export const PRESETS = {
           color: '#5b463c', crackColor: '#ff7a2c' },
         sound: sound('air-rip', .74, .83, .76),
       } },
+      { id: 'last-embers', at: 3.02, anchor: 'ground', vfx: { particles: {
+        duration: 1.42, count: 150, speed: 3.1, gravity: .35, drag: .55, spread: .34, size: .046, color: '#ff8a2e', dustColor: '#6b3a22',
+      } } },
+      { id: 'pull-free', at: 3.5, anchor: 'ground', vfx: { particles: {
+        duration: .95, count: 170, speed: 4.2, gravity: 1.1, drag: .8, spread: .42, size: .044, color: '#ff8a2e', dustColor: '#6b3a22',
+      } } },
       { id: 'cinders', at: 2.72, anchor: 'ground', vfx: { fire: {
-        duration: 1.7, mode: 'plume', radius: 1.25, height: .92, intensity: 1.05, turbulence: 1.3, light: 16,
+        duration: 1.72, mode: 'plume', radius: 1.3, height: 1.05, intensity: 1.15, turbulence: 1.3, light: 19,
       }, sound: sound('roar-swell', 1.05, .30, 1.55) } },
     ],
   },
@@ -150,7 +156,7 @@ export const PRESETS = {
         destruction: { duration: 2.57, radius: 5.86, impulse: .047, heatLife: .62, force: 1.53, lift: .76, pieces: 94,
           color: '#524d64', crackColor: '#aa4fff' },
         particles: { duration: 1.28, count: 1080, speed: 17.9, spread: .73, gravity: 10, size: .036, color: '#c9a0ff', dustColor: '#775c93' },
-        smoke: { duration: 2.08, radius: 5.88, height: 3.49, light: 2.17, afterlight: .41, density: .65,
+        smoke: { duration: 2.08, radius: 5.88, height: 3.49, light: 2.17, afterlight: .41, density: .56,
           color: '#6c5c81', lightColor: '#af77ff', heading: 109 },
         'camera-fx': { duration: .49, kick: .43, fov: -3.4, yaw: 165, lift: -.18, shake: 2.5 }, sound: sound('sub-bass', 1.16, 1.1, .71),
       } },

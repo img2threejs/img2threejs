@@ -18,7 +18,7 @@ const smooth = x => x * x * (3 - 2 * x);
 const mix = (a, b, x) => a + (b - a) * x;
 const REST = [.24, 2.83, .04, .62, -.27, .06];
 const HOME_DISTANCE = 9.3;
-const BIRD_ENVELOPE = [[-3.42,1.75,-.6], [3.42,1.75,-.6], [-3.3,-.9,-.6], [3.3,-.9,-.6], [0,-1.95,-.6]];
+const BIRD_ENVELOPE = [[-3.05,1.75,-.6], [3.05,1.75,-.6], [-3.3,.2,-.6], [3.3,.2,-.6], [0,-1.95,-.6]];
 // Two boxes enclose the head and grip separately, so their empty diagonal does not drive the camera.
 const WEAPON_BOXES = [
   [[-1.37,1.37],[-.69,.65],[-.58,.58]],
@@ -81,7 +81,7 @@ export function createPoseSampler(T) {
       strike(1.96, [1.74, -.16, .02, 0], 1.6, .09), strike(2.19, [1.70, -.15, .02, 0], 0, .06), strike(2.75, [1.72, -.15, .02, 0], 0, .07), rest(3.95)],
     'phoenix-rebirth': [rest(0), from(.56, [-.20, 1.98, .42], [1.12, -.32, .08, 0]), from(.98, [-.16, 2.06, .40], [1.06, -.34, .10, 0]),
       grip(1.17, [1.38, 1.62, .36], [.24, -.28, .08, 0]), strike(1.36, [1.70, -.16, .02, 0], 1.5),
-      strike(1.56, [1.66, -.15, .02, 0], 0, .04), strike(3.0, [1.68, -.15, .02, 0], 0, .05), rest(4.34)],
+      strike(1.56, [1.66, -.15, .02, 0], 0, .04), strike(3.3, [1.68, -.15, .02, 0], 0, .05), rest(4.45)],
   };
   const tracks = {};
   function pose(preset, t, position, quaternion) {
@@ -124,7 +124,7 @@ export function createPoseSampler(T) {
     const drag = smooth(clamp((t - .80) / 1.0, 0, 1));
     well.position.set(mix(-1.75, IMPACT[0], drag), IMPACT[1], mix(-1.35, IMPACT[2], drag));
   }
-  return { pose, blade, placeMounts, mounts: [ground, spirit, backfire, well],
+  return { pose, blade, placeMounts, well, mounts: [ground, spirit, backfire, well],
     anchors: weapon => ({ weapon, ground, spirit, 'phoenix-column': backfire, 'solar-column': backfire,
       singularity: well, 'draw-atmosphere': well }) };
 }
@@ -138,6 +138,7 @@ function buildHammer(T, parent) {
   const leatherEdge = new T.MeshStandardMaterial({ color: 0x593b2e, roughness: .74 });
   const rune = new T.MeshStandardMaterial({ color: 0x79a7ba, emissive: 0x64b5e4, emissiveIntensity: .12,
     metalness: .52, roughness: .28 });
+  const plate = iron.clone();
   const hammer = new T.Group();
   hammer.name = 'Stormforged warhammer';
   parent.add(hammer);
@@ -167,7 +168,7 @@ function buildHammer(T, parent) {
     block(.054, .99, .91, .09, .019, brass, s * 1.024);
     block(1.47, .71, .078, .11, .025, brass, 0, 0, s * .422);
     block(1.37, .61, .064, .10, .018, socket, 0, 0, s * .468);
-    block(1.10, .46, .047, .078, .012, iron, 0, 0, s * .502);
+    block(1.10, .46, .047, .078, .012, plate, 0, 0, s * .502);
     torus(.233, .019, brass, 0, 0, s * .540);
     torus(.177, .012, rune, 0, 0, s * .548);
     const sigil = [[-.12, -.16], [.028, -.035], [-.035, -.015], [.109, .152], [.052, .023], [.12, .002]];
@@ -200,7 +201,7 @@ function buildHammer(T, parent) {
     cylinder(r * 1.035, r * 1.035, .026, edge, y + length * .25);
   }
   block(.4, .22, .42, .07, .042, iron, 0, -3.0);
-  return { hammer, rune };
+  return { hammer, rune, plate };
 }
 
 function buildStormSky(T, scene) {
@@ -507,13 +508,16 @@ export function mountWeaponUltimate(T, host, { autoFrame = true, initialQuality 
   const sky = buildStormSky(T, scene);
   buildArena(T, world);
   const environment = lighting(T, renderer, scene);
-  const { hammer, rune } = buildHammer(T, world);
+  const { hammer, rune, plate } = buildHammer(T, world);
   const { bird, wings } = buildSpirit(T, scene);
   const souls = buildSouls(T, scene), crown = buildStormCrown(T, scene);
   const engraving = new T.Object3D(), sampler = createPoseSampler(T);
   engraving.position.set(0, 0, .24); hammer.add(engraving);
+  // The energy layout runs up +Y along a handle; this handle hangs down -Y.
+  const haft = new T.Object3D();
+  haft.rotation.z = Math.PI; hammer.add(haft);
   scene.add(...sampler.mounts);
-  const corner = new T.Vector3(), coldRune = rune.emissive.clone(), hotRune = new T.Color(0xff5a10);
+  const corner = new T.Vector3(), inner = new T.Vector3(), coldRune = rune.emissive.clone(), hotRune = new T.Color(0xff5006), hotPlate = new T.Color(0xff8a1c);
   const az0 = .32, el0 = .24;
   let azimuth = az0, elevation = el0, distance = HOME_DISTANCE, preset = '', skill, audioContext, muted = false, raf;
   let disposed = false, needsDraw = true, audioReady = false, width = 0, height = 0, last = 0, drag;
@@ -526,17 +530,20 @@ export function mountWeaponUltimate(T, host, { autoFrame = true, initialQuality 
     rune.emissiveIntensity = .14 + charge * (preset === 'thunder-judgment' ? .79 : .38);
     const phase = clamp((t - 1.24) / 1.7, 0, 1);
     rune.emissive.copy(coldRune);
+    plate.emissive.setScalar(0);
     if (preset === 'phoenix-rebirth') {
       const lift = 1-(1-phase)**2.2;
-      bird.position.set(-.62-.12*phase, 2.55+2.05*lift, -1.75-.95*lift);
+      bird.position.set(-.50-.12*phase, 2.55+1.72*lift, -1.75-.55*lift);
+      bird.scale.setScalar(1.18);
       bird.rotation.set(.16-.20*phase,.20+.10*phase,-.07+.12*phase);
       const flap=.31*Math.sin(phase*13.2-1.2)+.10;
       wings[0].rotation.set(.12*flap,-.38*flap,-flap);
       wings[1].rotation.set(.12*flap,.38*flap,flap);
       // The fire stays in the metal after the bird has gone.
-      const soak = smooth(clamp((t-.42)/.85,0,1)), cool = 1-.62*smooth(clamp((t-1.6)/2.8,0,1));
+      const soak = smooth(clamp((t-.42)/.85,0,1)), cool = 1-.35*smooth(clamp((t-1.6)/2.8,0,1));
       rune.emissive.lerp(hotRune, soak);
-      rune.emissiveIntensity = mix(.14, 3.1*cool*(1+.10*Math.sin(t*9.7)*Math.sin(t*4.1)), soak);
+      rune.emissiveIntensity = mix(.14, 2.3*cool*(1+.10*Math.sin(t*9.7)*Math.sin(t*4.1)), soak);
+      plate.emissive.copy(hotPlate).multiplyScalar(.022*cool*soak);
     } else if (preset === 'soul-reaper') {
       const raise = clamp((t-1.84)/1.5,0,1);
       souls.position.set(-.32,.10+raise*1.72,-.52);
@@ -551,13 +558,14 @@ export function mountWeaponUltimate(T, host, { autoFrame = true, initialQuality 
     const push = smooth(clamp((age+.78)/.74, 0, 1)) * (1-smooth(clamp((age-.13)/1.16, 0, 1)));
     const tension = reduce.checked ? .58 : 1;
     const phoenix = preset === 'phoenix-rebirth';
-    const flight = phoenix ? smooth(clamp((t-1.02)/.52,0,1))*(1-smooth(clamp((t-3.05)/1.2,0,1))) : 0;
+    const flight = phoenix ? smooth(clamp((t-1.02)/.52,0,1))*(1-smooth(clamp((t-3.45)/.95,0,1))) : 0;
     const scale = narrow ? 1.16 - (phoenix ? .09 : .15)*push*tension : 1 - (phoenix ? .16 : .28)*push*tension;
+    const sweep = preset === 'soul-reaper' ? smooth(clamp((t-1.28)/.30,0,1))*(1-smooth(clamp((t-2.15)/1.1,0,1))) : 0;
     let r = distance * scale;
     const followDown = smooth(clamp((age+.10)/.14, 0, 1)) * (1-smooth(clamp((age-.45)/1.05, 0, 1)));
     const low = preset === 'thunder-judgment' || preset === 'frost-shatter' || preset === 'solar-eruption';
     const y = (narrow ? 2.2 : 2.34) - followDown*(low ? .69 : .25)
-      + (phoenix ? 1.02*flight : 0);
+      + (phoenix ? 1.02*flight : 0) + .34*sweep;
     const steerGrip = narrow && (preset === 'soul-reaper' || preset === 'void-collapse') ? .47 : 0;
     // A wide swing must not drag the view after the head.
     const x = .04 + (preset === 'soul-reaper' ? .30 : hammer.position.x*.27) + steerGrip;
@@ -572,11 +580,30 @@ export function mountWeaponUltimate(T, host, { autoFrame = true, initialQuality 
       corner.set(i,j,k).applyQuaternion(hammer.quaternion).add(hammer.position);
       r=Math.max(r, reach());
     }
+    // The third arc is the widest shape of its action; keep all of its bright edge in view.
+    if (sweep > 0) {
+      let wide = r;
+      for (let i=0; i<=6; i++) {
+        sampler.blade(preset, mix(1.55,1.76,i/6), inner, corner);
+        wide=Math.max(wide, reach());
+      }
+      r = mix(r, wide, sweep);
+    }
+    // A narrow view also makes room for the hole beside the hammer.
+    if (preset === 'void-collapse') {
+      const room = smooth(clamp((t-.05)/.5,0,1))*(1-smooth(clamp((t-1.05)/.6,0,1)));
+      let wide = r;
+      for (const dy of [1.2, 2.9]) {
+        corner.copy(sampler.well.position); corner.x -= 1.85; corner.y += dy;
+        wide=Math.max(wide, reach());
+      }
+      r = mix(r, wide, room);
+    }
     // Pull back for the whole wingspan; a fixed envelope keeps the wing beat out of the camera.
     if (flight > 0) {
       let wide = r;
       for (const point of BIRD_ENVELOPE) {
-        corner.set(...point).add(bird.position);
+        corner.set(...point).multiplyScalar(bird.scale.x).add(bird.position);
         wide=Math.max(wide, reach());
       }
       r = mix(r, wide, flight);
@@ -588,7 +615,7 @@ export function mountWeaponUltimate(T, host, { autoFrame = true, initialQuality 
       preset === 'soul-reaper' || preset === 'void-collapse' ? '#9562ff' : '#6798ff');
     sky.glow.value = age < 0 ? .09*charge : .79*Math.exp(-age*3.2);
   }
-  const anchors = { ...sampler.anchors(hammer), engraving, samplePose: pose,
+  const anchors = { ...sampler.anchors(hammer), engraving, 'draw-in': haft, 'finisher-contact': haft, 'brittle-edge': haft, samplePose: pose,
     sampleBlade: (t, base, tip) => sampler.blade(preset, t, base, tip) };
   function resize() {
     const w = stage.clientWidth, h = stage.clientHeight;

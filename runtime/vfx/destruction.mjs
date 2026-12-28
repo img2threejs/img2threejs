@@ -439,7 +439,8 @@ const rockFragment = `
     float facing = abs(dot(n,eye)), fresnel = pow(1.-facing,2.6);
     float light = max(0.,dot(n,${up})), y = vLocal.y;
     float nearEdge = min(vFacet.x,vFacet.y), aa = max(fwidth(nearEdge),.004);
-    float edge = 1.-smoothstep(.012,.030+aa*1.5,nearEdge), bevel = exp(-nearEdge*13.);
+    // Small, distant crystals keep their body: the bright edge dims as it approaches pixel width.
+    float edge = (1.-smoothstep(.006,.022+aa*1.3,nearEdge))*clamp(.055/aa,.12,1.), bevel = exp(-nearEdge*9.);
     vec3 cell = vec3(1.7,6.5,1.7), inside = vec3(eye.x,eye.y*.22,eye.z);
     float cracks = 0., cloud = 0.;
     for (int layer = 0; layer < 2; layer++) {
@@ -452,9 +453,9 @@ const rockFragment = `
     float carried = .12+.88*smoothstep(0.,1.,y);
     float glint = pow(max(0.,dot(reflect(-eye,n),normalize(vec3(-.35,.72,.45)))),22.);
     vec3 c = stone*(.055+.16*light)+glow*(.035+.13*carried*carried+.10*cloud);
-    c += glow*(fresnel*.58+bevel*.24*carried)+vec3(.78,.97,1.)*(edge*(.22+.62*carried)+glint*.9+cracks*.30);
+    c += glow*(fresnel*.62+bevel*.34*carried)+vec3(.78,.97,1.)*(edge*(.10+.55*carried)+glint*.9+cracks*.30);
     float grain = noise(vLocal*vec3(9.,21.,9.)+vFacet.z*19.), fine = noise(vLocal*vec3(27.,61.,27.));
-    float rime = 1.-smoothstep(.02,.30,y+(grain-.5)*.26);
+    float rime = 1.-smoothstep(.04,.40,y+(grain-.5)*.34);
     c = mix(c,vec3(.50,.68,.76)*(.20+.52*light+.34*fine),rime*.90);
     float a = .40+.42*fresnel+.40*edge+.20*bevel+.26*cracks+.16*cloud+glint;
     return vec4(c,clamp(mix(a,.97,rime),0.,.98));
@@ -678,9 +679,9 @@ export function createDestruction(THREE, parent, { quality = 'desktop', seed = 1
             const start = data[l+2]*.40+member*.07, grow = 1-(1-Math.min(1, Math.max(0, (progress-start)/(1-start))*2.5))**3;
             if (grow <= 0) continue;
             const bearing = lead/3*2.39996+data[l]*.61, side = data[j]*TAU;
-            const tall = radius*(.15+.40*data[l+6]**1.5)*(member ? .34+.30*data[j+6] : 1);
-            const wide = tall*(.085+.055*data[j+1])+radius*.006;
-            const spread = member ? radius*.030+wide*1.7 : 0, r = radius*(.33+.60*data[l+3]);
+            const tall = radius*(.19+.36*data[l+6]**1.4)*(member ? .40+.30*data[j+6] : 1);
+            const wide = tall*(.105+.055*data[j+1])+radius*.009;
+            const spread = member ? radius*.034+wide*1.5 : 0, r = radius*(.33+.60*data[l+3]);
             const lean = member ? .34+.30*data[j+7] : .10+.26*data[j+7], toward = member ? side : bearing;
             axis.set(Math.sin(toward), 0, -Math.cos(toward));
             rotation.setFromAxisAngle(axis, -lean);
@@ -699,7 +700,10 @@ export function createDestruction(THREE, parent, { quality = 'desktop', seed = 1
             if (grow <= 0) continue;
             const angle = i*2.39996 + data[j]*.61 - 3.05*live**1.7;
             const r = radius*(.24+.87*data[j+3])*(1-.95*live)**2;
-            const width = radius*(.012+.057*data[j+1]**2);
+            // Swallowed: stones and their dust dwindle as they reach the centre instead of piling up in front of it.
+            const s = Math.min(1, Math.max(0, (live-.38)/.40)), swallowed = 1-s*s*(3-2*s);
+            if (swallowed < .02) continue;
+            const width = radius*(.012+.057*data[j+1]**2)*(.25+.75*swallowed);
             const height = width*(.85+.53*data[j+5])*(1-.82*live**4);
             axis.set(Math.sin(angle), 0, -Math.cos(angle));
             rotation.setFromAxisAngle(axis, 2.5*live+data[j+7]*TAU);
@@ -709,7 +713,7 @@ export function createDestruction(THREE, parent, { quality = 'desktop', seed = 1
             mesh.setMatrixAt(mesh.count++,transform.compose(offset,rotation,scale));
             if (puffs < trailCap && i%2 === 0) {
               const trailAngle=angle+.24, trailRadius=r+radius*.065;
-              dust.setXYZW(puffs++, Math.cos(trailAngle)*trailRadius, offset.y*.79, Math.sin(trailAngle)*trailRadius, .18+.29*grow);
+              dust.setXYZW(puffs++, Math.cos(trailAngle)*trailRadius, offset.y*.79, Math.sin(trailAngle)*trailRadius, (.15+.24*grow)*swallowed);
             }
             continue;
           }

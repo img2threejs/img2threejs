@@ -46,9 +46,10 @@ void main() {
   gl_Position = projectionMatrix * mv;
 }`;
 const heatRamp = `vec3 burning(float heat) {
-  vec3 c = mix(vec3(0.055, 0.004, 0.001), vec3(1.05, 0.075, 0.004), smoothstep(0.04, 0.42, heat));
-  c = mix(c, vec3(1.75, 0.52, 0.045), smoothstep(0.38, 0.72, heat));
-  return mix(c, vec3(2.35, 1.62, 0.66), smoothstep(0.70, 1.05, heat));
+  vec3 c = mix(vec3(0.045, 0.003, 0.0), vec3(0.72, 0.030, 0.001), smoothstep(0.04, 0.38, heat));
+  c = mix(c, vec3(1.30, 0.235, 0.006), smoothstep(0.34, 0.66, heat));
+  c = mix(c, vec3(1.75, 0.72, 0.060), smoothstep(0.64, 0.90, heat));
+  return mix(c, vec3(2.3, 1.22, 0.20), smoothstep(0.90, 1.12, heat));
 }`;
 const fragmentShader = `uniform vec3 tint;
 uniform float clock, flame;
@@ -180,15 +181,17 @@ const shellSurface = `
     float fire = 0.60*broad + 0.40*fine;
     float tip = smoothstep(0.30, 1.0, along);
     float tongue = smoothstep(0.0, 0.26, fire*1.55 + 0.20 - 0.95*tip);
-    float heat = 0.70 - 0.30*tip + 0.95*(fire - 0.48) + 0.16*(1.0 - facing) + 0.25*front;
+    float quill = exp(-abs(facing - 0.72)*7.0);
+    float heat = 0.66 - 0.34*along + 1.15*(fire - 0.46) + 0.20*quill + 0.18*(1.0 - smoothstep(0.05, 0.22, abs(vSpiritPoint.x)));
     // Release: the glowing front eats the plumage from the tips back to the body.
-    float left = 0.22 + 0.62*fire + 0.55*(1.0 - along) - spiritField.z*1.62;
-    float keep = smoothstep(0.0, 0.09, left), scorch = exp(-abs(left)*9.0)*smoothstep(0.02, 0.2, spiritField.z);
-    outgoingLight = burning(clamp(heat + 0.42*scorch, 0.0, 1.05)) * (0.62 + 0.38*facing);
+    float left = 0.10 + 0.55*fire + 0.45*(1.0 - along) + 0.35*(1.0 - smoothstep(0.0, 0.5, abs(vSpiritPoint.x))) - spiritField.z*1.55;
+    float keep = smoothstep(0.0, 0.09, left), scorch = exp(-abs(left)*7.0)*smoothstep(0.02, 0.2, spiritField.z);
+    outgoingLight = burning(clamp(heat + 0.40*scorch, 0.0, 1.04)) * (0.50 + 0.50*facing);
     diffuseColor.a = opacity*rise*tongue*keep*mix(0.94, 0.72, tip);
   }
   #include <opaque_fragment>`;
 
+const BURST = 0.30; // part of the release in which a flame spirit comes apart
 const clamp = x => Math.max(0, Math.min(1, x));
 const ease = x => { const t = clamp(x); return t*t*(3 - 2*t); };
 
@@ -357,7 +360,7 @@ export function createSpirit(THREE, parent, { model, quality = 'desktop', seed =
   function burn(i, s, a, p, age, gather, travel, released, opacity) {
     const feather = i < smoke;
     const side = a.x < modelOrigin.x ? -1 : 1, wing = Math.min(1, Math.abs(a.x - modelOrigin.x) * 0.42);
-    const start = p.duration * (1 - p.release * (1 - 0.39 * s.delay)), loose = released ? Math.max(0, age - start) : 0;
+    const start = p.duration * (1 - p.release * (1 - BURST * s.delay)), loose = released ? Math.max(0, age - start) : 0;
     const flicker = Math.sin(Math.min(age, start) * (5.1 + s.key*3.4) + s.phase);
     let vx = side * (0.35 + 0.9*wing), vy = feather ? 0.55 - 0.9*wing : 0.4 - 0.5*wing, vz = -0.75, burnt = 0;
     let size = s.size * (feather ? p.smokeSize * (0.62 + 0.45*gather) : p.particleSize * 0.52);
@@ -367,18 +370,19 @@ export function createSpirit(THREE, parent, { model, quality = 'desktop', seed =
     const slip = feather ? 0.05 : (0.05 + 0.75 * ((age*(0.8 + s.key) + s.delay) % 1)) * (1 - gather);
     a.x += vx*slip*p.spread*0.5; a.y += vy*slip*p.spread*0.5; a.z += vz*slip*p.spread*0.5;
     if (loose > 0) {
-      const drag = feather ? 2.5 : 1.55, fall = feather ? -0.62 : s.key > 0.72 ? 0.30 : -1.25;
-      const power = p.spread * (feather ? 1.5 + 1.9*s.distance : 1.3 + 4.4*s.distance**1.6);
+      const drag = feather ? 2.3 : 1.7, fall = feather ? -1.15 : s.key < 0.30 ? -1.45 : -2.1;
+      const power = p.spread * (feather ? 1.7 + 2.4*s.distance : 1.6 + 5.2*s.distance**1.6);
       const reach = -Math.expm1(-drag*loose) / drag, slow = Math.exp(-drag*loose);
-      const dx = s.x*0.8 + side*wing*0.75, dy = 0.42 + s.y*0.75, dz = s.z*0.8;
+      const dx = s.x*0.8 + side*wing*0.75, dy = 0.10 + s.y*0.72, dz = s.z*0.8;
       const sway = feather ? 0.16*Math.sin(loose*3.1 + s.phase) * Math.min(1, loose*2) : 0;
       a.x += dx*power*reach + sway;
       a.y += dy*power*reach + 0.5*fall*loose*loose;
       a.z += dz*power*reach;
       vx = dx*power*slow; vy = dy*power*slow + fall*loose; vz = dz*power*slow;
-      const life = feather ? 0.75 + 0.75*s.key : 0.45 + 1.05*s.key;
+      // Some sparks sink slowly around the weapon and are the last to go out.
+      const life = feather ? 0.95 + 0.60*s.key : s.key < 0.30 ? 2.1 + 1.6*s.key : 0.50 + 1.15*s.key;
       burnt = Math.min(1, loose / life);
-      size = s.size * (feather ? p.smokeSize*0.50 : p.particleSize*0.46) * (1 - 0.4*burnt);
+      size = (feather ? 0.45 + 0.55*s.size : s.size) * (feather ? p.smokeSize*0.74 : p.particleSize*0.60) * (1 - 0.35*burnt);
       alpha = feather ? Math.min(1, (1 - burnt)*3) : (1 - burnt)**0.8;
       heat = (0.95 + 0.15*s.key)*(1 - 0.72*burnt);
       angle += loose*(1.1 + 2.3*s.key)*(s.x < 0 ? -1 : 1);
@@ -400,7 +404,7 @@ export function createSpirit(THREE, parent, { model, quality = 'desktop', seed =
       if (!use || use.params.opacity === 0) { clear(); return; }
       const { cue, params: p, index, age } = use;
       const t = age / p.duration;
-      const opacity = p.opacity * ease(t / 0.044) * ease((1-t) / 0.18);
+      const opacity = p.opacity * ease(t / 0.044) * ease((1-t) / (p.flame ? 0.018 : 0.18));
       if (opacity <= 0) { clear(); return; }
       if (!installed) {
         priorVisibility = model.visible;
@@ -409,7 +413,8 @@ export function createSpirit(THREE, parent, { model, quality = 'desktop', seed =
         installed = true;
       }
       const assemble = t / p.assembly;
-      const release = ease((t - 1 + p.release) / p.release);
+      // Fire bursts at the start of its release; the rest of the window belongs to the embers.
+      const release = ease((t - 1 + p.release) / p.release * (p.flame ? 2.6 : 1));
       const solid = ease((assemble - 0.14) / 0.38) * (p.flame ? 1 - ease((release - 0.80) / 0.20) : 1 - release);
       for (const [source, shell] of cloneMap) shell.opacity = source.opacity * opacity * solid;
       model.updateWorldMatrix(true, false);
@@ -431,7 +436,7 @@ export function createSpirit(THREE, parent, { model, quality = 'desktop', seed =
         const s = seeds[i], fog = i < smoke;
         const travel = clamp((assemble - s.delay * 0.40) / 0.60);
         const gather = 1 - travel ** 1.55;
-        const breakaway = ease(((t - 1 + p.release) / p.release - s.delay*0.39) / 0.61);
+        const breakaway = ease(((t - 1 + p.release) / p.release - s.delay*(p.flame ? BURST : 0.39)) / 0.61);
         const phase = age * (5.1 + s.key * 3.4) + s.phase + cuePhase;
         const drift = Math.sin(phase);
         const distance = p.spread * s.distance * (gather * (cue.anchor ? 0.20 : 1) + 0.96 * breakaway +

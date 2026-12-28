@@ -17,13 +17,14 @@ export const META = {
 };
 
 const SAMPLES = { mobile: 20, desktop: 42, cinematic: 72 };
-const vertexShader = `attribute float heat;
-varying vec3 vRibbon;
+const vertexShader = `attribute vec2 heat;
+varying vec4 vRibbon;
 void main() {
-  vRibbon = vec3(uv, heat);
+  // Rows of unequal width need projective coordinates, or each quad kinks along its diagonal.
+  vRibbon = vec4(uv, heat.x, 1.0) * heat.y;
   gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
 }`;
-const fragmentShader = `varying vec3 vRibbon;
+const fragmentShader = `varying vec4 vRibbon;
 uniform vec3 tint;
 uniform float opacity, glow, tear, variation, tail, time, heavy;
 float hash(vec2 p) {
@@ -38,7 +39,7 @@ float trailNoise(vec2 p) {
              mix(hash(i + vec2(0,1)), hash(i + vec2(1,1)), f.x), f.y);
 }
 void main() {
-  float u = vRibbon.x, age = vRibbon.y, heat = vRibbon.z;
+  float u = vRibbon.x / vRibbon.w, age = vRibbon.y / vRibbon.w, heat = vRibbon.z / vRibbon.w;
   vec2 flow = vec2(u * mix(7.4, 4.4, heavy) + variation * 43.0, age * 8.2 - time * 8.0);
   float warp = trailNoise(flow * 0.52);
   float cloud = trailNoise(flow + vec2(2.1 * warp, 0.7 * u));
@@ -73,7 +74,9 @@ void main() {
   vec3 energy = tint * (wake + bleed * 0.39) + mix(tint, vec3(1.0, 0.94, 0.79), 0.42) * sheds * tear * 1.48;
   energy += mix(tint, vec3(0.96, 1.0, 1.0), 0.88) * core * (2.2 + 2.8 * heat);
   float alpha = opacity * tailFade * life * mix(0.43, 1.0, heat);
-  gl_FragColor = vec4(energy * glow, alpha);
+  // Spend the gain on coverage first: tone mapping would bleach and cap a brighter colour.
+  float gain = alpha * glow, shown = min(1.0, max(alpha, gain));
+  gl_FragColor = vec4(energy * (gain / max(shown, 1e-4)), shown);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;
@@ -91,7 +94,7 @@ export function createWeaponTrail(THREE, parent, { quality = 'desktop', seed = 1
     const geometry = new THREE.BufferGeometry();
     const positions = new THREE.BufferAttribute(new Float32Array(samples * 6), 3).setUsage(THREE.DynamicDrawUsage);
     const ribbon = new THREE.BufferAttribute(new Float32Array(samples * 4), 2).setUsage(THREE.DynamicDrawUsage);
-    const heat = new THREE.BufferAttribute(new Float32Array(samples * 2), 1).setUsage(THREE.DynamicDrawUsage);
+    const heat = new THREE.BufferAttribute(new Float32Array(samples * 4), 2).setUsage(THREE.DynamicDrawUsage);
     geometry.setAttribute('position', positions);
     geometry.setAttribute('uv', ribbon);
     geometry.setAttribute('heat', heat);
@@ -142,8 +145,9 @@ export function createWeaponTrail(THREE, parent, { quality = 'desktop', seed = 1
       right.copy(center).addScaledVector(span, 0.5 + (outer - 1) * width * crescent).applyMatrix4(local);
       vertices.setXYZ(rows*2, left.x, left.y, left.z);
       vertices.setXYZ(rows*2+1, right.x, right.y, right.z);
-      heat.setX(rows*2, factor);
-      heat.setX(rows*2+1, factor);
+      const weight = p.taper ? Math.max(1e-3, width * crescent) : 1;
+      heat.setXY(rows*2, factor, weight);
+      heat.setXY(rows*2+1, factor, weight);
       uv.setXY(rows*2, -0.10, lookback);
       uv.setXY(rows*2+1, outer, lookback);
       lastAge = lookback;
