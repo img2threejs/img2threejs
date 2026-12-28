@@ -22,7 +22,7 @@ const vertexShader = `
     float speed = length(dir);
     float spark = 1. - step(.5, kindSpin.x);
     vec2 axis = speed > .001 && spark > .5 ? dir/speed : vec2(cos(kindSpin.y), sin(kindSpin.y));
-    float lengthen = spark * min(centerSize.w*17., speed*.059);
+    float lengthen = spark * min(centerSize.w*21., speed*.048) * (.57+.43*kindSpin.z);
     q = position.xy;
     look = vec4(kindSpin.x, velocityLife.w, kindSpin.zw);
     center.xy += axis * (q.x * (centerSize.w + lengthen) - lengthen * .79)
@@ -44,7 +44,7 @@ const fragmentShader = `
       float longFade = smoothstep(-1., .60, q.x) * (1. - smoothstep(.79, 1., q.x));
       a = (1. - smoothstep(.38, 1., width)) * longFade * fade;
       float core = exp(-9.*width*width) * smoothstep(-.22,.88,q.x);
-      rgb = mix(hotColor*.94, mix(hotColor, vec3(1.,.87,.70), .56)*2.25, core) * (1. + look.z*.54);
+      rgb = mix(hotColor * (.32 + 1.08*look.z), mix(hotColor, vec3(1.,.87,.70), .67)*2.65, core*look.z);
     } else if (kind < 1.5) {
       float d = dot(q,q);
       a = (1. - smoothstep(.18, 1., d)) * fade;
@@ -53,11 +53,15 @@ const fragmentShader = `
       float d = length(q) + .10 * sin(q.x*9. + q.y*7. + look.w*41.) + .08 * cos(q.x*15. - q.y*13.);
       a = (1. - smoothstep(.36, .94, d)) * fade * .38;
       rgb = ashColor * (.38 + .60*look.z);
-    } else {
+    } else if (kind < 3.5) {
       float d = max(abs(q.x + q.y*.42)*.95, abs(q.y - q.x*(look.w-.34)));
       a = (1. - smoothstep(.63, .88, d)) * fade;
       float facet = step(q.y, q.x * .37-.17) * .34 + step(-.13, q.x) * .36;
       rgb = ashColor * (.30 + facet + look.z * .36) + hotColor * .20 * (1.-facet);
+    } else {
+      float d = length(q);
+      a = exp(-6.8*d*d) * (1.-smoothstep(.72,1.,d)) * fade * .82;
+      rgb = mix(hotColor*1.5, vec3(3.2,2.65,1.7), exp(-15.*d*d));
     }
     if (a < .004) discard;
     gl_FragColor = vec4(rgb, a);
@@ -65,6 +69,21 @@ const fragmentShader = `
     #include <colorspace_fragment>
   }
 `;
+
+const dragIntegral = (k, t) => k > .0001 ? -Math.expm1(-k*t)/k : t;
+const ballistic = (h, v, g, k, t, integral) => h + v*integral - g*(k > .0001 ? (t-integral)/k : .5*t*t);
+
+// Only called with a bracket straddling the touchdown.
+function landAt(h, v, g, k, hi) {
+  if (k <= .0001) return (v + Math.sqrt(v*v + 2*g*h)) / g;
+  let lo = 0;
+  for (let step = 0; step < 13; step++) {
+    const mid = (lo + hi) * .5;
+    if (ballistic(h, v, g, k, mid, dragIntegral(k, mid)) > 0) lo = mid;
+    else hi = mid;
+  }
+  return (lo + hi) * .5;
+}
 
 export function createParticles(THREE, parent, { quality = 'desktop', seed = 1, maxActive = 4 } = {}) {
   const limit = qualityOf(quality);
@@ -114,9 +133,8 @@ export function createParticles(THREE, parent, { quality = 'desktop', seed = 1, 
         if (slot.cueIndex !== index) {
           const random = createRandom(seed ^ Math.imul(index + 1, 0x63d83595));
           for (let i = 0; i < data.length; i += 8) {
-            const angle = random() * 6.283185307;
-            data[i] = Math.cos(angle);
-            data[i + 1] = Math.sin(angle);
+            data[i] = random();
+            data[i + 1] = random();
             for (let j = 2; j < 8; j++) data[i + j] = random();
           }
           slot.cueIndex = index;
@@ -127,33 +145,57 @@ export function createParticles(THREE, parent, { quality = 'desktop', seed = 1, 
         let visible = 0;
         const total = Math.min(count, capacity);
         for (let i = 0; i < total; i++) {
-          const j = i * 8, band = i % 16;
-          const kind = band < 7 ? 0 : band < 10 ? 1 : band < 13 ? 2 : 3;
-          const big = i % 49 === 0 || i % 53 === 12 || (kind === 3 && i % 81 === 13);
-          const birth = i === 0 ? 0 : data[j+2] ** 2 * Math.min(.22, duration*.24) * (kind === 0 ? .30 : 1);
+          const j = i * 8, band = i % 20;
+          if (i === 0 && total >= 16) {
+            const flash = Math.min(.12, duration*.3);
+            if (age < flash) {
+              center.setXYZW(visible, origin.x, origin.y + size*3, origin.z, size*(34 + age*72));
+              velocity.setXYZW(visible, 0, 0, 0, (1-age/flash)**2.8);
+              shape.setXYZW(visible++, 4, 0, 1, 0);
+            }
+            continue;
+          }
+          const kind = band < 12 ? 0 : band < 15 ? 1 : band < 18 ? 2 : 3;
+          const big = i % 49 === 0 || i % 53 === 12;
+          const birth = kind === 0 || kind === 1 ? 0 : data[j+2] ** 2 * Math.min(.13, duration*.24);
           const t = age - birth;
-          const life = duration * (kind === 0 ? .24 + .36 * data[j+3] : .43 + .57 * data[j+3]) - birth;
+          const life = duration * (kind === 0 ? .40 + .55 * data[j+3] : .43 + .57 * data[j+3]) - birth;
           if (t < 0 || t >= life) continue;
           const u = t / life;
           const k = drag * (kind === 2 ? 1.46 : kind === 3 ? .61 : 1);
-          const e = Math.exp(-k * t);
-          const integral = k > .0001 ? -Math.expm1(-k * t) / k : t;
-          const g = gravity * (kind === 1 ? .13 : kind === 2 ? .14 : 1);
-          const drop = k > .0001 ? (t - integral) * g / k : .5*g*t*t;
-          const v = speed * (kind === 0 ? 1.28 : kind === 2 ? .68 : .90) * (.29 + data[j+4] ** 1.7 * 1.13);
-          const fall = kind === 2 ? .11 : kind === 3 ? .58 : .32;
-          const vy = v * (.12 + (1 - spread) * .63 + data[j+5] ** 1.38 * fall);
-          const radial = v * (.14 + spread * .98) * (.53 + data[j+6] * .48);
-          const start = size * (1.25 + data[j+5] * 3.3);
-          const eject = kind === 0 ? spread * .53 * data[j+6] ** 1.5 : 0;
-          const h = start + vy * integral - drop;
-          if (h <= 0 && kind !== 2) continue;
-          const r = start + eject + radial*integral;
-          const w = size * (.34 + data[j+7] ** 2.1 * .90) * (big ? 2.5 : 1) * (kind === 2 ? (1.18+u*1.95) : kind === 0 ? .72 : 1);
-          const alpha = Math.min(1, (t + .014) * 45) * (1 - u) ** (kind === 0 ? 1.4 : 1.15);
-          center.setXYZW(visible, origin.x + data[j]*r, origin.y + Math.max(w*.65, h), origin.z + data[j+1]*r, w);
-          velocity.setXYZW(visible, data[j]*radial*e, vy*e - g*integral, data[j+1]*radial*e, alpha);
-          shape.setXYZW(visible++, kind, data[j+4]*6.28 + t*(3+data[j+5]*13), data[j+5], data[j+6]);
+          const e = Math.exp(-k*t), integral = dragIntegral(k, t);
+          const g = gravity * (kind === 1 ? .28 : kind === 2 ? .14 : 1);
+          const focused = kind === 0 && band < 8;
+          const angle = Math.PI*2 * (focused
+            ? (band % 4)*.25 + data[0] + (data[j]-.5)*(.06+spread*.17)
+            : data[j]);
+          const x = Math.cos(angle), z = Math.sin(angle);
+          const v = speed * (kind === 0 ? 1.57 : kind === 2 ? .65 : kind === 1 ? .44 : .94)
+            * (.28 + (focused ? data[j+4] : data[j+4]**1.6) * 1.17);
+          const fall = kind === 2 ? .14 : kind === 3 ? .58 : focused ? .64 : .41;
+          const vy = v * (.09 + (1-spread)*.62 + data[j+5]**1.4*fall);
+          const radial = v * (.18 + spread*(focused ? 1.15 : .94)) * (.58 + data[j+6]*.42);
+          const w = size*(.35 + data[j+7]**1.8*.96)*(big ? 2.15 : 1)
+            * (kind === 2 ? 1.22+u*1.53 : kind === 0 ? .72 : 1);
+          const start = size*(1.5 + data[j+5]*4.2);
+          let height = ballistic(start, vy, g, k, t, integral), dy = vy*e - g*integral;
+          let travel = radial*integral, dv = radial*e, cooling = 1;
+          if (height <= 0 && kind === 0) {
+            const land = landAt(start, vy, g, k, t), landedIntegral = dragIntegral(k, land);
+            const bounceV = (g*landedIntegral - vy*Math.exp(-k*land)) * (.27 + data[j+1]*.24);
+            const s = t-land, int = dragIntegral(k, s);
+            height = Math.max(0, ballistic(0, bounceV, g, k, s, int));
+            dy = height > 0 ? bounceV*Math.exp(-k*s) - g*int : 0;
+            travel = radial * (landedIntegral + .62 * Math.exp(-k*land)*dragIntegral(k+6, s));
+            dv *= .62*Math.exp(-6*s);
+            cooling = .52*Math.exp(-s*7);
+          } else if (height <= 0 && kind !== 2) continue;
+          const r = size * (.45 + data[j+6]**2 * (kind === 0 ? 15.5 : 4.8)) + travel;
+          const alpha = (kind === 0 ? .98 : Math.min(1, (t+.015)*45)) * (1-u)**1.75 * (kind === 0 ? .35+.65*cooling : 1);
+          center.setXYZW(visible, origin.x+x*r, origin.y+w*.65+Math.max(0, height), origin.z+z*r, w);
+          velocity.setXYZW(visible, x*dv, dy, z*dv, alpha);
+          shape.setXYZW(visible++, kind, data[j+4]*6.28 + t*(3+data[j+5]*13),
+            kind === 0 ? cooling*(.20+.80*Math.exp(-t*2.3)) : data[j+5], data[j+6]);
         }
         if (!visible) continue;
         geometry.instanceCount = visible;

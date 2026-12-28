@@ -1,6 +1,6 @@
 # Particles
 
-Each spark, ember, dust mote or chip follows `p(t) = p₀ + v₀ I(t) + g (t − I(t))/k`, where `I(t) = (1 − exp(−kt))/k` for drag `k > 0` and the zero-drag limit is the standard ballistic parabola. Sparks taper behind the current projected velocity. Small elements dominate, with a sparse set of larger dust and chip silhouettes. Chips are faceted billboards; use [destruction](destruction.md) for solid bouncing rocks.
+A hot core and biased lanes of sparks ignite at contact. Each spark, ember, dust mote or chip follows `p(t) = p₀ + v₀ I(t) + g (t − I(t))/k`, where `I(t) = (1 − exp(−kt))/k` for drag `k > 0`. Zero drag uses the ballistic parabola. At the first floor crossing a spark rebounds once with lower vertical speed and heat, then slides and burns out. The crossing is analytic at zero drag and solved within a bounded time bracket otherwise. Streaks taper behind projected velocity and shorten as they cool. Chips are faceted billboards; use [destruction](destruction.md) for bouncing solid rocks.
 
 ```js
 import { createParticles } from './runtime/vfx/particles.mjs';
@@ -15,7 +15,7 @@ particles.draw(cues, 0.73);
 | Cue parameter | Default (range) | Visual effect |
 | --- | --- | --- |
 | `duration` | 2.8 s (0.15–5) | Lifetime ceiling; sparks burn out earlier than embers. |
-| `count` | 640 (1–1200) | Desired number in all four species; clamps to the tier. |
+| `count` | 640 (1–1200) | Desired instance count, clamped to the tier. One slot is reserved for the hot core when at least 16 are available. |
 | `speed` | 9.5 (0.2–24) | Initial burst speed, in layer units/second. |
 | `spread` | 0.67 (0–1) | Low makes an upright burst; high sprays across the floor. |
 | `gravity` | 11 (0–40) | Downward acceleration; less pronounced for ashes. |

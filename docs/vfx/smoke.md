@@ -1,6 +1,6 @@
 # Smoke
 
-Layered puffs approximate a dust volume. The ground skirt travels as `r₀ + v(1 − exp(−kt))/k`; the column uses a slower rise and broader billows. Phase-shifted lateral curl, noise-eroded sphere thickness and a second density lookup along the light direction break up the silhouette and approximate self-shadowing. The contact rim decays exponentially; individual puffs have staggered births and independent lifetimes.
+The skirt and directional jets travel as `r₀ + v(1 − exp(−kt))/k` and spread into a broad ground wake. A separate eruption column rises and leans above them. Projected travel stretches the early dust; overlapping puffs, domain-warped erosion and a density sample toward the source soften the outlines as it expands. Desktop and cinematic add finer detail near the camera. The contact rim decays exponentially.
 
 ```js
 import { createSmoke } from './runtime/vfx/smoke.mjs';
@@ -15,13 +15,14 @@ smoke.draw(cues, 0.6); // sample again with the current action time before rende
 | Cue parameter | Default (range) | Visual effect |
 | --- | --- | --- |
 | `duration` | 3.6 s (0.15–8) | Limits linger and the full fade. |
-| `radius` | 3.3 (0.25–12) | Skirt reach and billow size. |
-| `height` | 3.8 (0.2–12) | Slow column rise. |
+| `radius` | 4.6 (0.25–12) | Skirt/jet reach and billow size. |
+| `height` | 5.2 (0.2–12) | Rise of the eruption column. |
 | `density` | 0.76 (0–1) | Opacity and separation between puffs. Zero hides the cue. |
 | `color` | `#7f7783` | Shadowed dust pigment. |
 | `lightColor` | `#9fcbff` | Embedded contact light and rim tint. |
 | `light` | 1.35 (0–3) | Strength of contact illumination before it cools. |
 | `softness` | 0.36 (0.01–2) | Fade depth in view units at opaque intersections; only with depth input. |
+| `heading` | 0° (−180–180) | Column lean in the effect layer's local XZ plane. `0` is +X, `90` is +Z. Aim behind the weapon in the hero view. |
 
 | Quality | Puffs / triangles per cue | Draws / lights |
 | --- | --- | --- |

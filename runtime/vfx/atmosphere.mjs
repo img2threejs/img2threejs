@@ -6,7 +6,7 @@ export const META = { id: 'atmosphere', params: {
   height: { type: 'number', min: 0.25, max: 30, default: 6 },
   haze: { type: 'number', min: 0, max: 1, default: 0.65 },
   mist: { type: 'number', min: 0, max: 1, default: 0.64 },
-  shafts: { type: 'number', min: 0, max: 1, default: 0.60 },
+  shafts: { type: 'number', min: 0, max: 1, default: 0.04 },
   drift: { type: 'number', min: -8, max: 8, default: 0.48 },
   flashAt: { type: 'number', min: 0, max: 14, default: 0.06 },
   flash: { type: 'number', min: 0, max: 3, default: 1.55 },
@@ -19,7 +19,7 @@ const vertexShader = `
   uniform float radius, climb, clock, drift, angle, impulse;
   varying vec2 q;
   varying vec4 field;
-  varying float illumination;
+  varying float illumination, depthBank;
   void main() {
     q = position.xy;
     float a = randomA.x * 6.2831853 + angle, kind = randomA.w;
@@ -36,14 +36,18 @@ const vertexShader = `
       p = vec3(dir.x*r*.43 + wind*.42, climb*(.47 + randomB.y*.46), dir.y*r*.72);
     }
     vec4 center = modelViewMatrix * vec4(p, 1.);
+    vec4 focus = modelViewMatrix * vec4(0.,0.,0.,1.);
+    depthBank = smoothstep(-radius*.32, radius*.60, focus.z-center.z);
     if (beam > .5) {
       vec3 vector = vec3((-.31 + dir.x*.44)*radius, climb*(.72+randomB.x*.39), dir.y*radius*.37);
       vec2 line = (modelViewMatrix * vec4(vector, 0.)).xy;
       float len = max(length(line), .001);
       vec2 axis = line / len;
-      center.xy += line*q.y*.53 + vec2(axis.y,-axis.x) * q.x * radius*(.035+randomB.z*.075)*(1.2-q.y*.50);
+      center.xy += line*q.y*.58 + vec2(axis.y,-axis.x)*q.x*radius*(.10+randomB.z*.11)*(1.15-q.y*.46);
     } else {
-      center.xy += q * vec2(sx,sy);
+      // Push the elevated bank behind the subject without putting a veil on the weapon.
+      center.z -= (1.-low) * max(0., center.z-focus.z+radius*.17);
+      center.xy += q * vec2(sx*(1.+depthBank*.80),sy*(1.+depthBank*.30));
     }
     field = vec4(kind, randomB.w, randomA.z, randomB.x);
     illumination = exp(-length(p.xz)/(radius*.62));
@@ -52,10 +56,10 @@ const vertexShader = `
 `;
 const fragmentShader = `
   uniform vec3 baseColor, glowColor, strength;
-  uniform float envelope, light, clock, angle;
+  uniform float envelope, light, clock, angle, flashAt;
   varying vec2 q;
   varying vec4 field;
-  varying float illumination;
+  varying float illumination, depthBank;
   float hash(vec2 p) {
     p = fract(p * vec2(123.34,456.21));
     p += dot(p,p+45.32);
@@ -71,12 +75,14 @@ const fragmentShader = `
     float a;
     vec3 c;
     if (beam > .5) {
-      float side = abs(q.x + .06*sin(q.y*7.+field.y*53.));
-      float stripes = grain(vec2(q.x*8.-t*.48, q.y*1.25)+cell);
-      float broken = .18 + .82 * smoothstep(.25,.75,stripes);
-      a = strength.z * (.21 + light*illumination*.48) * broken * exp(-side*side*6.)
-        * smoothstep(-1.,-.62,q.y) * (1.-smoothstep(.48,1.,q.y)) * (1.-smoothstep(.66,1.,side));
-      c = glowColor*(.72+.5*light);
+      float side = abs(q.x + .10*sin(q.y*5.+field.y*53.));
+      vec2 flow = vec2(q.x*7.0-t*.48, q.y*2.6-t*.32)+cell;
+      float occluder = .68*grain(flow) + .32*grain(flow*vec2(2.4,1.47));
+      float broken = smoothstep(.25,.77,occluder);
+      float edge = (1.-smoothstep(.06,.85,side)) * exp(-side*side*4.);
+      a = strength.z * light*illumination*.42 * broken * edge
+        * smoothstep(-1.,-.24,q.y) * (1.-smoothstep(-.11,1.,q.y));
+      c = glowColor*(.52+.33*light);
     } else {
       float r = length(q);
       if (r > 1.) discard;
@@ -87,11 +93,13 @@ const fragmentShader = `
       #ifndef ATM_MOBILE
         cloud = mix(cloud, grain(p*4.3+.7), .13);
       #endif
-      float crest = smoothstep(.27,.75,cloud + .24*(1.-r));
-      float lit = clamp((cloud-grain(p+vec2(-.24,.33)))*2.4 + .35,0.,1.);
-      float ground = 1. - step(.5,field.x);
-      a = mix(strength.x,strength.y,ground) * (.21+.30*field.z) * crest * (1.-smoothstep(.34,1.,r));
-      c = baseColor*(.33+.65*lit) + glowColor*light*illumination*(.11+lit*.49);
+      float crest = smoothstep(.18,.79,cloud + .14*(1.-r));
+      float lit = clamp((cloud-grain(p+vec2(-.32,.26)))*2.1 + .31,0.,1.);
+      float ground = 1.-step(.5,field.x);
+      float bank = mix(.34+.33*depthBank,.37+.30*depthBank,ground);
+      a = mix(strength.x,strength.y,ground) * bank * crest * (1.-smoothstep(.15,1.,r));
+      float shadow = mix(.09,1.,smoothstep(-.02,.17,t-flashAt));
+      c = baseColor*(.051+.14*lit+.09*depthBank)*shadow + glowColor*light*illumination*(.024+lit*.22);
     }
     a = min(.62,a*envelope);
     if (a < .003) discard;
@@ -122,7 +130,7 @@ export function createAtmosphere(THREE, parent, { quality = 'desktop', seed = 1,
   const slots = Array.from({ length: maxActive }, () => {
     const uniforms = { radius: { value: 1 }, climb: { value: 1 }, clock: { value: 0 }, drift: { value: 0 }, angle: { value: 0 }, impulse: { value: 0 },
       baseColor: { value: new THREE.Color() }, glowColor: { value: new THREE.Color() }, strength: { value: new THREE.Vector3() },
-      envelope: { value: 0 }, light: { value: 0 } };
+      envelope: { value: 0 }, light: { value: 0 }, flashAt: { value: 0 } };
     const defines = quality === 'mobile' ? { ATM_MOBILE: 1 } : {};
     const material = new THREE.ShaderMaterial({ defines, uniforms, vertexShader, fragmentShader, transparent: true, depthWrite: false });
     const mesh = new THREE.Mesh(geometry, material);
@@ -155,15 +163,16 @@ export function createAtmosphere(THREE, parent, { quality = 'desktop', seed = 1,
         uniforms.radius.value = radius;
         uniforms.climb.value = height;
         uniforms.clock.value = age;
+        uniforms.flashAt.value = flashAt;
         uniforms.drift.value = drift;
         uniforms.angle.value = ((Math.imul(index + 1, 0x9e3779b9) ^ seed) >>> 0) / 4294967296 * 6.283185307;
         uniforms.baseColor.value.set(color);
         uniforms.glowColor.value.set(lightColor);
         uniforms.strength.value.set(haze, mist, shafts);
-        const rise = Math.min(1, (age + .004) / Math.min(.15, duration*.24));
+        const rise = Math.min(1, (age + .004) / Math.min(.13, duration*.24));
         uniforms.envelope.value = rise * (1 - age / duration) ** 1.37;
         const delta = age - flashAt;
-        uniforms.light.value = flash * (delta < 0 ? Math.exp(delta * 63) : .74 * Math.exp(-delta * 9) + .26 * Math.exp(-delta * 2.25));
+        uniforms.light.value = flash * (delta < 0 ? 0 : .85*Math.exp(-delta*11.3) + .15*Math.exp(-delta*2.8));
         uniforms.impulse.value = delta < 0 ? 0 : (1 - Math.exp(-delta * 9)) * Math.exp(-delta * 1.1) * Math.min(1, flash);
         mesh.visible = true;
       }

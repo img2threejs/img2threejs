@@ -1,6 +1,6 @@
 # Atmosphere
 
-An elevated storm bank and low, scattered mist patches advect in the layer's X direction; seeded 2D noise breaks their density. Low mist pushes outward with `(1 − exp(−9t)) exp(−1.1t)` after the flash. Narrow world-oriented shaft axes and patch lighting share a fast flash rise and a two-stage exponential falloff. These are local, depth-tested effects, not a screen overlay or global fog change.
+A soft storm bank sits behind the subject, with a separate low mist drifting in the layer's X direction. The volume darkens locally before contact and lights from inside at the flash. Ground mist pushes outward with `(1 − exp(−9t)) exp(−1.1t)` afterward. Optional feathered, noise-broken shafts are dark before contact and follow the same two-stage light decay. These are local, depth-tested effects, not a screen overlay or global fog change.
 
 ```js
 import { createAtmosphere } from './runtime/vfx/atmosphere.mjs';
@@ -19,7 +19,7 @@ air.draw(cues, 0.85); // flashAt is relative to the cue, so this is the contact
 | `height` | 6 (0.25–30) | Vertical bank/shaft reach and mist height. |
 | `haze` | 0.65 (0–1) | Opacity of the elevated patches. |
 | `mist` | 0.64 (0–1) | Opacity of the ground drifts. |
-| `shafts` | 0.60 (0–1) | Strength of the narrow directional shafts. |
+| `shafts` | 0.04 (0–1) | Strength of soft shafts during the flash; deliberately faint by default. Set `0` to turn them off. |
 | `drift` | 0.48 (−8–8) | Layer-local wind speed; negative reverses direction. |
 | `flashAt` | 0.06 s (0–14) | Flash offset relative to cue birth; set it outside duration to leave the bed mostly unlit. |
 | `flash` | 1.55 (0–3) | Internal illumination and mist displacement; zero disables both. |

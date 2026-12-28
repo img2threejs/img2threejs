@@ -11,7 +11,7 @@ const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffe
 renderer.setPixelRatio(1);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 const scene = new THREE.Scene();
-scene.background = new THREE.Color('#141d2f');
+scene.background = new THREE.Color('#131824');
 const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 280);
 const anchor = new THREE.Object3D();
 const effects = new THREE.Group();
@@ -23,16 +23,19 @@ function light(color, intensity, x, y, z) {
   scene.add(key);
 }
 light('#b6ddff', 2.7, -5, 7, -6);
-light('#e8a16e', 1.0, 5, 4, 3);
+light('#e8b890', 1.75, 5, 4, 3);
 
 const ground = new THREE.Mesh(new THREE.PlaneGeometry(500, 500), new THREE.ShaderMaterial({
   uniforms: { haze: { value: scene.background } },
   vertexShader: `varying vec2 p;varying float d;void main(){p=position.xy;vec4 c=modelViewMatrix*vec4(position,1.);d=-c.z;gl_Position=projectionMatrix*c;}`,
   fragmentShader: `uniform vec3 haze;varying vec2 p;varying float d;
   float hash(vec2 a){return fract(sin(dot(a,vec2(31.87,159.17)))*23457.875);}
-  void main(){vec2 x=p*1.22, f=fract(x);vec2 k=floor(x);float grout=smoothstep(0.008,0.034,min(min(f.x,f.y),min(1.-f.x,1.-f.y)));
-    float stone=hash(k)*.065+hash(floor(p*72.))*.025;vec3 c=vec3(.025,.032,.046)+stone*vec3(.70,.76,1.);
-    c*=mix(.61,1.,grout)*(.55+.55*exp(-dot(p,p)*.026));gl_FragColor=vec4(c,1.);
+  float grain(vec2 x){vec2 f=fract(x), i=floor(x);f=f*f*(3.-2.*f);
+    return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);}
+  void main(){float stone=.45*grain(p*.53)+.36*grain(p*3.2)+.19*grain(p*36.);
+    float vignette=.63+.46*exp(-dot(p,p)*.026);
+    vec3 c=(vec3(.018,.020,.025)+stone*vec3(.019,.022,.026))*vignette;
+    gl_FragColor=vec4(c,1.);
     #include <tonemapping_fragment>
     gl_FragColor.rgb = mix(gl_FragColor.rgb,haze,1.-exp(-d*d*.0016));
     #include <colorspace_fragment>
@@ -42,7 +45,7 @@ ground.rotation.x = -Math.PI / 2;
 scene.add(ground);
 
 const hammer = new THREE.Group();
-const metal = new THREE.MeshStandardMaterial({ color: '#405375', metalness: 0.62, roughness: 0.37 });
+const metal = new THREE.MeshStandardMaterial({ color: '#4d5d79', metalness: 0.53, roughness: 0.39 });
 const rim = new THREE.MeshStandardMaterial({ color: '#938678', metalness: 0.50, roughness: 0.40 });
 const leather = new THREE.MeshStandardMaterial({ color: '#30212b', roughness: 0.83 });
 const crystal = new THREE.MeshStandardMaterial({ color: '#79dcff', emissive: '#1a96df', emissiveIntensity: 1.35, roughness: 0.25 });
@@ -63,8 +66,19 @@ part(new THREE.OctahedronGeometry(0.30), crystal, 0, 0.02, 0.74).scale.z = 0.48;
 part(new THREE.CylinderGeometry(0.11, 0.16, 2.55, 9), leather, 0, 1.70, 0);
 for (let i = 0; i < 10; i++) part(new THREE.CylinderGeometry(0.155, 0.158, 0.06, 8), rim, 0, 1.11 + i * 0.164, 0);
 part(new THREE.OctahedronGeometry(0.27), metal, 0, 3.0, 0);
-hammer.position.set(0, 0.68, 0);
 hammer.rotation.set(-0.3, 0.24, -0.63);
+const tip = new THREE.Vector3(), vertex = new THREE.Vector3();
+tip.y = Infinity;
+for (const piece of hammer.children) {
+  piece.updateMatrix();
+  const positions = piece.geometry.attributes.position;
+  for (let i = 0; i < positions.count; i++) {
+    vertex.fromBufferAttribute(positions, i).applyMatrix4(piece.matrix).applyQuaternion(hammer.quaternion);
+    if (vertex.y < tip.y) tip.copy(vertex);
+  }
+}
+const strikePose = tip.negate();
+hammer.position.copy(strikePose);
 scene.add(hammer);
 
 const canvas = renderer.domElement;
@@ -93,8 +107,38 @@ function make(ids, quality, seed, depthTexture) {
   return ids.map(id => [id, modules[id][0](THREE, effects, { quality, seed, depthTexture })]);
 }
 function timeline(ids) {
-  const start = 0.25;
-  return [{ at: start, anchor, vfx: Object.fromEntries(ids.map(id => [id, {}])) }];
+  return [{ at: .25, anchor, vfx: Object.fromEntries(ids.map(id => [id, {}])) }];
+}
+
+const strikeTime = .4;
+function layeredTimeline(ids) {
+  const params = {
+    smoke: { radius: 6.5, height: 5.16, density: .81, ...(smoke.params.heading ? { heading: -132 } : {}),
+      color: '#8c7e78', lightColor: '#ffc383', light: 2.5 },
+    particles: { speed: 11.5, color: '#ffa752' },
+    destruction: { radius: 6.55, force: 1.42, lift: .67, color: '#625751', crackColor: '#ff9147' },
+    atmosphere: { flashAt: .22, flash: 2.1, lightColor: '#a3bcf6' },
+  };
+  const cues = [{ at: strikeTime, anchor, vfx: Object.fromEntries(ids.filter(id => id !== 'atmosphere').map(id => [id, params[id]])) }];
+  if (ids.includes('atmosphere')) cues.unshift({ at: strikeTime-.22, anchor, vfx: { atmosphere: params.atmosphere } });
+  return cues;
+}
+
+function hammerPose(age) {
+  const windup = Math.min(1, Math.max(0, -age/.18));
+  const recoil = age > 0 ? .13*age*18*Math.exp(1-age*18) : 0;
+  hammer.position.y = strikePose.y + windup**1.7*1.48 + recoil;
+  hammer.rotation.z = -.63 - windup*.53 + recoil*.39;
+}
+
+function addFrame(sheet, text, src) {
+  const image = new Image();
+  image.src = src;
+  const label = document.createElement('figcaption');
+  label.textContent = text;
+  const figure = document.createElement('figure');
+  figure.append(image, label);
+  sheet.append(figure);
 }
 
 window.matter = {
@@ -153,6 +197,46 @@ window.matter = {
       finite: renderer.getContext().getError() === renderer.getContext().NO_ERROR, ...(id === 'smoke' ? { depthFade } : {}),
       resources: `${resourceBaseline} → ${drawnResources} → ${stats()}` };
   },
+  damage(quality) {
+    setup(240, 160);
+    const baseline = sample(), baselineResources = stats();
+    const [[, rubble]] = make(['destruction'], quality, 923);
+    const cues = [{ at: .25, anchor, vfx: { destruction: { duration: .55, lastingDamage: true } } }];
+    rubble.draw(cues, 2);
+    const settled = sample();
+    rubble.draw(cues, .34);
+    sample();
+    rubble.draw(cues, 2);
+    const seek = diff(settled, sample()) === 0;
+    rubble.clear();
+    const clear = diff(baseline, sample()) === 0;
+    rubble.draw(cues, 2);
+    const redraw = diff(settled, sample()) === 0;
+    rubble.dispose();
+    const dispose = diff(baseline, sample()) === 0 && baselineResources === stats();
+    return { changed: diff(baseline, settled), seek, clear, redraw, dispose };
+  },
+  shafts(quality) {
+    setup(240, 160);
+    const baseline = sample();
+    const [[, air]] = make(['atmosphere'], quality, 923);
+    const cues = [{ at: .1, anchor, vfx: { atmosphere: { haze: 0, mist: 0, shafts: 1, flashAt: .2 } } }];
+    air.draw(cues, .24);
+    const anticipation = diff(baseline, sample());
+    air.draw(cues, .33);
+    const flash = diff(baseline, sample());
+    air.draw(cues, 1.6);
+    const cool = diff(baseline, sample());
+    const banks = [{ at: .1, anchor, vfx: { atmosphere: { flashAt: .2 } } }];
+    air.draw(banks, .24);
+    const withBanks = sample();
+    let shade = 0;
+    for (let i = 0; i < withBanks.length; i += 4) {
+      shade += (baseline[i]+baseline[i+1]*2+baseline[i+2]) - (withBanks[i]+withBanks[i+1]*2+withBanks[i+2]);
+    }
+    air.dispose();
+    return { anticipation, flash, cool, shade };
+  },
   sheet(id) {
     setup(320, 226);
     const layer = make([id], 'desktop', 923)[0][1];
@@ -167,31 +251,88 @@ window.matter = {
       renderer.render(scene, camera);
       const src = canvas.toDataURL();
       keys.push(src);
-      const image = new Image();
-      image.src = src;
-      const label = document.createElement('figcaption');
-      label.textContent = `${id.toUpperCase()} / ${['PRE', 'CONTACT', 'EXPANSION', 'DECAY', 'END'][i]} / ${age.toFixed(2)}s`;
-      const figure = document.createElement('figure');
-      figure.append(image, label);
-      sheet.append(figure);
+      addFrame(sheet, `${id.toUpperCase()} / ${['PRE', 'CONTACT', 'EXPANSION', 'DECAY', 'END'][i]} / ${age.toFixed(2)}s`, src);
     }
     document.body.replaceChildren(sheet);
     layer.dispose();
     return keys.map((src, i) => keys.indexOf(src, 0) === i ? i : keys.indexOf(src));
   },
-  frame(ids, quality, age, w, h, orbit) {
+  frame(ids, quality, age, w, h, orbit, layered = ids.length !== 1) {
     setup(w, h, orbit);
     document.body.replaceChildren(canvas);
+    if (layered) hammerPose(age);
     const baseline = sample();
     const layers = make(ids, quality, 923);
-    const cues = timeline(ids);
-    if (ids.length > 1) {
-      Object.assign(cues[0].vfx.smoke, { lightColor: '#ffe0ad', light: 2 });
-      Object.assign(cues[0].vfx.destruction, { crackColor: '#ffc882' });
+    const cues = layered ? layeredTimeline(ids) : timeline(ids);
+    for (const [, effect] of layers) effect.draw(cues, (layered ? strikeTime : cues[0].at) + age);
+    const applied = sample();
+    let footprint = 0, hot = 0;
+    for (let i = 0; i < applied.length; i += 4) {
+      const r = applied[i]-baseline[i], g = applied[i+1]-baseline[i+1], b = applied[i+2]-baseline[i+2];
+      if (Math.max(Math.abs(r),Math.abs(g),Math.abs(b)) >= 15) footprint++;
+      if (applied[i] >= 190 && r >= 75 && g >= 40) hot++;
     }
-    for (const [, effect] of layers) effect.draw(cues, cues[0].at + age);
-    const result = { pixels: diff(baseline, sample()), visible: layers.filter(([, effect]) => effect.stats().triangles > 0).length };
+    const result = { pixels: diff(baseline, applied), footprint: footprint/(w*h), hot,
+      visible: layers.filter(([, effect]) => effect.stats().triangles > 0).length };
     for (const [, effect] of layers) effect.dispose();
     return result;
+  },
+  silhouettes(ids, quality, w, h) {
+    setup(w, h);
+    hammerPose(.4);
+    const layers = make(ids, quality, 923), cues = layeredTimeline(ids);
+    const cropW = Math.floor(w*.56), cropH = Math.floor(h*.74);
+    const left = Math.floor((w-cropW)*.5), top = Math.floor(h*.09);
+    const mask = document.createElement('canvas');
+    mask.width = cropW;
+    mask.height = cropH;
+    const ctx = mask.getContext('2d');
+    const image = ctx.createImageData(cropW,cropH);
+    const sheet = document.createElement('div');
+    sheet.id = 'sheet';
+    const masks = [];
+    for (const label of ['CLEAN', 'LAYERED']) {
+      const withWeapon = sample();
+      hammer.visible = false;
+      const withoutWeapon = sample();
+      hammer.visible = true;
+      const changed = new Uint8Array(cropW*cropH);
+      for (let y = 0; y < cropH; y++) for (let x = 0; x < cropW; x++) {
+        const bytes = ((h-1-y-top)*w + x+left)*4;
+        const delta = Math.max(Math.abs(withWeapon[bytes]-withoutWeapon[bytes]),
+          Math.abs(withWeapon[bytes+1]-withoutWeapon[bytes+1]), Math.abs(withWeapon[bytes+2]-withoutWeapon[bytes+2]));
+        const i = y*cropW+x;
+        changed[i] = delta >= 14 ? 1 : 0;
+        const channel = i*4, ink = changed[i]*255;
+        image.data[channel] = image.data[channel+1] = image.data[channel+2] = ink;
+        image.data[channel+3] = 255;
+      }
+      ctx.putImageData(image,0,0);
+      addFrame(sheet, `${quality.toUpperCase()} / WEAPON CONTRAST / ${label}`, mask.toDataURL());
+      masks.push(changed);
+      if (label === 'CLEAN') for (const [, effect] of layers) effect.draw(cues, strikeTime+.4);
+    }
+    let clean = 0, remains = 0;
+    for (let i = 0; i < masks[0].length; i++) {
+      clean += masks[0][i];
+      remains += masks[0][i] & masks[1][i];
+    }
+    document.body.replaceChildren(sheet);
+    for (const [, effect] of layers) effect.dispose();
+    return { clean, remains, fraction: remains/clean };
+  },
+  sequence(ids, quality, moments, w, h) {
+    setup(w, h);
+    const layers = make(ids, quality, 923), cues = layeredTimeline(ids);
+    const sheet = document.createElement('div');
+    sheet.id = 'sheet';
+    for (const age of moments) {
+      hammerPose(age);
+      for (const [, effect] of layers) effect.draw(cues, strikeTime+age);
+      renderer.render(scene, camera);
+      addFrame(sheet, `${quality.toUpperCase()} / CONTACT ${age >= 0 ? '+' : ''}${age.toFixed(2)}s`, canvas.toDataURL());
+    }
+    document.body.replaceChildren(sheet);
+    for (const [, effect] of layers) effect.dispose();
   },
 };

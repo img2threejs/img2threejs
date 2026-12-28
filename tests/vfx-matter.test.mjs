@@ -101,9 +101,15 @@ for (const id of ids) {
       assert.ok(stats.particles <= QUALITY[quality].particles);
       assert.ok(stats.lights <= QUALITY[quality].lights);
       if (id === 'destruction') {
-        let debris = 0;
-        scene.traverseVisible(mesh => { if (mesh.isInstancedMesh) debris += mesh.count; });
+        let debris = 0, groundTriangles = 0;
+        scene.traverseVisible(mesh => {
+          if (mesh.isInstancedMesh) debris += mesh.count;
+          else if (mesh.isMesh && !mesh.geometry.isInstancedBufferGeometry) {
+            groundTriangles = Math.max(groundTriangles, mesh.geometry.attributes.position.count/3);
+          }
+        });
         assert.ok(debris > 0 && debris <= QUALITY[quality].debris);
+        assert.ok(groundTriangles <= { mobile: 232, desktop: 612, cinematic: 867 }[quality]);
       }
       counts.push(stats.triangles);
       effect.dispose();
@@ -111,6 +117,75 @@ for (const id of ids) {
     assert.ok(counts[0] < counts[1] && counts[1] < counts[2], counts.join(', '));
   });
 }
+
+test('particles: contact emits a dense immediate spray, then sparks rebound and cool', async () => {
+  const [, factory] = await load('particles');
+  const { scene, effect, cues } = make('particles', factory);
+  cues[0].vfx.particles = { count: 240, speed: 6, spread: 1, gravity: 18, drag: 0, duration: 3 };
+  effect.draw(cues, 0.25);
+  assert.ok(effect.stats().particles >= 120, 'contact is sparse');
+  const { geometry } = scene.children.find(node => node.isMesh && node.visible);
+  const { centerSize, velocityLife, kindSpin } = geometry.attributes;
+  const falling = new Map();
+  let bounced = false;
+  for (let i = 15; i <= 70; i++) {
+    effect.draw(cues, 0.25 + i / 100);
+    for (let j = 0; j < geometry.instanceCount; j++) {
+      if (kindSpin.getX(j) !== 0) continue;
+      const height = centerSize.getY(j);
+      assert.ok(height >= 0);
+      const id = kindSpin.getW(j), heat = kindSpin.getZ(j);
+      if (velocityLife.getY(j) < -.2 && height < .09) falling.set(id, heat);
+      if (velocityLife.getY(j) > .2 && height < .13 && falling.has(id)) bounced ||= heat < falling.get(id)*.7;
+    }
+  }
+  assert.ok(bounced, 'no sampled spark cooled across a downward-to-upward ground bounce');
+  effect.dispose();
+});
+
+test('smoke: fast eruption rises above the skirt on mobile and desktop', async () => {
+  const [, factory] = await load('smoke');
+  for (const quality of ['mobile', 'desktop']) {
+    const { scene, effect, cues } = make('smoke', factory, { quality });
+    effect.draw(cues, 0.4);
+    const { geometry } = scene.children.find(node => node.isMesh && node.visible);
+    const centers = geometry.attributes.centerWidth;
+    const indices = Array.from({ length: geometry.instanceCount }, (_, i) => i);
+    assert.ok(indices.some(i => centers.getY(i) > 2.4), `${quality}: no tower at +0.15 s`);
+    assert.ok(indices.some(i => Math.hypot(centers.getX(i), centers.getZ(i)) > 2.2 && centers.getY(i) < 1.3),
+      `${quality}: no ground jet at +0.15 s`);
+    effect.dispose();
+  }
+});
+
+test('destruction: cooled residue is opt-in, seekable, capped and removed by clear or dispose', async () => {
+  const [, factory] = await load('destruction');
+  const a = make('destruction', factory, { seed: 91, quality: 'mobile', maxActive: 2 });
+  const b = make('destruction', factory, { seed: 91, quality: 'mobile', maxActive: 2 });
+  for (const fixture of [a, b]) {
+    const { anchor, cues } = fixture;
+    cues[0].vfx.destruction = { duration: .6, lastingDamage: true };
+    cues.push({ at: .4, anchor, vfx: { destruction: { duration: .6, lastingDamage: true } } });
+    cues.push({ at: .5, anchor, vfx: { destruction: { duration: .6, lastingDamage: true } } });
+  }
+  a.effect.draw(a.cues, 2);
+  assert.equal(a.effect.stats().drawCalls, 2);
+  assert.equal(a.effect.stats().particles, 0);
+  const cooled = pose(a.scene);
+  b.effect.draw(b.cues, .48);
+  b.effect.draw(b.cues, .84);
+  b.effect.draw(b.cues, 2);
+  assert.equal(pose(b.scene), cooled);
+  a.effect.clear();
+  assert.deepEqual(a.effect.stats(), zero);
+  a.effect.draw(a.cues, .1);
+  assert.deepEqual(a.effect.stats(), zero);
+  a.effect.draw(a.cues, 2);
+  assert.equal(pose(a.scene), cooled);
+  a.effect.dispose();
+  b.effect.dispose();
+  assert.deepEqual(a.scene.children, [a.anchor]);
+});
 
 test('destruction: rotating rocks contact the ground through bounce and rest without sinking', async () => {
   const [, factory] = await load('destruction');
