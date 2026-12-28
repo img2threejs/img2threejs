@@ -7,8 +7,8 @@ sound plays without an explicit unlock. Individual factory imports such as
 `index.mjs` exports the twelve factories, `META` by module ID, `CATALOGUE`, `QUALITY`, `PRESETS`,
 `WEAPON_VFX_MODULES` and `createWeaponSkill`.
 
-Three.js r160 to r186 is supported: r160, r164, r165, r170 and r186 draw all six presets in the
-checks. r158 and older lack a buffer method the library needs.
+Three.js r160 to r186 is supported, checked by drawing all six presets on r160, r164, r165, r170
+and r186. r158 and older lack a buffer method the library needs.
 `logarithmicDepthBuffer: true` is not supported: the floor would hide every ground effect.
 
 ## Try the warhammer
