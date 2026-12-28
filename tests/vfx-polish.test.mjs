@@ -153,6 +153,24 @@ test('phoenix-rebirth: the fire builds from kindling to the bird without a gap',
   skill.dispose();
 });
 
+test('phoenix-rebirth: the frame held at contact already shows fire breaking out at the strike point', () => {
+  for (const quality of ['mobile', 'desktop', 'cinematic']) {
+    const { skill, parent } = skillFor('phoenix-rebirth', quality);
+    const fires = t => {
+      skill.seek(t, 0);
+      const found = { burst: [], plume: [] };
+      parent.traverseVisible(o => { const u = o.material?.uniforms; if (u?.gain && u?.turbulence) found[u.burst.value ? 'burst' : 'plume'].push(u.gain.value); });
+      return found;
+    };
+    const contact = ULTIMATE_BEATS['phoenix-rebirth'].contact, { burst, plume } = fires(contact);
+    assert.equal(burst.length, 1, `${quality}: no burst in the held frame`);
+    assert.ok(burst[0] > .5, `${quality}: the burst is still faint at contact: ${burst[0]}`);
+    assert.ok(Math.max(...plume) > .5, `${quality}: the burst must not replace the column`);
+    assert.equal(fires(contact - 1/30).burst.length, 0, `${quality}: the burst gives the strike away two frames early`);
+    skill.dispose();
+  }
+});
+
 test('phoenix-rebirth: the last second still carries embers', () => {
   const { skill } = skillFor('phoenix-rebirth', 'mobile');
   for (const t of [3.3, 3.7, 4.1]) { skill.seek(t, 0); assert.ok(skill.stats().particles > 12, `${t}: ${skill.stats().particles}`); }

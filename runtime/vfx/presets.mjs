@@ -99,6 +99,10 @@ export const PRESETS = {
         spirit: { duration: 3.2, opacity: 1, release: .45, assembly: .08, spread: 1.15, flame: true,
           particleSize: .085, smokeSize: .52, color: '#ffa326' },
       } },
+      // Sparks and wings need a few frames to open; this burst is already lit in the frame that the hit-stop holds.
+      { id: 'strike-bloom', at: 1.345, anchor: 'ground', vfx: { fire: {
+        duration: .7, mode: 'burst', radius: 2.2, height: 1.3, clearance: .42, intensity: 2, turbulence: 1.3, light: 90,
+      } } },
       { id: 'wing-flare', at: 1.36, anchor: 'ground', hitStop: .05, vfx: {
         shockwave: { duration: .66, radius: 5.8, height: .51, dust: .22, intensity: 1.63, color: '#ff9d4b' },
         particles: { duration: 1.55, count: 830, speed: 11.5, gravity: 3.6, drag: 1.5, spread: .56, size: .026, color: '#ff9b49', dustColor: '#c7895e' },

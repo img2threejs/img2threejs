@@ -102,7 +102,7 @@ context to `running`; if it leaves the context suspended, call `unlockSound()` f
 |---|---|
 | `thunder-judgment` | Charge and lifting dust at −1.5 s, convergence at −0.8 s, falling ribbon at −0.26 s; bolt, fissures and hold at contact; rocks, grit and rock wave from contact, a brief ground flash at +0.05 s, late dust at +0.15 s, ground arcs at +0.5 s, apparition at +1.5 s, settling at +3 s. |
 | `soul-reaper` | A blue cut, a wider violet cut, a pause, then a full magenta crescent attached to the striking face that drives into the ground with much heavier sound, rupture and a spirit. |
-| `phoenix-rebirth` | Embers, kindling and a fire column overlap without a gap into a flame bird behind and above the weapon; it burns off from the feather tips into streaking embers and burning feathers that sink around the hammer. |
+| `phoenix-rebirth` | Embers, kindling and a fire column overlap without a gap; the strike throws a sheet of fire across the floor and the column opens into a flame bird behind and above the weapon; it burns off from the feather tips into streaking embers and burning feathers that sink around the hammer. |
 | `frost-shatter` | Translucent, cracked ice crystals with rimed feet grow around the weapon, then a brittle break, fast shards and lingering ground mist. |
 | `void-collapse` | A round black hole with a photon ring, tilted disc and bent background draws dust and stone in along smooth spirals, sinks into the strike point and collapses into the hammer's impact, with a residual afterimage. |
 | `solar-eruption` | Small flare, first ejection, then a wide ground-level eruption and warm cinders. |
