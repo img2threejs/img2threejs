@@ -177,6 +177,35 @@ test('orthographic zoom selects actual geometry; disposal restores original whil
   assert.equal(countSubmittedTriangles(mesh), 200);
 });
 
+test('disposal during build rejects the alternate and leaves the original installed', async () => {
+  const { createDetailBudget } = await detail();
+  const original = new THREE.PlaneGeometry(2, 2, 4, 4);
+  const mesh = new THREE.Mesh(original, new THREE.MeshBasicMaterial());
+  const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 100);
+  const size = viewport(camera, 50);
+  const disposals = [];
+  let builds = 0;
+  original.addEventListener('dispose', () => disposals.push('original'));
+  const controller = createDetailBudget(THREE, mesh, { nearPixels: 200, segments: 1, maxTriangles: 2,
+    build(segments) {
+      builds++;
+      controller.dispose();
+      const alternate = new THREE.PlaneGeometry(2, 2, segments, segments);
+      alternate.addEventListener('dispose', () => disposals.push('alternate'));
+      return alternate;
+    },
+  });
+
+  assert.equal(controller.update(camera, size), 'disposed');
+  assert.equal(mesh.geometry, original);
+  assert.deepEqual(disposals, ['alternate']);
+  assert.equal(controller.update(camera, size), 'disposed');
+  controller.dispose();
+  assert.equal(mesh.geometry, original);
+  assert.deepEqual(disposals, ['alternate']);
+  assert.equal(builds, 1);
+});
+
 test('refuses unsupported or invalid swaps, disposes failures only on transferred geometry, and never retries per frame', async () => {
   const { createDetailBudget } = await detail();
   const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 100);

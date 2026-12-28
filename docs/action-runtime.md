@@ -33,6 +33,9 @@ This is normal mesh topology submission **before** camera layer/frustum filterin
 `renderer.info.render.triangles`: it does not predict culling, shadow or transmission passes,
 transparent double-side passes, alternate-camera views, custom render hooks or fragment cost.
 Compare the counted root with actual renderer draws under a controlled camera and pass setup.
+A `THREE.LOD` can have all levels visible before its first selection. Before counting, refresh
+the camera and scene world matrices, then call `lod.update(camera)` on each LOD to select its
+visible level for that camera. The counter reads visibility; it does not update LODs.
 
 `update` projects the original local bounding box into the supplied perspective or orthographic
 camera's viewport. The larger CSS-pixel span controls the switch: reduce at or below
@@ -54,7 +57,7 @@ Do not hand a geometry already used elsewhere to `build` or share the controller
 The exact original is restored on dispose if the alternate is still installed.
 
 Use `performanceBudget.targetTriangles` and `geometryDescriptor.decimate` for the offline/base
-triangle budget ([skill step 6a](../SKILL.md#the-loop-scripts-do-enforcement-agent-vision-does-judgment)).
+triangle budget ([skill step 6a](https://github.com/img2threejs/img2threejs/blob/main/SKILL.md#the-loop-scripts-do-enforcement-agent-vision-does-judgment)).
 Runtime LOD is an optional additional reduction for shrinking screen footprints, not a spec gate or
 a general simplifier. Keep mesh transforms and sockets animated as usual. For CPU vertex deformation
 using external rest-position/normal/weight arrays, the runtime cannot detect or rebind them:

@@ -147,7 +147,14 @@ export function createDetailBudget(THREE, mesh, {
       if (mesh.geometry === reduced) {
         if (pixels >= nearPixels) mesh.geometry = original;
       } else if (pixels < nearPixels && pixels <= reduceAt) {
-        if (!reduced) buildReduced();
+        if (!reduced) {
+          buildReduced();
+          if (disposed) {
+            reduced?.dispose();
+            reduced = null;
+            return 'disposed';
+          }
+        }
         if (mesh.geometry !== original) return 'external';
         if (reduced) mesh.geometry = reduced;
       }
