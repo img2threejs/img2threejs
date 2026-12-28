@@ -9,6 +9,7 @@ export const META = {
     flow: { type: 'number', min: 0, max: 6, default: 1.25 },
     shape: { type: 'enum', values: ['socket', 'hammer', 'vortex'], default: 'socket' },
     color: { type: 'color', default: '#8466ff' },
+    bend: { type: 'boolean', default: true },
   },
 };
 
@@ -73,10 +74,23 @@ const lensFragment = `
   uniform float clock, opacity, refraction;
   uniform sampler2D behind;
   uniform vec2 screen;
+  #ifdef SCENE_DEPTH
+    uniform sampler2D opaqueDepth;
+    uniform vec4 viewport;
+    // True when something opaque in front of the lens touches this pixel or a neighbour that filtering would mix in.
+    bool covered(vec2 pixel) {
+      float nearest=1.;
+      for(int i=0;i<4;i++) {
+        vec2 corner=vec2(i<2 ? -1. : 1., i==0 || i==2 ? -1. : 1.);
+        nearest=min(nearest,texture2D(opaqueDepth,clamp((pixel+corner-viewport.xy)/viewport.zw,0.,1.)).r);
+      }
+      return nearest<gl_FragCoord.z;
+    }
+  #endif
   float band(float x, float width) { x/=width; return exp(-x*x); }
   void main() {
     const float H=${HORIZON.toFixed(3)};
-    float r=length(q);
+    float r=max(length(q),1e-4);
     if(r>=1.) discard;
     float a=atan(q.y,q.x), aa=max(fwidth(r),.002);
     float shadow=1.-smoothstep(H-aa,H+aa,r);
@@ -90,9 +104,9 @@ const lensFragment = `
     float e=length(p*vec2(1.,5.2));
     float lanes=.66+.20*sin(e*61.+a*2.-clock*8.)+.14*sin(e*103.-a*3.+clock*5.);
     float disc=band(e-.69,.125)*lanes*(1.-smoothstep(.86,.98,r));
-    float near=smoothstep(.015,-.03,p.y);
+    float near=1.-smoothstep(-.03,.015,p.y);
     disc*=mix(1.-shadow,1.,near);
-    float approach=.55+.75*smoothstep(.75,-.75,p.x);
+    float approach=.55+.75*(1.-smoothstep(-.75,.75,p.x));
     // Light grazing the horizon falls away softly toward the centre.
     float graze=shadow*pow(min(1.,r/H),9.)*(.55+.45*cos(a-2.2));
     vec3 hot=mix(tint,vec3(1.),.72);
@@ -106,6 +120,10 @@ const lensFragment = `
       // Pixels already on screen, pulled inward around the horizon; the pull is zero at the billboard rim.
       float pull=H*H/r*.86*(1.-smoothstep(.45,1.,r));
       vec2 shift=-q/r*pull/vec2(dFdx(q.x),dFdy(q.y));
+      #ifdef SCENE_DEPTH
+        // Light from behind the lens cannot carry the picture of something in front of it.
+        if(covered(gl_FragCoord.xy+shift)) shift=vec2(0.);
+      #endif
       vec3 sky=texture2D(behind,clamp((gl_FragCoord.xy+shift)/screen,.001,.999)).rgb;
       gl_FragColor.rgb+=sky*(1.-shadow)*(1.-.35*halo);
       cover=1.;
@@ -118,7 +136,7 @@ const smooth = (a,b,x) => {
 };
 const tau=2*Math.PI;
 
-export function createEnergy(THREE, parent, { quality = 'desktop', seed = 1, maxActive } = {}) {
+export function createEnergy(THREE, parent, { quality = 'desktop', seed = 1, maxActive, depthTexture = null } = {}) {
   const limits=qualityOf(quality);
   const [lanes,segments,maxMotes,capacity]=tiers[quality], swirl=swirlSegments[quality];
   if (maxActive !== undefined && (!Number.isInteger(maxActive) || maxActive < 1)) throw new RangeError('maxActive must be a positive integer');
@@ -143,18 +161,24 @@ export function createEnergy(THREE, parent, { quality = 'desktop', seed = 1, max
     return ribbon.setIndex(new THREE.BufferAttribute(indices,1));
   };
   // Pixels behind the lens. Only the default framebuffer can be copied; other targets keep the unrefracted lens.
-  const screen=new THREE.Vector2();
+  const screen=new THREE.Vector2(), corner=new THREE.Vector2();
+  // r165 moved the texture in front of the position; older renderers read the first argument as the position.
+  const positionFirst=parseInt(THREE.REVISION,10)<165;
   let behind=null;
-  function grab(renderer,uniforms) {
+  function grab(renderer,uniforms,bend) {
     uniforms.refraction.value=0;
-    if(renderer.getRenderTarget()) return;
+    if(!bend || renderer.getRenderTarget()) return;
     renderer.getDrawingBufferSize(screen);
     if(behind?.image.width!==screen.x || behind.image.height!==screen.y) {
       behind?.dispose();
       behind=new THREE.FramebufferTexture(screen.x,screen.y);
       behind.magFilter=behind.minFilter=THREE.LinearFilter;
     }
-    renderer.copyFramebufferToTexture(behind);
+    // Three.js skips selecting unit 0 when the copy is still bound there, and would then write into the depth texture.
+    renderer.state.activeTexture(renderer.getContext().TEXTURE0);
+    if(positionFirst) renderer.copyFramebufferToTexture(corner,behind);
+    else renderer.copyFramebufferToTexture(behind);
+    if(depthTexture) renderer.getCurrentViewport(uniforms.viewport.value);
     uniforms.behind.value=behind;
     uniforms.refraction.value=1;
   }
@@ -168,16 +192,19 @@ export function createEnergy(THREE, parent, { quality = 'desktop', seed = 1, max
       side:THREE.DoubleSide,forceSinglePass:true}));
     const dust=new THREE.Points(particles,new THREE.ShaderMaterial({...opt,vertexShader:moteVertex,fragmentShader:moteFragment}));
     const lens=new THREE.Mesh(lensGeometry,new THREE.ShaderMaterial({
-      uniforms:{tint:uniforms.tint, clock:{value:0}, opacity:{value:0}, refraction:{value:0}, behind:{value:null}, screen:{value:screen}}, vertexShader:lensVertex, fragmentShader:lensFragment,
+      uniforms:{tint:uniforms.tint, clock:{value:0}, opacity:{value:0}, refraction:{value:0}, behind:{value:null}, screen:{value:screen},
+        ...(depthTexture && {opaqueDepth:{value:depthTexture}, viewport:{value:new THREE.Vector4()}})},
+      defines:depthTexture ? {SCENE_DEPTH:1} : {}, vertexShader:lensVertex, fragmentShader:lensFragment,
       depthWrite:false, transparent:true,
     }));
     dust.onBeforeRender=renderer=>{ uniforms.pixelRatio.value=renderer.getPixelRatio(); };
     lens.name='Event horizon';
-    lens.onBeforeRender=renderer=>grab(renderer,lens.material.uniforms);
+    const slot={root,arcs,dust,lens,uniforms,ribbon,swirl:null,bend:true};
+    lens.onBeforeRender=renderer=>grab(renderer,lens.material.uniforms,slot.bend);
     lens.frustumCulled=arcs.frustumCulled=dust.frustumCulled=false;
     lens.renderOrder=4;
     root.add(arcs,dust,lens); root.visible=false; parent.add(root);
-    return {root,arcs,dust,lens,uniforms,ribbon,swirl:null};
+    return slot;
   });
   let active=0,particles=0,particleDraws=0,lensDraws=0,ribbonTriangles=0,disposed=false;
 
@@ -211,6 +238,7 @@ export function createEnergy(THREE, parent, { quality = 'desktop', seed = 1, max
     const shrink = vortex ? 1 - .88*smooth(.30,.90,t) : 1;
     const lens=slot.lens;
     lens.visible=vortex;
+    slot.bend=p.bend;
     if(vortex) slot.swirl ??= ribbonOf(swirl,swirlIndices);
     slot.arcs.geometry=vortex ? slot.swirl : slot.ribbon;
     slot.uniforms.heart.value=vortex ? .55 : .79;

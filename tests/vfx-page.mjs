@@ -6,6 +6,8 @@ import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const three = dirname(createRequire(import.meta.url).resolve('three'));
+// Other Three.js releases to check: package folders separated by commas, for example one holding three@0.160.1.
+export const releases = (process.env.IMG2_VFX_THREE ?? '').split(',').filter(Boolean);
 const allowed = /^\/(?:docs\/examples\/weapon-ultimate\.(?:html|mjs)|runtime\/(?:vfx|scripts)\/[a-z-]+\.mjs)$/;
 
 export async function openBrowser() {
@@ -14,7 +16,8 @@ export async function openBrowser() {
     if (pathname === '/') return res.writeHead(200, { 'Content-Type': 'text/html' }).end('<!doctype html><meta charset="utf-8"><title>VFX</title>');
     if (pathname === '/favicon.ico') return res.writeHead(204).end();
     const file = allowed.test(pathname) ? new URL(`..${pathname}`, import.meta.url)
-      : /^\/node_modules\/three\/build\/three\.(?:module|core)\.js$/.test(pathname) ? join(three, pathname.split('/').at(-1)) : null;
+      : /^\/node_modules\/three\/build\/three\.(?:module|core)\.js$/.test(pathname) ? join(three, pathname.split('/').at(-1))
+      : /^\/releases\/\d+\/three\.(?:module|core)\.js$/.test(pathname) ? join(releases[pathname.split('/')[2]] ?? '', 'build', pathname.split('/').at(-1)) : null;
     try {
       if (!file) throw new Error('Not found');
       const body = await readFile(file);

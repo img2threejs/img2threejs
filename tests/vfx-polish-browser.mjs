@@ -1,7 +1,7 @@
 // What the polished presets must show on screen, on desktop and at 390 px.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { openBrowser } from './vfx-page.mjs';
+import { openBrowser, releases } from './vfx-page.mjs';
 
 let host;
 before(async () => { host = await openBrowser(); });
@@ -94,6 +94,105 @@ test('drifting dust has no repeating dot pattern', { timeout: 60_000 }, async ()
   assert.ok(rebound < .35, `the dust repeats: correlation climbs back by ${rebound.toFixed(2)}`);
   await page.close();
 });
+
+// The Void preset's own lens, seen straight on, with one green mark behind it or in front of it.
+async function lensBench(source, positionFirst = false) {
+  const opened = await host.page('/', { viewport: { width: 300, height: 300 } });
+  await opened.page.evaluate(async ({ source, positionFirst }) => {
+    const three = await import(source), vfx = await import('/runtime/vfx/index.mjs');
+    const T = positionFirst ? { ...three, REVISION: '164' } : three, N = 256;
+    window.look = ({ target = false, depth = false, front = false, effects } = {}) => {
+      const renderer = new T.WebGLRenderer({ preserveDrawingBuffer: true }), gl = renderer.getContext();
+      renderer.setSize(N, N);
+      if (positionFirst) {
+        const copy = renderer.copyFramebufferToTexture.bind(renderer);
+        renderer.copyFramebufferToTexture = (position, texture, level = 0) => copy(texture, position, level + 0*texture.image.width);
+      }
+      const scene = new T.Scene(), layer = new T.Group(), ground = new T.Object3D();
+      scene.add(layer, ground);
+      const screen = target ? new T.WebGLRenderTarget(N, N) : null;
+      const prepass = depth ? new T.WebGLRenderTarget(N, N, { depthTexture: new T.DepthTexture(N, N) }) : null;
+      const skill = vfx.createWeaponSkill(T, { parent: layer, weapon: ground, anchors: { ground }, preset: 'void-collapse',
+        quality: 'mobile', effects, depthTexture: prepass?.depthTexture });
+      skill.seek(.7, 0);
+      const lens = layer.getObjectByName('Event horizon');
+      layer.traverse(o => { if (o !== lens && (o.isMesh || o.isPoints)) o.visible = false; });
+      scene.updateMatrixWorld(true);
+      // The picture is 2.5 lens radii wide, with the lens in the middle.
+      const centre = lens.getWorldPosition(new T.Vector3()), R = lens.getWorldScale(new T.Vector3()).x, half = 1.25*R;
+      const camera = new T.OrthographicCamera(-half, half, half, -half, .1, 40);
+      camera.position.copy(centre); camera.position.z += 20;
+      const mark = new T.Mesh(front ? new T.PlaneGeometry(.12*R, 3*R) : new T.PlaneGeometry(3*R, .06*R), new T.MeshBasicMaterial({ color: 0x00ff00 }));
+      mark.position.copy(centre).add(front ? new T.Vector3(.55*R, 0, 5) : new T.Vector3(0, -.5*R, -5));
+      scene.add(mark);
+      const read = (showMark, showLens) => {
+        mark.visible = showMark; lens.visible = false;
+        if (prepass) { renderer.setRenderTarget(prepass); renderer.render(scene, camera); }
+        lens.visible = showLens;
+        renderer.setRenderTarget(screen); renderer.render(scene, camera);
+        const px = new Uint8Array(N*N*4);
+        if (screen) renderer.readRenderTargetPixels(screen, 0, 0, N, N, px); else gl.readPixels(0, 0, N, N, gl.RGBA, gl.UNSIGNED_BYTE, px);
+        return px;
+      };
+      const own = read(true, false), bare = read(false, true), both = read(true, true);
+      // Straight down from the centre, where the hole has no light of its own: how far out is the mark, in lens radii?
+      let sum = 0, weight = 0, copies = 0, size = 0;
+      for (let y = 0; y < N/2; y++) {
+        const i = (y*N + N/2)*4 + 1, green = Math.max(0, both[i]-bare[i]);
+        sum += green*2.5*(N/2 - y - .5)/N; weight += green;
+      }
+      for (let i = 1; i < N*N*4; i += 4) { size += own[i] > 24; copies += both[i]-bare[i] > 24 && own[i] <= 24; }
+      const out = { at: sum/weight, weight, copies, size, refraction: lens.material.uniforms.refraction.value, error: gl.getError() };
+      skill.dispose(); screen?.dispose(); prepass?.dispose(); renderer.dispose(); renderer.forceContextLoss();
+      return out;
+    };
+  }, { source, positionFirst });
+  return opened;
+}
+const pinned = '/node_modules/three/build/three.module.js';
+const pushed = ({ at }) => at > .58 && at < .75, straight = ({ at }) => Math.abs(at - .5) < .03;
+
+test('the void hole pushes the picture behind it outward, unless the host turns bending off', { timeout: 60_000 }, async () => {
+  const { page, errors } = await lensBench(pinned);
+  const seen = await page.evaluate(() => ({ canvas: look(), depth: look({ depth: true }), target: look({ target: true }),
+    off: look({ effects: { energy: { bend: false } } }) }));
+  const text = JSON.stringify(seen);
+  for (const { weight, error } of Object.values(seen)) assert.ok(weight > 200 && error === 0, text);
+  assert.ok(pushed(seen.canvas), `the line at half the radius must move outward: ${text}`);
+  assert.ok(pushed(seen.depth), `a depth texture must not stop the bending: ${text}`);
+  assert.ok(straight(seen.target) && straight(seen.off), text);
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
+test('the void hole does not repeat something in front of it once it knows the scene depth', { timeout: 60_000 }, async () => {
+  const { page, errors } = await lensBench(pinned);
+  const seen = await page.evaluate(() => ({ plain: look({ front: true }), depth: look({ front: true, depth: true }),
+    off: look({ front: true, effects: { energy: { bend: false } } }) }));
+  const text = JSON.stringify(seen);
+  assert.ok(seen.plain.copies > 50, `the copy without depth is the documented limit: ${text}`);
+  for (const { size, error } of Object.values(seen)) assert.ok(size > 500 && error === 0, text);
+  assert.equal(seen.depth.refraction, 1, text);
+  assert.equal(seen.depth.copies, 0, text);
+  assert.equal(seen.off.copies, 0, text);
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
+// CI installs one Three.js, so the older argument order is imitated there. IMG2_VFX_THREE adds real releases.
+for (const [name, source, positionFirst] of [['the installed release', pinned], ['the argument order before r165', pinned, true],
+  ...releases.map((folder, i) => [folder.split('/').at(-1), `/releases/${i}/three.module.js`])]) {
+  test(`the void hole draws on the canvas and in a target with ${name}`, { timeout: 60_000 }, async () => {
+    const { page, errors } = await lensBench(source, positionFirst);
+    const seen = await page.evaluate(() => [look({ target: true }), look(), look({ target: true })]);
+    const text = JSON.stringify(seen), [before, canvas, after] = seen;
+    for (const { weight, error } of seen) assert.ok(weight > 200 && error === 0, text);
+    assert.ok(pushed(canvas) && canvas.refraction === 1, text);
+    assert.ok([before, after].every(flat => straight(flat) && flat.refraction === 0), text);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+}
 
 for (const view of Object.keys(views)) {
   test(`three soul cuts read as three, each stronger, the last whole in the frame (${view})`, { timeout: 90_000 }, async () => {
