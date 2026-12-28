@@ -648,7 +648,12 @@ export function mountWeaponUltimate(T, host, { autoFrame = true, initialQuality 
     deck.querySelector('h1').textContent = title;
     deck.querySelector('.ultimate-note').textContent = note;
     for (const button of presetButtons.children) button.setAttribute('aria-pressed', String(button.dataset.preset === preset));
-    render();
+    present();
+  }
+  // A command alone leaves the camera kick off; advancing by no time puts it in the picture.
+  function present() {
+    skill.advance(transportTime);
+    return render();
   }
   function render() {
     const stats = skill.stats();
@@ -662,7 +667,7 @@ export function mountWeaponUltimate(T, host, { autoFrame = true, initialQuality 
   }
   function refresh() {
     if (skill.stats().state === 'playing') return;
-    skill.seek(skill.stats().position, stamp()); render();
+    skill.seek(skill.stats().position, stamp()); present();
   }
   function frame(ms) {
     if (disposed) return;
@@ -681,10 +686,10 @@ export function mountWeaponUltimate(T, host, { autoFrame = true, initialQuality 
     button.type = 'button'; button.dataset.preset = key; button.textContent = label;
     listen(button, 'click', () => configure(key)); presetButtons.append(button);
   }
-  listen(play, 'click', () => { skill.play(stamp()); render(); });
-  listen(pause, 'click', () => { skill.pause(stamp()); render(); });
-  listen(replay, 'click', () => { skill.stop(); skill.play(stamp()); render(); });
-  listen(seek, 'input', () => { skill.seek(Number(seek.value), stamp()); render(); });
+  listen(play, 'click', () => { skill.play(stamp()); present(); });
+  listen(pause, 'click', () => { skill.pause(stamp()); present(); });
+  listen(replay, 'click', () => { skill.stop(); skill.play(stamp()); present(); });
+  listen(seek, 'input', () => { skill.seek(Number(seek.value), stamp()); present(); });
   listen(quality, 'change', () => configure(preset, true));
   listen(reduce, 'change', () => configure(preset, true));
   listen(motion, 'change', () => { reduce.checked = motion.matches; configure(preset, true); });
@@ -705,7 +710,9 @@ export function mountWeaponUltimate(T, host, { autoFrame = true, initialQuality 
       }
       if (!await skill.unlockSound() || disposed) return;
       audioReady = true;
-      showSound(true); status.hidden = true;
+      await skill.prepareSound(); // announce sound once the first Play cannot stall on synthesis
+      if (disposed) return;
+      showSound(audioContext.state === 'running'); status.hidden = true;
     } catch {
       status.textContent = 'Could not enable sound. Try again or continue silently.'; status.hidden = false;
     }
@@ -739,7 +746,7 @@ export function mountWeaponUltimate(T, host, { autoFrame = true, initialQuality 
     get duration() { return skill.duration; },
     get timeOnHost() { return skill.hostTime(skill.stats().position); },
     setPreset(name) { if (!Object.hasOwn(PRESETS, name)) throw new RangeError(`Unknown preset: ${name}`); configure(name); },
-    seek(t) { skill.seek(t, stamp()); return render(); },
+    seek(t) { skill.seek(t, stamp()); return present(); },
     stats() { return skill.stats(); },
     dispose() {
       if (disposed) return;

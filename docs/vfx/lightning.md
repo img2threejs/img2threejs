@@ -28,6 +28,6 @@ bolts.draw(cues, 0.26); // supply the current action time, not delta time
 | Desktop | 3 | 3 / 9,744 | 0 / 2 |
 | Cinematic | 4 | 4 / 24,576 | 0 / 3 |
 
-Default `maxActive` is one; larger positive integers are capped by tier. Long channels get more segments than twigs. Each slot owns one geometry/material. `clear()` hides the pool for reuse; `dispose()` frees it. Distances use the FX parent's local units.
+Default `maxActive` is one; larger positive integers are capped by tier. The point lights join the scene at creation and stay until disposal, dark between uses, one per slot up to the number above; `lamps` counts them and `maxLights` lowers the cap. Long channels get more segments than twigs. Each slot owns one geometry/material. `clear()` hides the pool for reuse; `dispose()` frees it. Distances use the FX parent's local units.
 
 **Common mistake:** Scheduling the cue at impact rather than before it. To land a strike at T, start it at `T - 0.22 * duration`.

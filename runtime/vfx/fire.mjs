@@ -166,7 +166,7 @@ const smooth = (a, b, x) => {
   return t*t*(3-2*t);
 };
 
-export function createFire(THREE, parent, { quality = 'desktop', seed = 1, maxActive, cues } = {}) {
+export function createFire(THREE, parent, { quality = 'desktop', seed = 1, maxActive, cues, maxLights } = {}) {
   const limits = qualityOf(quality);
   const [layers, emberCapacity, capacity, detail] = tiers[quality];
   if (maxActive !== undefined && (!Number.isInteger(maxActive) || maxActive < 1)) throw new RangeError('maxActive must be a positive integer');
@@ -201,22 +201,46 @@ export function createFire(THREE, parent, { quality = 'desktop', seed = 1, maxAc
     sparks.onBeforeRender = renderer => { emberMaterial.uniforms.pixelRatio.value = renderer.getPixelRatio(); };
     root.add(flame, sparks); parent.add(root);
     root.visible = false;
-    return { root, flame, sparks, lamp: null };
+    return { root, flame, sparks };
   });
   // Lamps join the scene once, as soon as a timeline that uses firelight is known, and only then.
-  let lit = false;
-  function addLamps(cues) {
-    if (lit || !cues?.some(cue => cue.vfx?.fire?.light > 0)) return;
-    lit = true;
-    for (const slot of pool) parent.add(slot.lamp = new THREE.PointLight(0xff984a, 0, 0, 2));
+  const lamps = [], glowing = [];
+  const burns = cue => cue.vfx?.fire?.light > 0;
+  let decided = false;
+  function addLamps(cues, wanted) {
+    if (decided || !cues?.some(burns)) return;
+    decided = true;
+    while (lamps.length < Math.min(wanted, maxLights ?? limits.lights)) {
+      const lamp = new THREE.PointLight(0xff984a, 0, 0, 2);
+      lamps.push(lamp); parent.add(lamp);
+    }
   }
-  addLamps(cues);
+  // A timeline given up front needs only as many lamps as it ever burns at once.
+  function together(cues) {
+    const lit = cues.filter(burns), end = ({ at, vfx }) => at + (vfx.fire.duration ?? META.params.duration.default);
+    return Math.max(...lit.map(({ at }) => lit.filter(other => other.at <= at && at < end(other)).length));
+  }
+  if (cues) addLamps(cues, Math.min(count, together(cues)));
   let active = 0, particles = 0, particleDraws = 0, lights = 0, disposed = false;
   function hideFrom(i) {
-    for (let j=i; j<active; j++) { pool[j].root.visible = false; if (lit) restLight(pool[j].lamp); }
+    for (let j=i; j<active; j++) pool[j].root.visible = false;
     active = i;
   }
-  function clear() { hideFrom(0); particles = particleDraws = lights = 0; }
+  // With more burning cues than lamps, the brightest ones keep theirs.
+  function shine() {
+    if (glowing.length > lamps.length) glowing.sort((a, b) => b.power - a.power).length = lamps.length;
+    const unit = glowing.length ? worldScale(parent) : 1;
+    lamps.forEach((lamp, i) => {
+      if (i >= glowing.length) return restLight(lamp);
+      const { power, p, rise, root } = glowing[i];
+      lamp.intensity = power*unit*unit;
+      lamp.position.set(-p.radius*.38, .56+p.height*.13*rise, p.radius*.29).add(root.position);
+      lamp.distance = unit*Math.min(18, 5+2*p.radius);
+    });
+    lights = glowing.length;
+    glowing.length = 0;
+  }
+  function clear() { hideFrom(0); particles = particleDraws = glowing.length = 0; shine(); }
   function paintEmbers(sparks, p, t, random) {
     const g = sparks.geometry;
     const { position, heat } = g.attributes;
@@ -250,15 +274,16 @@ export function createFire(THREE, parent, { quality = 'desktop', seed = 1, maxAc
     g.setDrawRange(0,live); sparks.visible = live > 0;
   }
   return {
+    get lamps() { return lamps.length; }, // lights in the scene until disposal, dark or not
     draw(cues, position) {
       if (disposed) return;
-      addLamps(cues);
+      addLamps(cues, count);
       const uses = activeUses(META,cues,position,count);
-      particles = particleDraws = lights = 0;
+      particles = particleDraws = 0;
       let visible = 0;
       for (const { age, cue, index, params: p } of uses) {
         if (age <= 0) continue;
-        const { root, flame, sparks, lamp } = pool[visible++];
+        const { root, flame, sparks } = pool[visible++];
         const t = age / p.duration;
         const random = createRandom(seed ^ Math.imul(index+1,0x9e3779b1));
         const u = flame.material.uniforms;
@@ -274,25 +299,21 @@ export function createFire(THREE, parent, { quality = 'desktop', seed = 1, maxAc
         flame.scale.set(width,p.height*rise*(1-.43*smooth(.46,1,t)),width);
         parent.worldToLocal(cue.anchor.getWorldPosition(root.position));
         const power = p.light * burn * breathe;
-        if (lit && power > .16 && lights < limits.lights) {
-          const unit = worldScale(parent);
-          lamp.intensity = power*unit*unit;
-          lamp.position.set(-p.radius*.38, .56+p.height*.13*rise, p.radius*.29).add(root.position);
-          lamp.distance = unit*Math.min(18, 5+2*p.radius);
-          lights++;
-        } else if (lit) restLight(lamp);
+        if (power > .16) glowing.push({ power, p, rise, root });
         paintEmbers(sparks,p,t,random);
         root.visible=true;
       }
       hideFrom(visible);
+      shine();
     },
     clear,
     dispose() {
       if (disposed) return;
       clear(); disposed = true;
-      for (const { root, flame, sparks, lamp } of pool) {
-        root.removeFromParent(); lamp?.removeFromParent(); flame.material.dispose(); sparks.geometry.dispose(); lamp?.dispose();
+      for (const { root, flame, sparks } of pool) {
+        root.removeFromParent(); flame.material.dispose(); sparks.geometry.dispose();
       }
+      for (const lamp of lamps) { lamp.removeFromParent(); lamp.dispose(); }
       geometry.dispose(); emberMaterial.dispose();
     },
     stats() { return { drawCalls: active+particleDraws, triangles: active*2*layers, particles, lights }; },

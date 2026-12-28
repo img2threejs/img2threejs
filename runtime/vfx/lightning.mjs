@@ -57,11 +57,12 @@ const fragment = `
     #include <colorspace_fragment>
   }`;
 
-export function createLightning(THREE, parent, { quality = 'desktop', seed = 1, maxActive } = {}) {
+export function createLightning(THREE, parent, { quality = 'desktop', seed = 1, maxActive, maxLights } = {}) {
   const limit = qualityOf(quality);
   const [long, longPaths, short, ordinary, branches, capacity, lightCapacity] = tiers[quality];
   if (maxActive !== undefined && (!Number.isInteger(maxActive) || maxActive < 1)) throw new RangeError('maxActive must be a positive integer');
   const count = Math.min(maxActive ?? 1, capacity);
+  const lamps = Math.min(count, lightCapacity, maxLights ?? limit.lights);
   const first = new Uint16Array(branches + 1);
   for (let b = 0; b < branches; b++) first[b+1] = first[b] + (b < longPaths ? long : short) + 1;
   const n = first[branches];
@@ -95,7 +96,7 @@ export function createLightning(THREE, parent, { quality = 'desktop', seed = 1, 
     mesh.frustumCulled = false;
     root.add(mesh);
     // Highest-priority cue uses the first slot. At most one or a few local, unshadowed lights.
-    const light = i < Math.min(limit.lights, lightCapacity) ? new THREE.PointLight(0xffffff, 0, 0, 2) : null;
+    const light = i < lamps ? new THREE.PointLight(0xffffff, 0, 0, 2) : null;
     if (light) parent.add(light);
     root.visible = false;
     parent.add(root);
@@ -305,6 +306,7 @@ export function createLightning(THREE, parent, { quality = 'desktop', seed = 1, 
   }
   function clear() { hideFrom(0); triangles = lights = 0; }
   return {
+    lamps, // lights in the scene from creation to disposal, dark or not
     draw(cues, position) {
       if (disposed) return;
       const uses = activeUses(META, cues, position, count);

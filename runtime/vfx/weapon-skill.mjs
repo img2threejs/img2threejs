@@ -143,11 +143,15 @@ export function createWeaponSkill(THREE, {
   const createSound = factories.get('sound');
   function createVisuals(quality) {
     const instances = [];
+    // Lamps cost the renderer even while dark, so all modules together get no more than the tier allows.
+    let maxLights = qualityOf(quality).lights;
     try {
       for (const id of PRIORITY) {
         const create = factories.get(id);
         if (!create) continue;
-        instances.push(create(THREE, parent, { quality, seed, weapon, camera, model: spiritModel, reducedMotion, depthTexture, cues }));
+        const instance = create(THREE, parent, { quality, seed, weapon, camera, model: spiritModel, reducedMotion, depthTexture, cues, maxLights });
+        instances.push(instance);
+        maxLights -= instance.lamps ?? 0;
       }
       return instances;
     } catch (error) {
@@ -163,12 +167,27 @@ export function createWeaponSkill(THREE, {
     for (const instance of visuals) instance.dispose();
     throw error;
   }
+  let preparing;
+  // One preparation for every caller, so a host can wait for the one that unlocking started.
+  function prepareSound() {
+    if (!sound?.prepare || clock.state === 'disposed') return Promise.resolve(false);
+    return preparing ??= (async () => {
+      try {
+        await sound.prepare(cues.flatMap(cue => cue.sound?.preset ?? []));
+        return clock.state !== 'disposed';
+      } catch (error) {
+        preparing = undefined;
+        throw error;
+      }
+    })();
+  }
   let baseNow = 0, baseHost = 0, hostPosition = 0, lastNow = 0, slow = 0;
   let drawCalls = 0, triangles = 0, particles = 0, lights = 0, debris = 0;
+  const countLamps = () => visuals.reduce((sum, { lamps = 0 }) => sum + lamps, 0);
   const visual = {
     draw(timeline, position) {
-      // Real camera adapter restores its own delta before the caller writes an authored pose.
-      for (const instance of visuals) instance.restore?.();
+      // The camera adapter takes its kick off before the caller writes an authored pose.
+      for (const instance of visuals) instance.lift?.();
       anchors.samplePose?.(position, timeline);
       drawCalls = triangles = particles = lights = debris = 0;
       for (const instance of visuals) {
@@ -221,6 +240,10 @@ export function createWeaponSkill(THREE, {
     return duration - position <= tolerance ? duration : position;
   }
 
+  // Commands can come from an input event, between frames. Their kick waits for the next advance(),
+  // because controls that run first would adopt it as the host's own pose.
+  function holdKick() { for (const instance of visuals) instance.hide?.(); }
+
   function adapt(frameSeconds) {
     if (!adaptive || tier === 'mobile' || frameSeconds === undefined) return;
     if (frameSeconds >= SLOW_FRAME) slow++;
@@ -246,11 +269,12 @@ export function createWeaponSkill(THREE, {
     },
     async unlockSound() {
       const ready = await sound?.unlock?.() ?? false;
-      // Mixes are built in the background, so neither the click nor the contact frame waits for synthesis.
-      if (ready) void sound.prepare?.(cues.flatMap(cue => cue.sound?.preset ?? []));
+      // Mixes are built in the background; await prepareSound() before play() to keep synthesis out of the action.
+      if (ready) prepareSound().catch(() => {}); // a host that waits gets the error from its own call
       return ready;
     },
-    // Call after rendering: takes the kick off the camera before controls or other code read it.
+    prepareSound,
+    // Call after rendering: takes every kick off the camera before controls or other code read it.
     restoreCamera() { for (const instance of visuals) instance.restore?.(); },
     setMuted(value) { sound?.setMuted?.(value); },
     play(now) {
@@ -259,9 +283,12 @@ export function createWeaponSkill(THREE, {
       if (clock.state === 'ended') hostPosition = 0;
       rebase(now);
       clock.play(clock.state === 'ended' ? 0 : clock.position);
+      holdKick();
     },
     pause(now) {
-      if (clock.state === 'playing') clock.pause(updatePosition(now));
+      if (clock.state !== 'playing') return;
+      clock.pause(updatePosition(now));
+      holdKick();
     },
     seek(position, now) {
       if (clock.state === 'disposed') return;
@@ -271,13 +298,18 @@ export function createWeaponSkill(THREE, {
       hostPosition = timing.toHost(position);
       rebase(now);
       clock.seek(position, position);
+      holdKick();
     },
     stop() {
       hostPosition = 0;
       clock.stop();
     },
+    // Call before every render, playing or not: only this puts the kick on the camera.
     advance(now, frameSeconds) {
-      if (clock.state !== 'playing') return clock.position;
+      if (clock.state !== 'playing') {
+        for (const instance of visuals) instance.show?.();
+        return clock.position;
+      }
       if (frameSeconds !== undefined) checkTime(frameSeconds);
       const position = updatePosition(now);
       if (position < duration) adapt(frameSeconds);
@@ -285,7 +317,7 @@ export function createWeaponSkill(THREE, {
     },
     dispose() { clock.dispose(); },
     stats() {
-      return { drawCalls, triangles, particles, lights, debris, quality: tier, state: clock.state, position: clock.position };
+      return { drawCalls, triangles, particles, lights, lamps: countLamps(), debris, quality: tier, state: clock.state, position: clock.position };
     },
   };
 }

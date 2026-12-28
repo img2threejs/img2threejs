@@ -20,13 +20,14 @@ fire.draw(cues, 0.73);
 | `embers` | `true` | Enables the separate rising point pass. |
 | `mode` | `plume` | Rising flame, or one fast torn blast with outward embers in `burst`. |
 | `clearance` | 0 | Radius around the anchor where the lower flame is feathered away, in FX parent units. |
+| `light` | 0 | Peak strength of a warm point light above the base; zero adds no light. |
 
 | Tier | Slices / slot | Max live cues | Draws / triangles | Max particles / lights |
 | --- | ---: | ---: | ---: | ---: |
-| Mobile | 4 | 2 | 4 / 16 | 68 / 0 |
-| Desktop | 7 | 3 | 6 / 42 | 288 / 0 |
-| Cinematic | 11 | 4 | 8 / 88 | 840 / 0 |
+| Mobile | 4 | 2 | 4 / 16 | 68 / 2 |
+| Desktop | 7 | 3 | 6 / 42 | 288 / 3 |
+| Cinematic | 11 | 4 | 8 / 88 | 840 / 4 |
 
-Default `maxActive` is one; larger positive integers are capped by tier. Slices share one geometry, each slot has a slice material and point buffer, and slots share the ember material. Mobile uses two noise octaves instead of three. `clear()` retains the pool and `dispose()` releases it.
+Default `maxActive` is two; larger positive integers are capped by tier. The table shows the tier maximum, with `maxActive` raised to it. Point lights are created only for a timeline with a `light` above zero. Pass that timeline as `cues` at creation to get only as many as it burns at once, and `maxLights` to cap them; with more burning cues than lights, the brightest keep theirs. They stay in the scene until disposal, dark between uses, and the renderer computes them all that time: `stats().lights` counts lit ones, `lamps` all of them. Slices share one geometry, each slot has a slice material and point buffer, and slots share the ember material. Mobile uses two noise octaves instead of three. `clear()` retains the pool and `dispose()` releases it.
 
 **Common mistake:** Placing the anchor in the weapon and leaving clearance at zero. Center the anchor near the base and set clearance to the footprint you want to protect. It is an analytic envelope, not a scene-depth collision test.

@@ -149,6 +149,7 @@ test('real camera changes are additive, reduced motion suppresses rotation, and 
     const q = camera.quaternion.clone(), fov = camera.fov;
     const skill = createWeaponSkill(THREE, { ...scene, reducedMotion });
     skill.seek(1.52, 0);
+    skill.advance(0); // the frame that renders the new position
     assert.notEqual(camera.position.lengthSq(), 0);
     assert.equal(camera.quaternion.equals(q), reducedMotion);
     assert.equal(camera.fov === fov, reducedMotion);

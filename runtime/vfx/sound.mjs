@@ -94,11 +94,6 @@ function scatter(t, n, band, events, window, decay, density) {
   return out;
 }
 
-const finish = work => {
-  let step = work.next();
-  while (!step.done) step = work.next();
-  return step.value;
-};
 
 function* synthesize(context, [seconds, target, response], random) {
   // Cap synth buffers at 48 kHz; Web Audio resamples for other output rates.
@@ -131,7 +126,7 @@ function* synthesize(context, [seconds, target, response], random) {
 export function createSound({ context, destination = context.destination, maxVoices = 4, seed = 1, spatial = true } = {}) {
   if (!Number.isInteger(maxVoices) || maxVoices < 1 || maxVoices > 8) throw new RangeError('sound maxVoices must be in [1, 8]');
   const offline = typeof context.startRendering === 'function';
-  const cache = new Map(), mixes = new Map(), voices = new Set();
+  const cache = new Map(), building = new Map(), mixes = new Map(), voices = new Set();
   const limiter = context.createWaveShaper();
   const curve = new Float32Array(2049);
   for (let i = 0; i < curve.length; i++) {
@@ -160,17 +155,23 @@ export function createSound({ context, destination = context.destination, maxVoi
   }
   if (!offline) context.addEventListener('statechange', stateChanged);
 
-  function layerWork(name) {
-    return synthesize(context, LAYERS[name], createRandom(seed ^ Math.imul(Object.keys(LAYERS).indexOf(name) + 1, 0x9e3779b1)));
+  // Everyone who needs a layer steps the same work, so a cue that arrives early finishes it instead of starting over.
+  function stepLayer(name) {
+    let work = building.get(name);
+    if (!work) {
+      work = synthesize(context, LAYERS[name], createRandom(seed ^ Math.imul(Object.keys(LAYERS).indexOf(name) + 1, 0x9e3779b1)));
+      building.set(name, work);
+    }
+    const step = work.next();
+    if (step.done) {
+      cache.set(name, step.value);
+      building.delete(name);
+    }
   }
   function layer(name, substitute) {
     if (Object.hasOwn(substitute ?? {}, name) && substitute[name]?.getChannelData) return substitute[name];
-    let data = cache.get(name);
-    if (!data) {
-      data = finish(layerWork(name));
-      cache.set(name, data);
-    }
-    return data;
+    while (!cache.has(name)) stepLayer(name);
+    return cache.get(name);
   }
 
   function presetMix(preset) {
@@ -200,7 +201,7 @@ export function createSound({ context, destination = context.destination, maxVoi
       await unlocking;
       return allowed = unlocked = !disposed && context.state === 'running';
     },
-    // Builds the mixes these presets need in short slices. A cue that arrives first still builds its own at once.
+    // Builds the mixes these presets need in short slices. A cue that arrives first finishes its own at once.
     async prepare(presets = PRESETS) {
       let since = performance.now();
       const pause = async () => {
@@ -210,15 +211,10 @@ export function createSound({ context, destination = context.destination, maxVoi
       };
       for (const preset of new Set(presets)) {
         for (const [name] of RECIPES[preset]) {
-          if (disposed || cache.has(name)) continue;
-          const work = layerWork(name);
-          let step = work.next();
-          while (!step.done) {
+          while (!disposed && !cache.has(name)) {
+            stepLayer(name);
             await pause();
-            if (disposed) return;
-            step = work.next();
           }
-          if (!cache.has(name)) cache.set(name, step.value);
         }
         if (disposed) return;
         presetMix(preset);
@@ -299,6 +295,7 @@ export function createSound({ context, destination = context.destination, maxVoi
       cancel();
       limiter.disconnect();
       cache.clear();
+      building.clear();
       mixes.clear();
       if (!offline) context.removeEventListener('statechange', stateChanged);
     },

@@ -21,7 +21,7 @@ const rigs = new WeakMap();
 function rigOf(THREE, camera) {
   let rig = rigs.get(camera);
   if (rig) return rig;
-  const kicks = new Map();
+  const kicks = new Map(); // only what the current frame shows
   const basePosition = new THREE.Vector3(), appliedPosition = new THREE.Vector3(), offset = new THREE.Vector3();
   const baseRotation = new THREE.Quaternion(), appliedRotation = new THREE.Quaternion(), delta = new THREE.Quaternion();
   const angles = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -30,6 +30,7 @@ function rigOf(THREE, camera) {
     kicks,
     get applied() { return moved || rotated || zoomed; },
     lift() {
+      if (!rig.applied) return;
       // Restore only the channels still owned by this sample; do not overwrite a new authored pose.
       if (moved && camera.position.equals(appliedPosition)) camera.position.copy(basePosition);
       if (rotated && camera.quaternion.equals(appliedRotation)) camera.quaternion.copy(baseRotation);
@@ -38,6 +39,7 @@ function rigOf(THREE, camera) {
         camera.updateProjectionMatrix();
       }
       moved = rotated = zoomed = false;
+      camera.updateMatrixWorld(); // a raycast right after the frame must not aim from the kicked matrix
     },
     put() {
       let x = 0, y = 0, z = 0, pitch = 0, yaw = 0, roll = 0, fov = 0;
@@ -75,22 +77,29 @@ export function createCameraFx(THREE, camera, { quality = 'desktop', seed = 1, m
   if (!Number.isInteger(maxActive) || maxActive < 1 || maxActive > 8) throw new RangeError('camera-fx maxActive must be in [1, 8]');
   const rig = rigOf(THREE, camera), key = {}, offset = new THREE.Vector3();
   const { clamp } = THREE.MathUtils;
-  let disposed = false;
+  let disposed = false, kick = null; // this instance's own sample, kept while it is off the camera
 
-  function clear() {
-    const others = rig.applied;
+  function show() {
     rig.lift();
     rig.kicks.delete(key);
-    if (others) rig.put();
+    if (kick) rig.kicks.set(key, kick);
+    rig.put();
   }
+  // Takes only this instance off; a peer already shown in this frame stays.
+  function hide() {
+    if (!rig.kicks.has(key)) return;
+    rig.lift();
+    rig.kicks.delete(key);
+    rig.put();
+  }
+  function clear() { hide(); kick = null; }
 
   return {
     draw(cues, position) {
       if (disposed) return;
-      rig.lift();
-      rig.kicks.delete(key);
+      kick = null;
       const uses = activeUses(META, cues, position, maxActive);
-      if (!uses.length) { rig.put(); return; }
+      if (!uses.length) { show(); return; }
       let x = 0, y = 0, z = 0, pitch = 0, yaw = 0, roll = 0, fov = 0;
       for (const { params: p, age, index } of uses) {
         const rise = Math.min(0.018, p.duration * 0.18);
@@ -118,13 +127,18 @@ export function createCameraFx(THREE, camera, { quality = 'desktop', seed = 1, m
       parent?.updateWorldMatrix(true, false);
       const unit = parent ? worldScale(parent) : 1, limit = 5 * RAD;
       offset.set(x, y, z).clampLength(0, 0.8).multiplyScalar(unit);
-      rig.kicks.set(key, { x: offset.x, y: offset.y, z: offset.z,
+      kick = { x: offset.x, y: offset.y, z: offset.z,
         pitch: clamp(pitch, -limit, limit), yaw: clamp(yaw, -limit, limit), roll: clamp(roll, -limit, limit),
-        fov: clamp(fov, -12, 12) });
-      rig.put();
+        fov: clamp(fov, -12, 12) };
+      show();
     },
-    // Hands the host its own pose back; the next draw of any skill on this camera kicks again.
-    restore() { rig.lift(); },
+    // Puts the last sample back without computing it again, for example to render a paused frame.
+    show() { if (!disposed) show(); },
+    hide,
+    // Lifts every kick for a moment; the next draw or show on this camera puts them all back.
+    lift() { rig.lift(); },
+    // Ends the frame: the host gets its own pose, and each effect stays off until it is drawn or shown again.
+    restore() { rig.lift(); rig.kicks.clear(); },
     clear,
     dispose() { if (!disposed) clear(); disposed = true; },
     stats() { return ZERO; },

@@ -28,4 +28,4 @@ function frame(t) {
 
 All tiers: zero draws/triangles/particles/lights; CPU transform and projection updates only. Mobile uses less rotational amplitude than desktop or cinematic. `maxActive` defaults to 4 (1–8); `seed` changes the ripple phase. `reducedMotion` disables rotation/FOV and keeps 35% of translation. Pass `parent` to scale the kick with a scaled effect layer. This effect does not implement hit-stop.
 
-Common mistake: feeding the shaken camera back into tracking controls as their input pose. Call `restore()` before authoring the base each frame; then run the effect after controls and before render. Repeated direct draws clear the previous impulse automatically.
+Common mistake: feeding the shaken camera back into tracking controls as their input pose. Call `restore()` before authoring the base each frame; then run the effect after controls and before render. Repeated direct draws clear the previous impulse automatically. `restore()` ends the frame for every effect on that camera: each stays off until its own next `draw()`, or `show()` to repeat its last sample. Inside a composed skill, `advance()` and `restoreCamera()` do this for you.

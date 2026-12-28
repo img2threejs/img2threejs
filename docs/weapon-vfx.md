@@ -7,7 +7,8 @@ sound plays without an explicit unlock. Individual factory imports such as
 `index.mjs` exports the twelve factories, `META` by module ID, `CATALOGUE`, `QUALITY`, `PRESETS`,
 `WEAPON_VFX_MODULES` and `createWeaponSkill`.
 
-Three.js r160 to r186 has been checked; r158 and older lack a buffer method the library needs.
+Three.js r160 to r186 is supported: r160, r164, r165, r170 and r186 draw all six presets in the
+checks. r158 and older lack a buffer method the library needs.
 `logarithmicDepthBuffer: true` is not supported: the floor would hide every ground effect.
 
 ## Try the warhammer
@@ -49,13 +50,17 @@ const skill = createWeaponSkill(THREE, {
 });
 
 playButton.onclick = () => skill.play(performance.now() / 1000);
-enableSoundButton.onclick = () => skill.unlockSound();
+enableSoundButton.onclick = async () => {
+  playButton.disabled = true;           // wait for the mixes, so the first hit cannot stall
+  try { if (await skill.unlockSound()) await skill.prepareSound(); }
+  finally { playButton.disabled = false; }
+};
 muteButton.onclick = () => skill.setMuted(true);
 let last = performance.now() / 1000;
 function frame() {
   const now = performance.now() / 1000;
   controls?.update();                   // optional, for example OrbitControls
-  skill.advance(now, now - last);
+  skill.advance(now, now - last);       // every frame, also while paused: it applies the camera kick
   renderer.render(scene, camera);
   skill.restoreCamera();                // hand the camera back before anything else reads it
   last = now;
@@ -67,34 +72,46 @@ requestAnimationFrame(frame);
 
 Use the same monotonic host clock for transport commands and `advance`. A frame up to one second
 older than the last command, such as a `requestAnimationFrame` timestamp taken just before a click,
-holds the current position; anything older is treated as a different clock and throws. `pause(now)` freezes the
-sampled pose and cuts voices; `seek(actionSeconds, now)` draws the exact pose without replaying
-sounds. `stop()` rewinds and clears; play after natural completion restarts. Hit-stop freezes the
-visual position without delaying the contact sound. `duration` is in action seconds;
-`hostTime(actionSeconds)` includes preceding holds and maps exact contact to the start of its hold.
-Clock dispatch is not a hardware audio-latency guarantee. The built-in sound module synthesizes
-original effects and respects the authored `duration`, `preset`, `gain` and `pitch`.
+holds the current position; anything older is treated as a different clock and throws. Commands can
+come straight from input events, between frames: they never move the camera, and the next `advance`
+shows their kick. Call `advance` before every render, also while paused or after a `seek`; it then
+only repeats the kick of the frozen frame. `pause(now)` freezes the sampled pose and cuts voices;
+`seek(actionSeconds, now)` draws the exact pose without replaying sounds. `stop()` rewinds and
+clears; play after natural completion restarts. Hit-stop freezes the visual position without
+delaying the contact sound. `duration` is in action seconds; `hostTime(actionSeconds)` includes
+preceding holds and maps exact contact to the start of its hold. Clock dispatch is not a hardware
+audio-latency guarantee. The built-in sound module synthesizes original effects and respects the
+authored `duration`, `preset`, `gain` and `pitch`.
 
-The trail needs a deterministic `sampleBlade` whenever it is enabled: sample both real endpoints
-at the requested time without moving the current render pose. `samplePose` runs before FX and
-on clear. `anchors[cueId]` can override a cue's default mount. Without a camera, audio context,
-or spirit model, the corresponding optional adapter is omitted. The camera kick is
-added to your pose for the frame being drawn. Call `restoreCamera()` after rendering: controls
-that read the kicked camera would otherwise adopt the kick as their own position. Several skills
-may share one camera, in any order. `reducedMotion` drops camera rotation and zoom and most of the
-kick; it is `false` unless you pass it. Disposal leaves the borrowed models, anchors, camera and audio context intact. A supplied
-`depthTexture` can enable smoke's soft opaque-depth intersection; the caller must provide the
-opaque prepass matching the current camera and framebuffer viewport.
+The trail needs a deterministic `sampleBlade` whenever it is enabled: sample both real endpoints at
+the requested time without moving the current render pose. `samplePose` runs before FX and on clear.
+`anchors[cueId]` can override a cue's default mount. Without a camera, audio context, or spirit
+model, the corresponding optional adapter is omitted. The camera kick is added to your pose for the
+frame being drawn. Call `restoreCamera()` after rendering: controls that read the kicked camera
+would otherwise adopt the kick as their own position. It also refreshes the camera's world matrix,
+so a raycast can follow. Several skills may share one camera, in any order: advance them all,
+render, then restore. `reducedMotion` drops camera rotation and zoom and most of the kick; it is
+`false` unless you pass it. Disposal leaves the borrowed models, anchors, camera and audio context
+intact. A supplied `depthTexture` enables smoke's soft opaque-depth intersection and keeps the black
+hole from repeating objects that stand in front of it; the caller must provide the opaque prepass
+matching the current camera and framebuffer viewport. Without it, turn the bending off with
+`effects: { energy: { bend: false } }` if such copies show.
 
 Presets are authored for a weapon about three units long. To fit another size, scale `parent`
-uniformly: sprites, light reach and the camera kick follow it. The effect lights stay in the scene
-at zero intensity between uses, so the first flash does not make Three.js rebuild your materials.
-They count as scene lights from creation until disposal: one for lightning and two for
-fire, only if the preset uses their light.
+uniformly: sprites, light reach and the camera kick follow it. Non-uniform world scale, including
+from an ancestor, is not supported. The effect lights stay in the scene at zero intensity between
+uses, so the first flash does not make Three.js rebuild your materials. The renderer computes them
+for every lit material from creation until disposal, dark or not: one for lightning, plus one for
+each lit fire cue that burns at the same time, and never more than the tier's limit below.
+`stats().lamps` counts them; `stats().lights` counts the lit ones.
 
-`unlockSound()` must follow a user gesture. It then prepares the preset's sounds in short
-background slices. After a phone call or screen lock, sound resumes when the browser returns the
-context to `running`; if it leaves the context suspended, call `unlockSound()` from the next gesture.
+`unlockSound()` must follow a user gesture. It then prepares the preset's sounds in short background
+slices, and `prepareSound()` returns that same work as a promise. It resolves to `true` when every
+mix is ready, or `false` without sound or after disposal. A `play` that does not wait still sounds
+right, but synthesizes what is missing on that frame. `prepareSound()` may also run before the
+gesture if the context already exists. After a phone call or screen lock, sound resumes when the
+browser returns the context to `running`; if it leaves the context suspended, call `unlockSound()`
+from the next gesture.
 
 ## Presets
 
@@ -109,13 +126,13 @@ context to `running`; if it leaves the context suspended, call `unlockSound()` f
 
 ## Shared budgets
 
-| Tier | Particles | Effect lights | Flying debris | Post scale ceiling |
+| Tier | Particles | Effect lights, lit or dark | Flying debris | Post scale ceiling |
 |---|---:|---:|---:|---:|
 | `mobile` | 2,000 | 2 | 30 | 0.25 |
 | `desktop` | 15,000 | 4 | 150 | 0.50 |
 | `cinematic` | 50,000 | 8 | 500 | 1.00 |
 
-`stats()` reports current visual `drawCalls`, `triangles`, `particles`, `lights` and `debris`
+`stats()` reports current visual `drawCalls`, `triangles`, `particles`, `lights` and `debris`, the resident `lamps`,
 plus `quality`, `state` and `position`. Debris is a subset of particles. Before render the composer
 clears any layer that cannot fit after higher-priority layers; it does not multiply the budget by
 effect count. World lighting, weapon/arena topology and post passes are not in these counts. The

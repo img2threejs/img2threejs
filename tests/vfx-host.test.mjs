@@ -32,7 +32,7 @@ class FakeAudio extends EventTarget {
   createBuffer(_channels, length, rate) {
     this.buffers++;
     const data = new Float32Array(length);
-    return { duration: length/rate, getChannelData: () => data };
+    return { length, duration: length/rate, getChannelData: () => data };
   }
   node(extra) { return { connect: to => to, disconnect() {}, ...extra }; }
   createWaveShaper() { return this.node(); }
@@ -82,12 +82,100 @@ test('two skills share one camera in any order, with or without restoring', () =
   }
 });
 
+// Same start, no effect: whatever the controls do on their own is the reference.
+const orbit = () => {
+  const camera = view(), controls = new OrbitControls(camera);
+  controls.target.set(0, 1.5, 0); controls.enableDamping = true; controls.update();
+  return { camera, controls };
+};
+const full = c => [...poseOf(c), ...c.projectionMatrix.elements];
+
+test('commands between frames never leave a kick for the controls, whatever the command, order or skill', () => {
+  const at = [1.518, 1.388]; // in the middle of each kick
+  const commands = {
+    play: (s, i, now) => { s.stop(); s.play(now); },
+    pause: (s, i, now) => s.pause(now),
+    resume: (s, i, now) => { s.pause(now); s.play(now); },
+    seek: (s, i, now) => s.seek(at[i], now),
+    'seek, pause and resume': (s, i, now) => { s.seek(at[i], now); s.pause(now); s.play(now); },
+    stop: s => s.stop(),
+    dispose: s => s.dispose(),
+  };
+  const names = Object.keys(commands);
+  for (const first of names) for (const second of names) for (const flip of [false, true]) {
+    const label = `${first}, ${second}${flip ? ', other skill first' : ''}`;
+    const { camera, controls } = orbit(), ref = orbit(), s = stage();
+    const skills = ['thunder-judgment', 'solar-eruption'].map((preset, i) =>
+      createWeaponSkill(THREE, { ...s, spiritModel: undefined, camera, preset, seed: i+1, quality: 'mobile' }));
+    const order = flip ? [1, 0] : [0, 1];
+    let now = 0, kicked = 0;
+    const frame = () => {
+      controls.update(); ref.controls.update();
+      for (const i of order) skills[i].advance(now);
+      kicked = Math.max(kicked, apart(full(camera), full(ref.camera)));
+      camera.updateMatrixWorld(); // what the renderer does
+      order.map(i => skills[i]).find(skill => skill.stats().state !== 'disposed')?.restoreCamera(); // one call clears the whole camera
+      assert.ok(apart(full(camera), full(ref.camera)) < 1e-9, `${label}: the controls kept the kick`);
+      now += .004;
+    };
+    skills.forEach((skill, i) => { skill.play(0); skill.seek(at[i], now); });
+    frame();
+    assert.ok(kicked > .01, `${label}: the kick is still on screen`);
+    for (const [i, name] of [[order[0], first], [order[1], second]]) {
+      commands[name](skills[i], i, now);
+      assert.deepEqual(full(camera), full(ref.camera), `${label}: ${name} moved the camera between frames`);
+    }
+    frame(); frame();
+    for (const skill of skills) skill.dispose();
+    frame();
+  }
+});
+
+test('a paused frame looks the same on every render, and its kick never returns through another skill', () => {
+  const s = stage(), camera = view(), home = full(camera);
+  const make = (preset, seed) => createWeaponSkill(THREE, { ...s, spiritModel: undefined, camera, preset, seed });
+  const a = make('thunder-judgment', 1), b = make('solar-eruption', 2);
+  a.seek(1.518, 0);
+  const shots = [0, 1, 2].map(now => {
+    a.advance(now);
+    const shot = full(camera);
+    a.restoreCamera();
+    assert.deepEqual(full(camera), home);
+    return shot;
+  });
+  assert.ok(apart(shots[0], home) > .01, 'the paused frame carries its kick');
+  assert.deepEqual(shots[1], shots[0]);
+  assert.deepEqual(shots[2], shots[0]);
+  b.play(3); // nothing of its own to show yet
+  assert.deepEqual(full(camera), home);
+  b.advance(3);
+  assert.deepEqual(full(camera), home, 'the kick of a skill that is not drawn came back');
+  b.restoreCamera(); a.dispose(); b.dispose();
+  assert.deepEqual(full(camera), home);
+});
+
+test('a raycast right after the frame starts from the camera the host sees', () => {
+  const s = stage(), dolly = new THREE.Group(), camera = view(), ray = new THREE.Raycaster();
+  dolly.position.set(3, 0, 0); dolly.add(camera); s.scene.add(dolly); s.scene.updateMatrixWorld(true);
+  const world = camera.matrixWorld.clone(), inverse = camera.matrixWorldInverse.clone();
+  const skill = createWeaponSkill(THREE, { ...s, camera });
+  skill.seek(1.518, 0); skill.advance(0);
+  s.scene.updateMatrixWorld(); // what the renderer does
+  assert.ok(apart(camera.matrixWorld.elements, world.elements) > .01);
+  skill.restoreCamera();
+  ray.setFromCamera(new THREE.Vector2(), camera);
+  assert.ok(ray.ray.origin.distanceTo(new THREE.Vector3().setFromMatrixPosition(world)) < 1e-12);
+  assert.deepEqual(camera.matrixWorld.elements, world.elements);
+  assert.deepEqual(camera.matrixWorldInverse.elements, inverse.elements);
+  skill.dispose();
+});
+
 test('the kick is lifted before the host writes its authored camera pose', () => {
   const s = stage(), camera = view(), seen = [];
   const authored = poseOf(camera);
   s.anchors.samplePose = () => seen.push(poseOf(camera));
   const skill = createWeaponSkill(THREE, { ...s, camera });
-  for (const t of [1.51, 1.515, 1.52, 1.53]) skill.seek(t, 0);
+  for (const t of [1.51, 1.515, 1.52, 1.53]) { skill.seek(t, 0); skill.advance(0); }
   assert.ok(apart(poseOf(camera), authored) > .01);
   for (const pose of seen) assert.deepEqual(pose, authored);
   skill.dispose();
@@ -171,6 +259,43 @@ test('effect lights stay in the scene, dark, so the host never recompiles its ma
   }
 });
 
+test('no combination of cues puts more effect lights in the scene than the tier allows', () => {
+  const fire = (id, at, light, duration = 1) => ({ id, at, anchor: 'ground', vfx: { fire: { light, duration } } });
+  const lightning = { leadIn: false }, bolt = { id: 'bolt', at: .1, anchor: 'ground', vfx: { lightning } };
+  const cases = {
+    'one cue with both': [[{ id: 'both', at: .1, anchor: 'ground', vfx: { fire: { light: 55 }, lightning } }], 2],
+    'overlapping fires and a bolt': [[bolt, fire('a', .2, 20), fire('b', .3, 90), fire('c', .4, 60)], 3],
+    'one fire': [[fire('a', .2, 40)], 1],
+    'fires in turn': [[fire('a', .2, 40, .3), fire('b', .5, 40, .3)], 1],
+    'fire without light': [[fire('a', .2, 0)], 0],
+  };
+  for (const [name, [cues, wanted]] of Object.entries(cases)) for (const quality of Object.keys(QUALITY)) {
+    const s = stage(), skill = createWeaponSkill(THREE, { ...s, quality, preset: { duration: 2, cues } });
+    const label = `${name} on ${quality}`, lamps = [];
+    s.scene.traverseVisible(o => { if (o.isLight) lamps.push(o); });
+    assert.equal(lamps.length, Math.min(wanted, QUALITY[quality].lights), label);
+    assert.equal(skill.stats().lamps, lamps.length, label);
+    assert.equal(skill.stats().lights, 0, label);
+    let most = 0;
+    for (let t = 0; t < 2; t += 1/30) {
+      skill.seek(t, 0);
+      const lit = lamps.filter(lamp => lamp.intensity > 0).length;
+      assert.equal(skill.stats().lights, lit, `${label} at ${t}`);
+      most = Math.max(most, lit);
+    }
+    assert.equal(most, lamps.length, `${label}: every reserved light is used`);
+    skill.dispose();
+  }
+  // With one lamp left for two fires, the stronger one gets it.
+  const s = stage(), cues = [bolt, fire('strong', .2, 90), fire('weak', .4, 20)];
+  const skill = createWeaponSkill(THREE, { ...s, quality: 'mobile', preset: { duration: 2, cues } });
+  skill.seek(.6, 0);
+  let firelight = 0;
+  s.scene.traverseVisible(o => { if (o.isLight && o.color.getHex() === 0xff984a) firelight = o.intensity; });
+  assert.ok(firelight > 40, `${firelight}`);
+  skill.dispose();
+});
+
 test('light reaches as far across a scaled scene', () => {
   const sample = scale => {
     const s = stage({ scale }), skill = createWeaponSkill(THREE, s);
@@ -227,6 +352,39 @@ test('sound mixes are ready before contact and are built in short slices', async
   run();
   assert.equal(context.buffers, last, 'nothing is synthesized while playing');
   skill.dispose();
+});
+
+test('an immediate first play finishes the sound already being built and starts nothing twice', async () => {
+  const hit = { duration: 2, cues: [{ id: 'hit', at: 0, anchor: 'ground', vfx: { sound: { preset: 'heavy-impact' } } }] };
+  const make = preset => {
+    const context = new FakeAudio(), sizes = [], create = context.createBuffer.bind(context);
+    context.createBuffer = (channels, length, rate) => { sizes.push(length); return create(channels, length, rate); };
+    return { context, sizes, skill: createWeaponSkill(THREE, { ...stage(), preset, audio: { context, spatial: false } }) };
+  };
+  const sorted = sizes => [...sizes].sort((a, b) => a - b);
+  for (const preset of [hit, 'thunder-judgment']) {
+    // Hasty: the click that unlocks is followed at once by play.
+    const hasty = make(preset);
+    await hasty.skill.unlockSound();
+    hasty.skill.play(0); hasty.skill.advance(1.6);
+    assert.ok(hasty.context.started > 0);
+    for (let i = 0; i < 40; i++) await new Promise(resolve => setTimeout(resolve)); // let the background work end
+    // Patient: what one complete preparation makes is the reference.
+    const calm = make(preset);
+    await calm.skill.unlockSound();
+    assert.equal(calm.skill.prepareSound(), calm.skill.prepareSound(), 'one preparation for everyone');
+    assert.equal(await calm.skill.prepareSound(), true);
+    const once = sorted(calm.sizes);
+    calm.skill.play(0); calm.skill.advance(1.6);
+    assert.ok(calm.context.started > 0);
+    assert.deepEqual(sorted(calm.sizes), once, 'nothing is synthesized after waiting');
+    assert.deepEqual(sorted(hasty.sizes), once, 'a layer or mix was built twice');
+    hasty.skill.dispose(); calm.skill.dispose();
+    assert.equal(await calm.skill.prepareSound(), false);
+  }
+  const silent = createWeaponSkill(THREE, stage());
+  assert.equal(await silent.prepareSound(), false);
+  silent.dispose();
 });
 
 test('one cue can be switched off by name without moving the others', () => {
