@@ -269,7 +269,7 @@ measurements, otherwise the time.
 | --- | --- | --- |
 | `clipped-white` | More than 18% of a frame has R, G and B all at 250 or above. | No |
 | `black-frame` | At least 98% of a frame has luma 8 or below. | No |
-| `strobing` | At least 60% of the frame changes at the same moment, back and forth at least seven times in under one second: more than three flashes. | No |
+| `strobing` | At least 60% of the frame changes at the same moment, back and forth at least seven times in under one second: three flashes and possibly a fourth. | No |
 | `end-residue` | More than 2% of the end frame differs from `clean` by 20 levels in R, G or B. | No |
 | `subject-obscured` | The weapon may be hard to see. `signs` lists why: `few-pixels-kept` (under 35% of its pixels stay within 48 luma levels of `clean`), `low-visibility` (`subjectVisibility` below 0.6), `low-contrast` (`edgeContrast` below 6 levels), `one-straight-edge` (all contrast left at the outline lies on one straight line). | Yes |
 | `brief-flicker` | At least 60% of the frame changes at least five times in under one second, for example a triple stroke, or a charge flash and a double stroke. Not repeated for a burst that is already `strobing`. | Yes |
@@ -289,10 +289,18 @@ The hard stop needs at least 60% of the frame to change at one moment, within on
 may go opposite ways, so two halves flashing in turn count. A small arc that sweeps across the frame
 after a triple stroke does not become a fourth full-frame flash; it raises `partial-flicker` at most.
 A slow exposure change (one that takes more than about 1/6 s to move one step) before or after three
-strokes does not count as part of a fourth flash either; the strokes stay `brief-flicker`. A pull-down
-faster than that does count. A single flash and a double stroke raise nothing by themselves, but every
-change within the same second counts: a contact flash followed by a full-frame triple stroke is four
-flashes.
+strokes does not count as part of a fourth flash either; the strokes stay `brief-flicker`. A single flash
+and a double stroke raise nothing by themselves, but every change within the same second counts: a contact
+flash followed by a full-frame triple stroke is four flashes.
+
+Three flashes are six changes. The script does not wait for an eighth change to prove a fourth flash: it
+treats seven fast changes conservatively as a possible fourth flash, because waiting would miss steady
+flashing just above three per second. One case is exempt: an unmatched ramp, such as a sky that dims over
+120 or 200 ms before exactly three strokes. It is unmatched when nothing in that place changed during the
+second before it, and a ramp when it takes longer than one 24 Hz sample (about 0.04 s). The strokes then
+stay `brief-flicker`, which you can accept with a reason. A jump cut in place of the ramp still counts. So
+does the ramp if another fast change follows within a second of the third stroke, or a slow one after
+strokes that did not go a full step past the level the ramp came from: that is a fourth flash fading out.
 
 **Weapon visibility.** The script cannot tell whether a weapon is visible, so it asks you. Every visual
 record must answer `weaponAtContact`, whatever the measurements say. `subject-obscured` only marks a
@@ -312,9 +320,10 @@ notes must differ from each other in more than the ignored parts.
 
 Answer `weaponAtContact` from the enlarged pair on the sheet. Compare the two sides: is the weapon that
 `clean` shows on the left still there in `beauty` on the right? Set `visible` to `true` or `false`, name
-`where` in the crop you see it or miss it, and give `evidence`, which follows the same length rule. A
-missing or empty answer blocks. So does `visible: false`: record it with `"decision": "refine"` and
+`where` in the crop you see it or miss it (at least one letter or digit, in any language), and give
+`evidence`, which follows the same length rule. A missing or empty answer blocks. So does `visible: false`: record it with `"decision": "refine"` and
 fix the shot. `captureSha256` binds the answer to this capture, so a new capture needs a new answer.
+Records made before this version need `weaponAtContact` and a fresh measurement (rerun `review.py`).
 
 The script does not judge whether your observations are true. Unknown fields and refused notes are named in the output and under
 `visual.problems`. Inspect the idle reset and verify audible sync separately if the output has sound.

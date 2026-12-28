@@ -779,6 +779,7 @@ class DirectorTests(unittest.TestCase):
         hidden = {"visible": False, "where": "Lower right of the crop", "evidence": "Only flat smoke where the head should be."}
         for name, answer in (("missing", None), ("empty", {}), ("not an object", True), ("no evidence", {**SEEN, "evidence": " "}),
                              ("filler", {**SEEN, "evidence": "yes yes yes"}), ("no place", {**SEEN, "where": ""}),
+                             ("only dots for a place", {**SEEN, "where": "..."}), ("only symbols for a place", {**SEEN, "where": " \u2014 \u2192 "}),
                              ("text instead of true", {**SEEN, "visible": "true"}), ("number", {**SEEN, "visible": 1}),
                              ("typo", {**SEEN, "visble": True}), ("hidden", hidden)):
             with self.subTest(answer=name):
@@ -791,6 +792,9 @@ class DirectorTests(unittest.TestCase):
                     self.assert_exit(1, result)
                     self.assertIn("weaponAtContact", result.stdout)
                     self.assertEqual("blocked", load(report)["status"])
+        for place in ("3", "x 40, y 12", "g\u00f3c ph\u1ea3i", "\u53f3\u4e0b", "\u0e02\u0e27\u0e32"):
+            with self.subTest(place=place):
+                self.assertEqual("pass", visual_gate(load(report), {**valid, "weaponAtContact": {**SEEN, "where": place}})["status"])
         # A hidden weapon is an honest starting point for the correction loop, but never a pass.
         self.assert_exit(1, self.review(frames, save(visual, {**valid, "decision": "refine", "weaponAtContact": hidden}))[0])
         self.assertEqual("refine", load(report)["visual"]["status"])
@@ -943,6 +947,80 @@ class DirectorTests(unittest.TestCase):
                     value = pick(at)
                     return value if isinstance(value, tuple) else (value,) * 3
                 self.assertEqual({"brief-flicker"}, flash_codes(measured(look, fps=fps, size=(3, 3), keys=SHORT_KEYS)))
+
+    def test_luminance_is_compared_before_any_rounding(self):
+        def luminance(rgb):
+            linear = [v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4 for v in (c / 255 for c in rgb)]
+            return .2126 * linear[0] + .7152 * linear[1] + .0722 * linear[2]
+
+        grey = (60,) * 3
+        cases = {
+            "yellow and cyan": (((114, 108, 61), (71, 114, 114)), {"strobing"}),
+            "grey": (((107,) * 3,) * 2, {"strobing"}),
+            "yellow and cyan just below": (((114, 107, 64), (69, 114, 114)), set()),
+            "grey just below": (((106,) * 3,) * 2, set()),
+        }
+        for (name, (colours, expected)), fps, step in product(cases.items(), (24, 30, 60, 120), range(2)):
+            for colour in colours:
+                self.assertLess(max(colour) - 60, 55)  # only luminance can count these
+                self.assertEqual(bool(expected), luminance(colour) - luminance(grey) >= .1)
+            with self.subTest(name=name, fps=fps, phase=step):
+                def look(at, label, x, y, subject, clean):
+                    index = next((n for n, start in enumerate((.6, .755, .94, 1.11)) if 0 <= at - start < .065 - 1e-7), None)
+                    return grey if index is None else colours[index % 2]
+                self.assertEqual(expected, flash_codes(measured(look, fps=fps, phase=step / 2, size=(3, 3), keys=SHORT_KEYS)))
+
+    def test_one_ramp_before_three_strokes_is_not_a_fourth_flash(self):
+        skies = {"95 to 40": (95, 40, 221), "101 to 31": (101, 31, 212), "170 to 100": (170, 100, 241), "200 to 40": (200, 40, 205)}
+        strokes = (.6, .755, .94, 1.11)
+        for (name, (before, after, lit)), lead, fps, step, count in product(
+                skies.items(), (.12, .2, .4), (24, 30, 60, 120), range(8), (3, 4)):
+            if name != "95 to 40" and step % 4:
+                continue  # every phase for the reviewer's levels, two for the others
+
+            def look(at, label, x, y, subject, clean):
+                if any(0 <= at - s < .064 - 1e-7 for s in strokes[:count]):
+                    return (lit,) * 3
+                return (before - round((before - after) * min(1, max(0, 1 + (at - .55) / lead))),) * 3
+            with self.subTest(sky=name, lead=lead, fps=fps, phase=step, strokes=count):
+                expected = {"strobing"} if count == 4 else {"brief-flicker"}
+                self.assertEqual(expected, flash_codes(measured(look, fps=fps, phase=step / 8, size=(2, 2), keys=SHORT_KEYS)))
+
+    def test_a_ramp_that_belongs_to_a_fourth_flash_still_counts(self):
+        def fade(at, start, length):
+            return min(1, max(0, (at - start) / length))
+
+        def noise(at):  # a level or two of sampling noise is neither a turn nor a ramp
+            return int(at * 997) % 5 - 2
+
+        def flash(at, starts, inside, outside):
+            return inside if any(0 <= at - s < .064 - 1e-7 for s in starts) else outside
+
+        def glow(at, last):  # four pulses that swell for 0.1 s; the last one lingers
+            level = 0
+            for start, tail in ((.5, .1), (.75, .1), (1.0, .1), (1.25, last)):
+                level = max(level, fade(at, start, .1) - fade(at, start + .1, tail))
+            return round(30 + 180 * level)
+
+        strokes = (.6, .755, .94)
+        looks = {
+            "dim, strokes, slow recovery": (lambda at: flash(at, strokes, 221, round(95 - 55 * fade(at, .4, .15) + 55 * fade(at, 1.02, .5))), {"brief-flicker"}),
+            "noisy dim": (lambda at: noise(at) + flash(at, strokes, 221, round(95 - 60 * fade(at, .4, .15))), {"brief-flicker"}),
+            "jump cut": (lambda at: flash(at, strokes, 221, 95 if at < .5 - 1e-7 else 40), {"strobing"}),
+            "slow drift, then a jump cut": (lambda at: flash(at, strokes, 221, 95 - round(9 * at / .5) if at < .5 - 1e-7 else 30), {"strobing"}),
+            "noisy jump cut": (lambda at: noise(at) + flash(at, strokes, 221, 100 if at < .5 - 1e-7 else 35), {"strobing"}),
+            "four glows": (lambda at: glow(at, .1), {"strobing"}),
+            "four glows, the last one lingers": (lambda at: glow(at, .7), {"strobing"}),
+            "four dark strokes": (lambda at: flash(at, (*strokes, 1.11), 40, 200), {"strobing"}),
+            "dim, three strokes, a late fourth": (lambda at: flash(at, (*strokes, 1.6), 221, round(95 - 55 * fade(at, .45, .1))), {"strobing"}),
+            "sine at 3.01 Hz that starts part-way": (lambda at: round(120 + 90 * math.sin(2 * math.pi * (3.01 * at + .13))), {"strobing"}),
+            "long alternation after a dim": (lambda at: (round(95 - 55 * fade(at, .3, .15)) if at < .5 else 220 if (3.2 * (at - .5) + .01) % 1 < .5 else 40), {"strobing"}),
+        }
+        for (name, (pick, expected)), fps, step in product(looks.items(), (24, 30, 60, 120), range(4)):
+            with self.subTest(name=name, fps=fps, phase=step):
+                def look(at, label, x, y, subject, clean):
+                    return (pick(at),) * 3
+                self.assertEqual(expected, flash_codes(measured(look, fps=fps, phase=step / 4, size=(2, 2), keys=SHORT_KEYS)))
 
     def test_small_arcs_in_different_places_do_not_add_up_to_a_full_frame_flash(self):
         def storm(strokes):

@@ -19,7 +19,7 @@ from forge.vfx._io import number, protect_inputs, read_json, run, text, write_js
 from forge.vfx.plan import BEATS, TIERS, TIME_TOLERANCE, validate_plan
 
 MAX_SAMPLE_GAP = 1 / 24
-METRIC_VERSION = 4
+METRIC_VERSION = 5
 REVIEWABLE_FLAGS = frozenset(("subject-obscured", "weak-contact-contrast", "weak-motion",
                               "brief-flicker", "partial-flicker"))
 VISUAL_FIELDS = frozenset(("captureSha256", "reviewer", "decision", "beats", "weaponAtContact", "acceptedFlags"))
@@ -27,7 +27,7 @@ THRESHOLDS = {
     "whiteChannelMin": 250, "whiteFractionMax": 0.18,
     "blackLumaMax": 8, "blackFractionMin": 0.98,
     # A change is 55 of 255 levels in R, G or B, or 0.10 of relative luminance. A flash is two opposing
-    # changes, so seven changes in under a second is more than three flashes.
+    # changes, so seven changes in under a second may be more than three flashes and count as such.
     "flashDeltaMin": 55, "flashLuminanceMin": 0.10, "flashWindowSeconds": 1.0, "flashGridMax": 24,
     "strobeTransitionsMin": 7, "strobeAreaMin": 0.6, "partialFlickerAreaMin": 0.25,
     "briefTransitionsMin": 5, "briefFlickerAreaMin": 0.6, "slowChangeSeconds": 1 / 6,
@@ -95,19 +95,19 @@ def residue_fraction(actual, channels, clean, clean_channels, cutoff, count):
                for r, g, b, rr, gg, bb in zip(ar, ag, ab, cr, cg, cb)) / count
 
 
-def block_means(plane, width, spans_x, spans_y):
-    """Mean level of each grid block, row by row."""
+def block_means(plane, width, spans_x, spans_y, table=range(256)):
+    """Mean of each grid block, row by row, after looking every level up in the table."""
     means = []
     for top, bottom in spans_y:
         rows = [plane[y * width:(y + 1) * width] for y in range(top, bottom)]
         for left, right in spans_x:
-            total = sum(b"".join([row[left:right] for row in rows]))
+            total = sum(map(table.__getitem__, b"".join([row[left:right] for row in rows])))
             means.append(total / ((right - left) * (bottom - top)))
     return means
 
 
-# Linear light for each sRGB byte, so sums over a block give relative luminance.
-LINEAR = bytes(round(255 * (v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4))
+# Linear light, 0 to 1, for each sRGB byte. Not rounded: a change just over the limit must stay over it.
+LINEAR = tuple(v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
                for v in (level / 255 for level in range(256)))
 
 
@@ -118,6 +118,9 @@ class FlickerMeter:
     its last turning level, however many samples that takes, so ramps and frame rates do not matter.
     Tracks that move together, or go on moving the same way, are one change. The frame changes when
     enough blocks change at the same moment, whichever way each one goes.
+
+    A lead-in is a change with nothing before it for a second, such as a sky that dims before a strike.
+    If it is a ramp and not a jump, it does not turn the three flashes after it into four.
     """
     def __init__(self, width, height):
         t, grid = THRESHOLDS, THRESHOLDS["flashGridMax"]
@@ -126,21 +129,24 @@ class FlickerMeter:
         self.width, (self.spans_x, self.spans_y) = width, spans
         self.weights = [(right - left) * (bottom - top) / (width * height)
                         for top, bottom in self.spans_y for left, right in self.spans_x]
-        self.history = [deque(maxlen=t["strobeTransitionsMin"]) for _ in self.weights]  # [time, was it slow]
+        # Changes per block and for the frame: [time, was it slow, area, {block: its lead-in or None}].
+        # One more than the limit is kept, to see what follows a lead-in and three flashes.
+        self.history = [deque(maxlen=t["strobeTransitionsMin"] + 1) for _ in self.weights]
         self.signs = [{} for _ in self.weights]  # tracks in each block's latest change, and their direction
-        self.frame = deque(maxlen=t["strobeTransitionsMin"])  # [time, was it slow, area]
-        self.together, self.pool = set(), []  # blocks in the latest frame change; changes not yet in one
+        self.frame = deque(maxlen=t["strobeTransitionsMin"] + 1)
+        self.together, self.pool = {}, []  # blocks in the latest frame change; changes not yet in one
+        self.leads, self.ramps = [None for _ in self.weights], []  # latest lead-in per block; those still moving
         self.low = self.pixels = None
         self.live, self.peaks, self.episodes = {}, {}, []
 
     def levels(self, pixels, channels):
         planes = [pixels[c::channels] for c in range(3 if channels >= 3 else 1)]
         rgb = [block_means(plane, self.width, self.spans_x, self.spans_y) for plane in planes]
-        light = [block_means(plane.translate(LINEAR), self.width, self.spans_x, self.spans_y) for plane in planes]
+        light = [block_means(plane, self.width, self.spans_x, self.spans_y, LINEAR) for plane in planes]
         if len(planes) == 1:
             rgb, light = rgb * 3, light * 3
         # Scaled so that one step means the same on every track.
-        scale = THRESHOLDS["flashDeltaMin"] / (255 * THRESHOLDS["flashLuminanceMin"])
+        scale = THRESHOLDS["flashDeltaMin"] / THRESHOLDS["flashLuminanceMin"]
         luminance = [scale * (0.2126 * r + 0.7152 * g + 0.0722 * b) for r, g, b in zip(*light)]
         return [*luminance, *rgb[0], *rgb[1], *rgb[2]]
 
@@ -151,45 +157,70 @@ class FlickerMeter:
         if self.low is None:
             self.low, self.high, self.direction = levels[:], levels[:], [0] * len(levels)
             self.left_low, self.left_high = [at] * len(levels), [at] * len(levels)
+            self.last_low, self.last_high, self.before = [at] * len(levels), [at] * len(levels), levels
             return
         low, high, direction, fresh = self.low, self.high, self.direction, []
         for i, level in enumerate(levels):
             if direction[i] <= 0 and level - low[i] >= step:
-                sign, since = 1, self.left_low[i]
+                sign, since, turned, origin = 1, self.left_low[i], self.last_low[i], low[i]
             elif direction[i] >= 0 and high[i] - level >= step:
-                sign, since = -1, self.left_high[i]
+                sign, since, turned, origin = -1, self.left_high[i], self.last_high[i], high[i]
             else:
                 # A change starts at the last sample near the turning level; noise there is not a start.
+                # Apart from that, last_low and last_high keep when the level last turned within that margin.
                 low[i], high[i] = min(low[i], level), max(high[i], level)
                 if level <= low[i] + step / 5:
                     self.left_low[i] = at
+                    if level <= self.before[i]:
+                        self.last_low[i] = at
                 if level >= high[i] - step / 5:
                     self.left_high[i] = at
+                    if level >= self.before[i]:
+                        self.last_high[i] = at
                 continue
             direction[i] = sign
             low[i] = high[i] = level
-            self.left_low[i] = self.left_high[i] = at
-            self.change(at, since, *divmod(i, len(self.weights)), sign, fresh)
+            self.left_low[i] = self.left_high[i] = self.last_low[i] = self.last_high[i] = at
+            self.change(at, since, turned, origin, i, sign, fresh)
+        self.before = levels
+        for lead in self.ramps:
+            if (levels[lead["track"]] - lead["level"]) * lead["sign"] > step / 5:
+                lead.update(level=levels[lead["track"]], end=at)
+        self.ramps = [lead for lead in self.ramps if direction[lead["track"]] == lead["sign"]]
         if fresh:
             self.frame_change(at, fresh)
         n = THRESHOLDS["briefTransitionsMin"]
         since = at - THRESHOLDS["flashWindowSeconds"] + TIME_TOLERANCE
-        self.flag("strobing", at, min(row[2] for row in self.frame) if self.strobes(self.frame, since) else 0, "strobeAreaMin")
+        self.flag("strobing", at, self.strobes(self.frame, since, THRESHOLDS["strobeAreaMin"] - 1e-9), "strobeAreaMin")
         self.flag("partial-flicker", at, sum(
-            weight for weight, rows in zip(self.weights, self.history) if self.strobes(rows, since)), "partialFlickerAreaMin")
+            self.strobes(rows, since, weight) for weight, rows in zip(self.weights, self.history)), "partialFlickerAreaMin")
         self.flag("brief-flicker", at, sum(
             weight for weight, rows in zip(self.weights, self.history)
             if len(rows) >= n and rows[-n][0] > since), "briefFlickerAreaMin")
 
-    def change(self, at, since, track, block, sign, fresh):
-        rows, signs = self.history[block], self.signs[block]
+    def change(self, at, since, turned, origin, i, sign, fresh):
+        track, block = divmod(i, len(self.weights))
+        rows, signs, lead = self.history[block], self.signs[block], self.leads[block]
+        if lead and lead["sign"] == sign and (lead["origins"].get(track, origin) - origin) * sign >= THRESHOLDS["flashDeltaMin"]:
+            lead["passed"] = True  # a flash went well past the level the lead-in came from
         opposes = signs.get(track) == -sign or (track not in signs and sign not in signs.values())
         if rows and (since < rows[-1][0] or not opposes):
             signs.setdefault(track, sign)  # the same event, seen by one more track
+            if lead and lead is rows[-1][3][block] and lead["sign"] == sign:
+                lead["origins"].setdefault(track, origin)
+                lead["start"] = max(lead["start"], since)  # a jump on any track is a jump
             return
         self.signs[block] = {track: sign}
-        rows.append([at, self.slow(at - since)])
-        fresh.append((since, block))
+        first = not rows or at - rows[-1][0] >= THRESHOLDS["flashWindowSeconds"] - TIME_TOLERANCE
+        if first:
+            # The margin for noise hides up to a fifth of a step: give that time back, to the real turn at most.
+            slow = self.slow(at - max(turned, since - (at - since) / 4))
+            self.leads[block] = {"track": i, "sign": sign, "origins": {track: origin}, "slow": slow, "passed": False,
+                                 "start": since, "end": at, "level": self.current[i]}
+            self.ramps.append(self.leads[block])
+        lead = self.leads[block] if first else None
+        rows.append([at, self.slow(at - since), self.weights[block], {block: lead}])
+        fresh.append((since, block, lead))
 
     @staticmethod
     def slow(seconds):
@@ -198,27 +229,49 @@ class FlickerMeter:
     def frame_change(self, at, fresh):
         """Add a frame change if enough blocks were changing at one common moment."""
         near = MAX_SAMPLE_GAP - TIME_TOLERANCE  # one 24 Hz sample: the same event at any capture rate
-        for since, block in fresh:
+        for since, block, lead in fresh:
             if self.frame and block not in self.together and (
                     since < self.frame[-1][0] or at - self.frame[-1][0] <= near):
-                self.together.add(block)  # a late part of the previous frame change
+                self.together[block] = lead  # a late part of the previous frame change
                 self.frame[-1][2] += self.weights[block]
             else:
-                self.pool.append((min(since, at - near), at, block))
+                self.pool.append((min(since, at - near), at, block, lead))
         self.pool = [row for row in self.pool if row[1] > at - THRESHOLDS["flashWindowSeconds"]]
         earliest = min((row[0] for row in self.pool if row[1] == at), default=at)
         for moment in {row[0] for row in self.pool if row[0] >= earliest}:
-            blocks = {block for start, end, block in self.pool if start <= moment < end}
+            blocks = {block: lead for start, end, block, lead in self.pool if start <= moment < end}
             area = sum(self.weights[block] for block in blocks)
             if area >= THRESHOLDS["strobeAreaMin"] - 1e-9:
-                self.frame.append([at, self.slow(at - moment), area])
+                self.frame.append([at, self.slow(at - moment), area, blocks])
                 self.together, self.pool = blocks, []
                 return
 
-    @staticmethod
-    def strobes(rows, since):
-        """More than three flashes since then; a slow lead-in or recovery is not a part of them."""
-        return len(rows) == rows.maxlen and rows[0][0] > since and not rows[0][1] and not rows[-1][1]
+    def strobes(self, rows, since, minimum):
+        """The area that made more than three flashes since then, or 0.
+
+        Seven changes in under a second count as that, without waiting for an eighth. A slow lead-in or
+        recovery is not a part of them. Neither is a quicker ramp as lead-in before exactly three flashes.
+        If one more change follows within a second, there were four. Only a slow recovery may follow, and
+        only if the flashes went well past the level the ramp came from; otherwise it is a flash fading.
+        """
+        n = THRESHOLDS["strobeTransitionsMin"]
+        if len(rows) < n:
+            return 0
+
+        def area(run, after=None):
+            if run[0][1] or run[-1][1]:
+                return 0
+            counted = sum(self.weights[block] for block, lead in run[0][3].items() if not (lead and (lead["slow"] or (
+                lead["end"] - lead["start"] > MAX_SAMPLE_GAP + TIME_TOLERANCE and (after is None or after[1] and lead["passed"])))))
+            return min(counted, *(row[2] for row in run))
+
+        rows = list(rows)
+        found = area(rows[-n:]) if rows[-n][0] > since else 0
+        window = THRESHOLDS["flashWindowSeconds"] - TIME_TOLERANCE
+        if (len(rows) > n and rows[-1][0] > since and rows[-1][0] - rows[-2][0] < window
+                and rows[-2][0] - rows[0][0] < window and area(rows[:n]) < minimum):
+            found = max(found, area(rows[:n], rows[n]))
+        return found
 
     def flag(self, kind, at, area, minimum):
         self.peaks[kind] = max(self.peaks.get(kind, 0), area)
@@ -558,7 +611,7 @@ def contact_problems(answer, decision) -> list[str]:
         return ['weaponAtContact: look at the enlarged contact crop, then write '
                 '{"visible": true or false, "where": "...", "evidence": "..."}']
     problems = []
-    if not text(answer["where"]):
+    if not text(answer["where"]) or not any(char.isalnum() for char in answer["where"]):
         problems.append("weaponAtContact.where: say where in the crop the weapon is, or should be")
     if not meaningful_words(answer["evidence"]):
         problems.append("weaponAtContact.evidence: note is too short or only filler")
