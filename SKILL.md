@@ -2,7 +2,7 @@
 name: img2threejs
 description: Reconstruct an editable procedural Three.js model from one image with the single-image procedural entry. Also generate textured GLBs with Blender cleanup and host-model likeness review; Jev is optional.
 license: Apache-2.0
-version: 2.5.0
+version: 2.5.1
 ---
 
 # img2threejs — Editable procedural models and textured GLBs
@@ -307,6 +307,8 @@ Flags: `grimoire/scripts.md`. Never let a script *score* visuals — that is the
    only `position` (normals recomputed) and is refused on an authored/unwrapped `uvStrategy`.
    Offline LOD tiers:
    `forge/stage3_build/decimate.py <mesh.json> --ratio <r> --json`.
+   The [optional action runtime](docs/action-runtime.md) adds projected-size LOD for static meshes
+   and synchronized ring/SFX cues. It does not replace this offline budget or change Forge defaults.
 7. Render the current pass in a browser/preview, capture a screenshot at a review viewpoint.
 7a. **Off-axis and placement gates — a single review viewpoint is not evidence about the model.**
    Capture a turntable, not one frame, and run all three; each catches a defect class the older

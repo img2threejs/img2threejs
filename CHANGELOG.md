@@ -213,6 +213,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - These are internal foundation APIs. Automatic profile selection, plugin adapters, pass hooks,
   scene composition and live Jev qualification are not implied by these modules or their tests.
 
+## [2.5.1] — 2026-12-28
+
+### Added
+
+- Opt-in [Three.js action runtime](docs/action-runtime.md): count ordinary visible mesh triangle
+  submissions, cache one capped procedural LOD with hysteresis and exact near geometry, and
+  synchronize pooled socket-following rings with explicitly enabled Web Audio transients or
+  caller-owned buffers. Includes a runnable example and WebGL/OfflineAudioContext checks. No
+  changes to generated defaults, offline budgets, or Forge gates.
+- A copyable [weapon ultimate prompt](README.md#create-a-weapon-with-an-epic-ultimate) in the README.
+
+### Changed
+
+- Set the core version to `2.5.1` in the skill, README badge and new routing records.
+
 ## npm CLI 0.3.0 — Unreleased
 
 - The npm tarball now also ships the browser mesh exporters
@@ -829,6 +844,7 @@ and harness improvements to the underlying code generator.
 - Action-ready runtime hierarchy exposing pivots, sockets, and colliders.
 - Token-efficient, code-only output (diffable TypeScript + JSON spec, no binaries).
 
+[2.5.1]: https://github.com/img2threejs/img2threejs/compare/v2.5.0...v2.5.1
 [1.5.1]: https://github.com/img2threejs/img2threejs/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/img2threejs/img2threejs/compare/v1.4.3...v1.5.0
 [1.4.1]: https://github.com/hoainho/img2threejs/compare/v1.4.0...4e9fbecae0e63b370581737c89991d4dca84c287

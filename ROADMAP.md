@@ -1,10 +1,11 @@
 # img2threejs Roadmap
 
-**Current version · v2.5.0 — Editable procedural details**
+**Current version · v2.5.1 — Optional action runtime**
 
 Use a single reference photo to plan the visible parts of an object, build editable
 Three.js geometry and inspect the result from several angles. See the
-[v2.5 workflow](#v25--editable-procedural-details).
+[v2.5 workflow](#v25--editable-procedural-details). v2.5.1 adds an
+[optional action runtime](#v251--optional-action-runtime).
 
 [GitHub release v2.4](https://github.com/img2threejs/img2threejs/releases/tag/v2.4) shipped on 2026-12-14.
 It adds a [textured GLB workflow](docs/TEXTURED.md), host-model review with optional Jev,
@@ -14,11 +15,11 @@ runtime selection and browser mesh exports for geometry checks.
 
 ### Version labels
 
-The current core version is `2.5.0`. The [skill](SKILL.md), [README](README.md) badge and
-new routing records use this version. The latest published GitHub release is `v2.4`.
+The current core version is `2.5.1`. The [skill](SKILL.md), [README](README.md) badge and
+new routing records use this version. The latest GitHub release is `v2.5.1`.
 The npm installer is versioned separately at `0.2.0`.
 
-To try v2.5 before publication, [pin a full commit SHA](docs/INSTALL.md#install-a-pinned-release)
+To use source newer than that release, [pin a full commit SHA](docs/INSTALL.md#install-a-pinned-release)
 from the revision you want to use.
 
 Automatic release lookup requires a three-part tag (`vX.Y.Z`). The installer rejects
@@ -60,6 +61,8 @@ checks for both installation and routing.
 | v2.0 | The Plugin Update — plugin ecosystem & API | 2026-09-05 | Domain registry (`forge/_shared/domains/`), pull-based spec augmentation with raise-only quality floors, emission-target socket with provenance, per-plugin blocking gates, the img2 harness (`install/add/doctor/sync/capabilities`); CS2 extracted into `plugin-cs2`, `animated-character` served by `plugin-character`, the static `character` domain still built into the core. Pulled forward from the original Procedural World bundle |
 | v2.0.1 | Profile preflight and plugin guidance | 2026-11-05 | Pick a profile from what the image shows, list available profiles, never fall back to `generic` silently, and give the user the plugin install commands and wait. Documents the `img2` harness |
 | v2.4 (GitHub release) | Textured GLB build path | 2026-12-14 | Generator-made textured GLB (paid per generation), Blender processing, host-model review that needs explicit permission for the named model, Jev optional, clearer routing and runtime selection, browser mesh exporters for review |
+| v2.5.0 | Editable procedural details | 2026-12-16 | One-photo guide, shape helpers, editable lens and radio studies, multi-angle and close-up checks |
+| v2.5.1 | Optional action runtime | 2026-12-28 | Opt-in projected-size triangle budgets, an action clock with ring and sound adapters, a copyable weapon prompt in the README |
 
 ### v1.2 — Humanoid character generator
 
@@ -126,7 +129,8 @@ judgment is spent only where a script cannot decide.
 | v2.0 | The Plugin Update | Shipped | Domain registry · pull-based spec augmentation with raise-only floors · emission-target socket · per-plugin blocking gates · img2 harness · CS2 and animated-character extracted into installed plugins. The static `character` domain stays in the core |
 | v2.0.1 | Profile preflight and plugin guidance | Shipped | Profile chosen from the image · available profiles listed · no silent `generic` fallback · plugin install guidance · img2 harness documented |
 | v2.4 (GitHub release) | Textured GLB build path | Shipped | Generator-made textured GLB · Blender processing · host-model review with explicit permission · optional Jev · clearer routing and runtime selection · browser mesh exporters for review |
-| **v2.5.0** | Editable procedural details | **Current core** | One-photo guide · shape helpers · editable lens and radio studies · multi-angle and close-up checks |
+| v2.5.0 | Editable procedural details | Shipped | One-photo guide · shape helpers · editable lens and radio studies · multi-angle and close-up checks |
+| **v2.5.1** | Optional action runtime | **Current core** | Opt-in projected-size triangle budgets · action clock with ring and sound adapters · copyable weapon prompt |
 | Unscheduled | Character split | Finish the v2.0 split | Extract the in-repo `character` domain into `plugin-character`, so the base names no domain. CS2 and the full character workflow (anatomy + rig) then ship entirely from external plugins. |
 | Unscheduled | Environment Pipeline | Build scenes, not just objects | Buildings · rooms · streets · trees & vegetation · terrain-aware generation · multi-object reconstruction |
 | Unscheduled | Game Pipeline | Game-ready assets | Unity exporter · Unreal exporter · Blender bridge · FBX / OBJ / glTF improvements · LOD generation · collision mesh generation |
@@ -227,7 +231,7 @@ and [Version labels](#version-labels) for the installer requirements.
 
 ### v2.5 — Editable procedural details
 
-*Current core version · 2.5.0*
+*Released 2026-12-16 as `v2.5.0`.*
 
 The [one-photo guide](README.md#try-it-with-one-photo) starts with the visible features of
 the object. The [construction guide](grimoire/build/detail_construction.md) explains when
@@ -241,6 +245,19 @@ to use a hollow sleeve, a plate with cutouts or a ring of repeated details.
 
 These studies demonstrate the authoring process. They do not establish a general improvement
 in reconstruction accuracy from a single image.
+
+### v2.5.1 — Optional action runtime
+
+*Current core version · 2.5.1*
+
+The [action runtime](docs/action-runtime.md) is opt-in. It does not change reconstruction,
+generator defaults or the offline triangle budget.
+
+- **Triangle budget** — Swap a static mesh to lighter geometry supplied by the application when
+  its projected size is small. The original returns up close.
+- **Action cues** — One clock drives a ring that follows a socket and a sound that needs an
+  explicit unlock.
+- **Prompt** — The [README](README.md#create-a-weapon-with-an-epic-ultimate) has a copyable weapon prompt.
 
 ### Character split (planned)
 
@@ -273,8 +290,11 @@ placement and scale.
 
 The aim is a generated model you can drop into an existing production pipeline.
 The browser exporters in v2.4 provide review data. Planned production tools
-include Unity and Unreal exporters, a Blender bridge, FBX, OBJ and glTF improvements, LOD generation
-and collision meshes.
+include Unity and Unreal exporters, a Blender bridge, FBX, OBJ and glTF improvements, broader
+offline LOD generation and collision meshes. The v2.5.1
+[optional runtime](docs/action-runtime.md) already supports a capped procedural geometry swap
+by projected size for static meshes and a shared ring/SFX action clock. It does not generate
+general-purpose, skinned or deforming LOD tiers.
 
 ### Animation (future theme)
 
