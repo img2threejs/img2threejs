@@ -80,6 +80,13 @@ You give it one reference image of an object. It produces a `THREE.Group` factor
 
 It runs under Hermes, Claude Code, Codex, or OpenCode. It is agent-agnostic: wherever the docs say "agent vision" or "agent browser tool", it uses whatever the host provides — native image reading, a browser MCP, the project preview, or a user-supplied screenshot.
 
+### Optional Three.js action runtime
+
+Count normal mesh triangle submissions, switch a static procedural mesh to a lighter geometry at
+smaller projected sizes, and drive a socket-following ring and explicitly enabled sound from the
+same action cue. These [runtime modules and example](docs/action-runtime.md) are opt-in; the
+reconstruction pipeline and its offline triangle budget are unchanged.
+
 ### Subjects and detail accuracy
 
 - **Objects and characters.** Each subject is classified `object`, `character`, or `hybrid`. Objects follow the hard-surface pipeline; characters route through an anatomy-aware track (head-unit proportions, facial landmarks, pose) documented in `grimoire/character/reconstruction.md`.

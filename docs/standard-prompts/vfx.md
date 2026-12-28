@@ -2,9 +2,10 @@
 
 Use this once the rig and its clips exist and play. It is the effects pass, not a rigging pass.
 
-**Read this first: img2threejs has no particle subsystem.** There is no emitter type, no VFX gate,
-no effect registry. What the pipeline gives you is anchors, a destruction model, and — the part that
-matters most here — **a way to measure the clips instead of eyeballing them**:
+**There is no Forge particle subsystem, emitter registry, or VFX gate.** The optional
+[Three.js action runtime](../action-runtime.md) provides a shared action clock, bounded ring pool,
+and explicit-unlock Web Audio cues for applications that choose to import it. Forge provides
+anchors, a destruction model, and **a way to measure the clips instead of eyeballing them**:
 
     actionProfile.sockets[]   attachment / effect / grip / joint positions, in local coordinates
     destruction{}             breakable, fractureGroup, seamRefs, detachableFragments,
@@ -13,8 +14,9 @@ matters most here — **a way to measure the clips instead of eyeballing them**:
     userData.sculptRuntime    nodes, meshes, sockets, colliders, destructionGroups, height
     userData.tick             the per-frame hook
 
-Everything visual is code you write, in plain `three`. Say which parts are authored rather than
-measured — the same honesty rule the rest of the pipeline runs on, applied to effects.
+Author any effects beyond the optional ring adapter in plain `three`. Say which parts are authored
+rather than measured. Use one measured event time for a matching visual and nonmusical sound;
+keep playback locked until a user gesture and support mute, pause, seek, stop and disposal.
 
 ## The measuring machinery already exists — call it, don't rebuild it
 
@@ -89,8 +91,7 @@ you expect.
 
 ## For an object rather than a character
 
-An object has no clips to sweep, so there is no event table to measure and the whole scheduling
-argument does not apply. Anchor on the same sockets and destruction groups, drive from
-`userData.tick`, and break along the `seamRefs` and `detachableFragments` the spec already declares —
-`debrisMaterial` is authored there, so use it rather than inventing a second material that will
-drift from it.
+If an object has no clips to sweep, use its authored action timings instead of inventing measured
+events. Anchor on the same sockets and destruction groups, drive from `userData.tick` or the optional
+action clock, and break along the `seamRefs` and `detachableFragments` the spec already declares.
+Use its authored `debrisMaterial` rather than inventing a second material that will drift from it.

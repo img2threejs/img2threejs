@@ -273,8 +273,11 @@ placement and scale.
 
 The aim is a generated model you can drop into an existing production pipeline.
 The browser exporters in v2.4 provide review data. Planned production tools
-include Unity and Unreal exporters, a Blender bridge, FBX, OBJ and glTF improvements, LOD generation
-and collision meshes.
+include Unity and Unreal exporters, a Blender bridge, FBX, OBJ and glTF improvements, broader
+offline LOD generation and collision meshes. The unreleased
+[optional runtime](docs/action-runtime.md) already supports a capped procedural geometry swap
+by projected size for static meshes and a shared ring/SFX action clock. It does not generate
+general-purpose, skinned or deforming LOD tiers.
 
 ### Animation (future theme)
 

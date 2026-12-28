@@ -12,14 +12,18 @@
   },
   "scripts": {
     "test": "node --test bin/img2threejs.mjs-test.mjs",
-    "test:mesh-export": "node --test tests/mesh-export.test.mjs",
+    "test:mesh-export": "node --test tests/mesh-export.test.mjs && node --test tests/action-runtime.test.mjs tests/action-runtime-browser.mjs",
     "package:check": "npm pack --dry-run"
   },
   "files": [
     "bin/img2threejs.mjs",
     "runtime/scripts/export_mesh_geometry.mjs",
     "runtime/scripts/export_mesh_buffers.mjs",
-    "runtime/scripts/mesh_export.mjs"
+    "runtime/scripts/mesh_export.mjs",
+    "runtime/scripts/detail-budget.mjs",
+    "runtime/scripts/action-fx.mjs",
+    "docs/action-runtime.md",
+    "docs/examples/action-runtime.mjs"
   ],
   "devDependencies": {
     "playwright-core": "1.57.0",
