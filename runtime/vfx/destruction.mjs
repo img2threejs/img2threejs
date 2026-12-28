@@ -648,6 +648,6 @@ export function createDestruction(THREE, parent, { quality = 'desktop', seed = 1
       slots.length = 0;
     },
     stats() { return { drawCalls: active + calls, triangles: active*plateTriangles + pieces*rockTriangles + driftPuffs*2,
-      particles: pieces + driftPuffs, lights: 0 }; },
+      particles: pieces + driftPuffs, debris: pieces, lights: 0 }; },
   };
 }

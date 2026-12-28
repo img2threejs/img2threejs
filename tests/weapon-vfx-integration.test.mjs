@@ -100,6 +100,39 @@ test('keeps higher-priority layers when independently valid modules would exceed
   skill.dispose();
 });
 
+test('shared stats count flying stones, not smoke, and clear them at the end', async () => {
+  const { createWeaponSkill, QUALITY } = await load();
+  const scene = stage();
+  const skill = createWeaponSkill(THREE, { ...scene, quality: 'mobile' });
+  skill.seek(1.75, 0);
+  let stones = 0;
+  scene.parent.traverseVisible(node => { if (node.isInstancedMesh) stones += node.count; });
+  assert.ok(stones > 0);
+  assert.equal(skill.stats().debris, stones);
+  assert.ok(skill.stats().debris <= QUALITY.mobile.debris);
+  assert.ok(skill.stats().particles > stones);
+  skill.seek(skill.duration, 0);
+  assert.equal(skill.stats().debris, 0);
+  skill.dispose();
+});
+
+test('the void vortex tightens toward its socket before release', async () => {
+  const { createEnergy } = await load();
+  const parent = new THREE.Group(), anchor = new THREE.Group();
+  parent.add(anchor);
+  const fx = createEnergy(THREE, parent, { quality: 'mobile' });
+  const cues = [{ at: 0, anchor, vfx: { energy: { duration: 1, shape: 'vortex' } } }];
+  const radiusAt = t => {
+    fx.draw(cues, t);
+    const { position } = parent.children[1].children[0].geometry.attributes;
+    let max = 0;
+    for (let i = 0; i < position.count; i++) max = Math.max(max, Math.hypot(position.getX(i), position.getZ(i)));
+    return max;
+  };
+  assert.ok(radiusAt(.84) < .47 * radiusAt(.30));
+  fx.dispose();
+});
+
 test('the flagship preview lands the bright bolt at the exact held impact frame', async () => {
   const { createWeaponSkill } = await load();
   const skill = createWeaponSkill(THREE, { ...stage(), quality: 'mobile' });

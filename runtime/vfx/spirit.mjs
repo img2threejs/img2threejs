@@ -47,9 +47,9 @@ void main() {
   float feather = mix(0.29 * exp(-r2 * 2.7) + 0.71 * core, 1.28 * wisp, puff);
   float alpha = vStyle.x * feather * falloff;
   if (alpha < 0.001) discard;
-  vec3 halo = mix(vec3(0.66, 0.88, 1.0), tint, 0.74);
-  vec3 glow = mix(halo, vec3(2.3, 2.55, 2.8), core * vStyle.y);
-  vec3 smoke = mix(tint * vec3(0.36, 0.93, 1.25), vec3(0.63, 0.94, 1.22), 0.34 * vStyle.y * lobes);
+  vec3 halo = mix(vec3(.72,.82,.95), tint, .84);
+  vec3 glow = mix(halo, tint * 2.55 + vec3(.31), core * vStyle.y);
+  vec3 smoke = mix(tint * .64, tint * 1.34 + vec3(.17), .34 * vStyle.y * lobes);
   gl_FragColor = vec4(mix(glow, smoke, puff), alpha);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -92,8 +92,7 @@ const shellSurface = `
   float charge = rim * (0.49 + 2.2 * smoke) + hotCut * 0.84 + current * 1.05 + front * 0.92;
   diffuseColor.a *= rise * skin * (0.37 + 0.63 * field);
   outgoingLight = outgoingLight * (0.19 + field * 0.32) +
-    spiritTint * vec3(0.63, 1.18, 1.21) * (0.09 + charge * 1.87)
-    + vec3(0.12, 0.61, 0.83) * rim * skin;
+    spiritTint * (0.09 + charge * 1.97 + .68 * rim * skin);
   #include <opaque_fragment>`;
 
 const clamp = x => Math.max(0, Math.min(1, x));

@@ -80,6 +80,9 @@ Attach a weapon reference image to an agent with img2threejs installed and paste
 Create a detailed 3D warhammer from this reference. Give it a devastating thunder ultimate with branching lightning, a ground-shattering impact, flying debris, volumetric dust, and cinematic sound effects. Make it feel like a legendary AAA weapon. Keep it interactive and optimized for mobile.
 ```
 
+Use the [weapon VFX library and warhammer demo](docs/weapon-vfx.md) for the action, and the
+[weapon VFX director](docs/vfx-director.md) to plan the beats and review the captures.
+
 ---
 
 ## What it does
@@ -94,6 +97,12 @@ Count normal mesh triangle submissions, switch a static procedural mesh to a lig
 smaller projected sizes, and drive a socket-following ring and explicitly enabled sound from the
 same action cue. These [runtime modules and example](docs/action-runtime.md) are opt-in; the
 reconstruction pipeline and its offline triangle budget are unchanged.
+
+For a cinematic weapon action, the optional [weapon VFX director](docs/vfx-director.md) turns a
+sculpt spec and the runtime module catalogue into a five-beat plan with tier budgets, then checks
+local captures and requires separate visual evidence. Start with the
+[weapon ultimate prompt](docs/standard-prompts/weapon-ultimate.md). The director runs offline;
+it does not render the action, certify photosensitivity safety, or measure FPS.
 
 ### Subjects and detail accuracy
 

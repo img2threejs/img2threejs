@@ -13,7 +13,7 @@
 3. Author the five story beats and validate `vfx-plan.json` with the actual module META catalogue.
    Stage charge, grip-led commitment, one concentrated strike, staggered breakup and dust, then a
    readable recovery. Avoid borrowing a flash or a visual motif that is not suited to the model.
-4. Bind the named anchors and implemented modules to the [action runtime](../action-runtime.md).
+4. Bind the named anchors and modules to the [weapon VFX library](../weapon-vfx.md).
    Add transient, body and tail SFX with gesture unlock. Show the same authored action interactively
    on desktop and mobile, with cue sites, timing and the main silhouette intact. Do not call a
    dust approximation volumetric unless that implementation actually is.

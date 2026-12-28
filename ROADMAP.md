@@ -131,6 +131,7 @@ judgment is spent only where a script cannot decide.
 | v2.4 (GitHub release) | Textured GLB build path | Shipped | Generator-made textured GLB · Blender processing · host-model review with explicit permission · optional Jev · clearer routing and runtime selection · browser mesh exporters for review |
 | v2.5.0 | Editable procedural details | Shipped | One-photo guide · shape helpers · editable lens and radio studies · multi-angle and close-up checks |
 | **v2.5.1** | Optional action runtime | **Current core** | Opt-in projected-size triangle budgets · action clock with ring and sound adapters · copyable weapon prompt |
+| Unreleased | Weapon VFX library and director | Integrated for review | 12 effects, six presets and a touch-enabled procedural warhammer; offline socket, beat, budget and visual review workflow |
 | Unscheduled | Character split | Finish the v2.0 split | Extract the in-repo `character` domain into `plugin-character`, so the base names no domain. CS2 and the full character workflow (anatomy + rig) then ship entirely from external plugins. |
 | Unscheduled | Environment Pipeline | Build scenes, not just objects | Buildings · rooms · streets · trees & vegetation · terrain-aware generation · multi-object reconstruction |
 | Unscheduled | Game Pipeline | Game-ready assets | Unity exporter · Unreal exporter · Blender bridge · FBX / OBJ / glTF improvements · LOD generation · collision mesh generation |

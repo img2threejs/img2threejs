@@ -32,7 +32,7 @@ export const PRESETS = {
       } },
       { id: 'debris-dust', at: 1.65, anchor: 'ground', vfx: {
         particles: { duration: 1.05, count: 330, speed: 7.8, gravity: 19, spread: .58, size: .02, color: '#8abae8', dustColor: '#9a938d' },
-        smoke: { duration: 2.35, radius: 4.4, height: 1.45, density: .53, light: .66, color: '#797b84', lightColor: '#92b7dc', heading: 94 },
+        smoke: { duration: 2.35, radius: 4.4, height: 1.45, density: .44, light: .66, color: '#797b84', lightColor: '#92b7dc', heading: 94 },
       } },
       { id: 'crack-crawl', at: 2, anchor: 'ground', vfx: { lightning: {
         duration: .85, mode: 'crawl', reach: 3.3, width: .022, intensity: .62, color: '#659fea',
@@ -50,14 +50,17 @@ export const PRESETS = {
     duration: 4.86,
     cues: [
       { id: 'draw-in', at: .08, anchor: 'weapon', vfx: { energy: { duration: .58, radius: .61, intensity: .42, flow: 2.2, color: '#8940bd' } } },
-      { id: 'slash-1', at: .68, anchor: 'weapon', vfx: {
-        'weapon-trail': trail(.28, .36, .40, '#a76de3'), sound: sound('slash', .3, .49, 1.27),
+      { id: 'slash-1', at: .61, anchor: 'weapon', vfx: {
+        'weapon-trail': trail(.31, .36, .40, '#a76de3'), sound: sound('slash', .3, .49, 1.27),
       } },
-      { id: 'slash-2', at: 1.04, anchor: 'weapon', vfx: {
-        'weapon-trail': trail(.35, .49, .53, '#c88af2'), sound: sound('slash', .38, .63, 1.09),
+      { id: 'slash-2', at: .95, anchor: 'weapon', vfx: {
+        'weapon-trail': trail(.36, .49, .53, '#c88af2'), sound: sound('slash', .38, .63, 1.09),
       } },
-      { id: 'slash-3', at: 1.76, anchor: 'weapon', hitStop: .12, vfx: {
-        'weapon-trail': { ...trail(.68, 1.22, .95, '#e2a6ff'), history: .42, tear: .88, referenceSpeed: 9 },
+      { id: 'slash-3', at: 1.53, anchor: 'weapon', vfx: {
+        'weapon-trail': { ...trail(.73, 1.5, .98, '#df9bff', 'heavy'), history: .45, tear: .64, referenceSpeed: 5 },
+      } },
+      { id: 'finisher-contact', at: 1.76, anchor: 'weapon', hitStop: .12, vfx: {
+        energy: { duration: .24, radius: 1.44, intensity: 1.45, flow: 4.1, shape: 'hammer', color: '#cf7bff' },
         'camera-fx': { duration: .36, kick: .22, shake: 2.65, yaw: 139, fov: 2.3 }, sound: sound('heavy-impact', 1.03, 1.17, 1.12),
       } },
       { id: 'rupture', at: 1.85, anchor: 'ground', vfx: {
@@ -77,7 +80,7 @@ export const PRESETS = {
         duration: 1.11, mode: 'plume', radius: .84, height: 2.5, intensity: .73, turbulence: .67,
       }, sound: sound('roar-swell', .83, .51, 1.24) } },
       { id: 'take-flight', at: 1.36, anchor: 'spirit', vfx: {
-        spirit: { duration: 2.01, opacity: .93, release: .32, assembly: .16, spread: 1.58, color: '#ffc372' }, sound: sound('air-rip', .74, .83, .76),
+        spirit: { duration: 2.01, opacity: .95, release: .33, assembly: .13, spread: 1.22, color: '#ffad48' }, sound: sound('air-rip', .74, .83, .76),
       } },
       { id: 'wing-flare', at: 1.61, anchor: 'ground', vfx: { shockwave: { duration: 1.05, radius: 4.1, height: .7, dust: .38, intensity: .55, color: '#ffb168' } } },
       { id: 'ashfall', at: 2.17, anchor: 'ground', vfx: { smoke: { duration: 1.94, radius: 3, height: 2.8, density: .35, light: .35, color: '#8b665c', lightColor: '#ffac67', heading: 75 } } },
@@ -102,11 +105,12 @@ export const PRESETS = {
     duration: 5.05,
     cues: [
       { id: 'singularity', at: .06, anchor: 'ground', vfx: {
-        energy: { duration: 1.89, radius: 2.2, intensity: .79, flow: 4.4, color: '#7569dc' }, sound: sound('roar-swell', 1.61, .47, .55),
+        energy: { duration: 1.91, radius: 3.65, shape: 'vortex', intensity: 1.25, flow: 6, color: '#7954d9' }, sound: sound('roar-swell', 1.61, .47, .55),
       } },
       { id: 'draw-atmosphere', at: .52, anchor: 'ground', vfx: { atmosphere: { duration: 1.41, radius: 4.65, height: 2.1, mist: .51, haze: .75, drift: -1.22, flash: 0, color: '#4a326d' } } },
       { id: 'collapse', at: 1.96, anchor: 'ground', hitStop: .15, vfx: {
-        shockwave: { duration: .34, radius: 2.6, height: .49, dust: .27, intensity: .86, color: '#aa91ec' },
+        shockwave: { duration: .49, radius: 3.9, height: 1.04, dust: .37, intensity: 1.43, color: '#bb88fa' },
+        particles: { duration: .58, count: 135, speed: 5.3, spread: .24, gravity: 7.5, color: '#a26ef3', dustColor: '#553b68' },
         'camera-fx': { duration: .43, kick: .24, fov: -5.1, yaw: 165, lift: -.51, shake: 1.14 }, sound: sound('sub-bass', 1.16, 1.1, .71),
       } },
       { id: 'after-image', at: 2.43, anchor: 'ground', vfx: { energy: { duration: 1.13, radius: .42, intensity: .46, flow: .8, color: '#ac9aec' } } },

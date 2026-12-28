@@ -7,6 +7,7 @@ import { createActionClock } from '../runtime/scripts/action-fx.mjs';
 
 const ids = ['smoke', 'particles', 'atmosphere', 'destruction'];
 const zero = { drawCalls: 0, triangles: 0, particles: 0, lights: 0 };
+const zeroDebris = { ...zero, debris: 0 };
 const load = async id => {
   const mod = await import(`../runtime/vfx/${id}.mjs`);
   return [mod.META, mod[`create${id[0].toUpperCase()}${id.slice(1)}`]];
@@ -46,22 +47,23 @@ for (const id of ids) {
     assert.throws(() => readParams(meta, { unknown: 1 }), RangeError);
     const { duration } = readParams(meta);
     const { scene, anchor, effect, cues } = make(id, factory);
+    const depleted = id === 'destruction' ? zeroDebris : zero;
     effect.draw(cues, 0.24);
-    assert.deepEqual(effect.stats(), zero);
+    assert.deepEqual(effect.stats(), depleted);
     effect.draw(cues, 0.46);
     assert.ok(effect.stats().triangles > 0);
     effect.clear();
-    assert.deepEqual(effect.stats(), zero);
+    assert.deepEqual(effect.stats(), depleted);
     effect.draw(cues, 0.46);
     assert.ok(effect.stats().triangles > 0);
     effect.draw(cues, cues[0].at + duration);
-    assert.deepEqual(effect.stats(), zero);
+    assert.deepEqual(effect.stats(), depleted);
     effect.draw(cues, cues[0].at + duration + 0.1);
-    assert.deepEqual(effect.stats(), zero);
+    assert.deepEqual(effect.stats(), depleted);
     effect.dispose();
     effect.dispose();
     effect.draw(cues, 0.46);
-    assert.deepEqual(effect.stats(), zero);
+    assert.deepEqual(effect.stats(), depleted);
     assert.deepEqual(scene.children, [anchor]);
   });
 
@@ -177,9 +179,9 @@ test('destruction: cooled residue is opt-in, seekable, capped and removed by cle
   b.effect.draw(b.cues, 2);
   assert.equal(pose(b.scene), cooled);
   a.effect.clear();
-  assert.deepEqual(a.effect.stats(), zero);
+  assert.deepEqual(a.effect.stats(), zeroDebris);
   a.effect.draw(a.cues, .1);
-  assert.deepEqual(a.effect.stats(), zero);
+  assert.deepEqual(a.effect.stats(), zeroDebris);
   a.effect.draw(a.cues, 2);
   assert.equal(pose(a.scene), cooled);
   a.effect.dispose();

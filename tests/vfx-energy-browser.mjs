@@ -228,23 +228,28 @@ for (const [index, id] of ids.entries()) {
 
 test('renders the five authored phases, each mobile frame, and a stacked hammer impact', { timeout: 60_000 }, async t => {
   const desktop = await openStage(t, 660, 460), mobile = await openStage(t, 390, 460);
-  async function capture(page, id, quality, fraction, label) {
-    await page.evaluate(([id, quality, fraction]) => window.capture(id, quality, fraction), [id, quality, fraction]);
-    const canvas = page.locator('canvas');
-    assert.equal(await canvas.getAttribute('width'), quality === 'mobile' ? '390' : '660');
-    return canvas.screenshot(shots ? { path: join(shots, label+'.png') } : {});
+  async function capture(page, id, quality, fraction, label, seed) {
+    const { hash, width } = await page.evaluate(async ([id, quality, fraction, seed]) => {
+      await window.capture(id, quality, fraction, false, seed);
+      const canvas = document.querySelector('canvas');
+      const png = await new Promise(resolve => canvas.toBlob(resolve));
+      const digest = await crypto.subtle.digest('SHA-256', await png.arrayBuffer());
+      return { hash: Array.from(new Uint8Array(digest)).join(','), width: canvas.width };
+    }, [id, quality, fraction, seed]);
+    assert.equal(width, quality === 'mobile' ? 390 : 660);
+    if (shots) await page.locator('canvas').screenshot({ path: join(shots, label+'.png') });
+    return hash;
   }
   for (const id of ids) {
     const unique = new Set();
-    for (const [i, at] of sheetTimes[id].entries()) unique.add((await capture(desktop, id, 'desktop', at, id+'-'+i)).toString('base64'));
+    for (const [i, at] of sheetTimes[id].entries()) unique.add(await capture(desktop, id, 'desktop', at, id+'-'+i));
     assert.equal(unique.size, 5, `${id}: duplicate phase frames`);
     await capture(mobile, id, 'mobile', id === 'energy' ? 0.61 : sheetTimes[id][2], id+'-mobile');
   }
   for (const [page, quality] of [[desktop, 'desktop'], [mobile, 'mobile']]) {
     const unique = new Set();
     for (const [label, at] of layeredTimes) {
-      const image = await capture(page, 'layered', quality, at, `layered-${quality}-${label}`);
-      unique.add(image.toString('base64'));
+      unique.add(await capture(page, 'layered', quality, at, `layered-${quality}-${label}`));
     }
     assert.equal(unique.size, layeredTimes.length, `${quality}: duplicate layered frame`);
     if (shots) {
@@ -254,9 +259,7 @@ test('renders the five authored phases, each mobile frame, and a stacked hammer 
   }
   const bolts = new Set();
   for (const [i, seed] of [3, 17, 42, 159, 512, 982].entries()) {
-    await desktop.evaluate(([seed, at]) => window.capture('lightning', 'desktop', at, false, seed), [seed, i % 2 ? .3 : .235]);
-    const image = await desktop.locator('canvas').screenshot(shots ? { path: join(shots, `lightning-seed-${seed}.png`) } : {});
-    bolts.add(image.toString('base64'));
+    bolts.add(await capture(desktop, 'lightning', 'desktop', i % 2 ? .3 : .235, `lightning-seed-${seed}`, seed));
   }
   assert.equal(bolts.size, 6, 'different seeds must draw different bolts');
   await capture(desktop, 'layered', 'desktop', 0, 'layered-impact');

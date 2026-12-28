@@ -1,92 +1,113 @@
-# Optional weapon VFX composer
+# Optional weapon VFX library
 
-`createWeaponSkill` schedules a cinematic action using the [action runtime](action-runtime.md).
-It does not create a weapon mesh, infer blade anchors, or animate an unknown rig. Supply your own
-procedural weapon, a layer in the scene, and the effect factories needed for the selected preset.
-The composer imports no renderer, fetches no assets, and does not start an audio context.
+The library adds authored actions to an existing Three.js weapon. It does not create a model,
+choose mounts or animate an unknown rig. No assets are fetched, no renderer is imported, and no
+sound plays without an explicit unlock. Individual factory imports such as
+`img2threejs/runtime/vfx/lightning.mjs` load only that effect and the shared core. The all-in-one
+`index.mjs` exports the twelve factories, `META` by module ID, `CATALOGUE`, `QUALITY`, `PRESETS`,
+`WEAPON_VFX_MODULES` and `createWeaponSkill`.
+
+## Try the warhammer
+
+From a checkout, run `npm install --ignore-scripts --no-package-lock` and
+`python3 -m http.server --bind 127.0.0.1 8080`. Open
+[`http://127.0.0.1:8080/docs/examples/weapon-ultimate.html`](examples/weapon-ultimate.html).
+Drag to orbit, choose a preset, and use Play, Pause, Replay or the seek bar. Audio is off until
+**Enable sound**; **Mute** is independent of playback. Adaptive quality starts lower on narrower
+views. **Reduced motion** uses the device preference by default and suppresses camera rotation
+and zoom while keeping the authored weapon motion. The hammer, arena and bird are procedural.
+
+## Connect your weapon
 
 ```js
-import { createWeaponSkill } from 'img2threejs/runtime/vfx/weapon-skill.mjs';
+import { createWeaponSkill } from 'img2threejs/runtime/vfx/index.mjs';
 
 const skill = createWeaponSkill(THREE, {
   parent: effectLayer,
   weapon: hammer,
   anchors: {
-    ground: impactAnchor,          // fixed at the impact point, not a child of the hammer
-    engraving: hammerInlaySocket,  // optional; defaults to the weapon
-    spirit: apparitionSocket,      // optional; defaults to the weapon
-    samplePose: poseHammerAt,      // (actionSeconds, cues) -> apply the authored pose
-    sampleBlade: sampleHammerAt,   // (actionSeconds, baseOut, tipOut) -> world endpoints
+    ground: impactAnchor,          // world-static, not a child of the weapon
+    engraving: inlaySocket,        // optional, defaults to weapon
+    spirit: apparitionSource,     // optional, defaults to weapon
+    samplePose: poseAt,            // apply the authored pose at actionSeconds
+    sampleBlade: sampleSocketsAt, // (actionSeconds, baseOut, tipOut) writes world endpoints
   },
+  spiritModel: hiddenBird,         // optional borrowed mesh/group
   camera,
+  audio: { context: audioContext }, // optional borrowed Web Audio context
   preset: 'thunder-judgment',
   quality: 'adaptive',
   qualityHint: 'mobile',
   intensity: 1,
   seed: 17,
   effects: { contact: { lightning: { intensity: 0.8 } } },
-  modules,
 });
 
-// Use one host clock in seconds for commands and frames; frameSeconds is optional.
 playButton.onclick = () => skill.play(performance.now() / 1000);
-function frame(now, frameSeconds) {
-  skill.advance(now, frameSeconds);
+enableSoundButton.onclick = () => skill.unlockSound();
+muteButton.onclick = () => skill.setMuted(true);
+function frame(nowInSeconds, frameSeconds) {
+  skill.advance(nowInSeconds, frameSeconds);
   renderer.render(scene, camera);
 }
-// On teardown: skill.dispose();
+// When leaving the scene: skill.dispose();
 ```
 
-`modules` maps effect IDs to factories. Provide plain-data `META` alongside the factories as
-`modules.META[id]`, or attach it to a local wrapper as `factory.META`. The composer checks
-`META.id`, fills defaults, and rejects unknown parameters and invalid values before allocating
-adapters. `effects[id]` overrides an effect across the preset, `effects[cueId][id]` overrides
-one cue, and `false` omits an effect at that scope. A globally disabled effect stays disabled.
-Overrides apply first. The global `intensity` multiplier scales numeric `intensity` linearly and
-numeric `radius` by its square root, clamped to each parameter's META bounds. Duration, color and
-other controls are not scaled. Longer durations extend the action rather than clipping its last cue.
+Use the same monotonic host clock for transport commands and `advance`. `pause(now)` freezes the
+sampled pose and cuts voices; `seek(actionSeconds, now)` draws the exact pose without replaying
+sounds. `stop()` rewinds and clears; play after natural completion restarts. Hit-stop freezes the
+visual position without delaying the contact sound. `duration` is in action seconds;
+`hostTime(actionSeconds)` includes preceding holds and maps exact contact to the start of its hold.
+Clock dispatch is not a hardware audio-latency guarantee. The built-in sound module synthesizes
+original effects and respects the authored `duration`, `preset`, `gain` and `pitch`.
 
-`anchors.sampleBlade` is required when the trail is enabled. It must sample world-space endpoints
-at the requested time without disturbing the current render pose. `anchors.samplePose`, if present,
-is called before each visual sample and with the reset/end time on clear. Use the cue IDs to align
-a pose track to its beats (for example, `fall` to `contact`). Use `anchors.ground` for static
-impacts and `anchors.weapon` to replace the default weapon socket. Without a camera, `camera-fx`
-is omitted; the camera adapter must apply only its additive offset and remove it on clear or disposal.
-
-## Playback and performance
-
-- `play(now)` starts or resumes. Play after natural completion starts again at zero.
-- `pause(now)` freezes the sampled pose, cancels voices, and preserves any remaining contact hold.
-- `seek(actionSeconds, now)` samples directly without triggering prior sounds. A seek exactly to
-  contact selects the start of the hold. `stop()` clears and rewinds; `dispose()` releases the
-  adapters without disposing the borrowed weapon, effect layer, scene anchors or camera.
-- `advance(now, frameSeconds?)` returns the current action position. During a hit-stop, action
-  time is constant even though host time keeps moving. Sound cues dispatch on the frame crossing
-  their host-time boundary, with elapsed host time as the late offset. This is not a hardware
-  audio-latency guarantee. `duration` is in action seconds and excludes the extra hold time.
-- Fixed tiers are `mobile`, `desktop` and `cinematic`. Adaptive mode starts at `qualityHint`
-  (default `desktop`). Four slow samples of at least 25 ms drop one tier; each sample up to 19 ms
-  cancels two slow samples, with a dead band between. Progress resets on transport rebase or a tier
-  change. It never upgrades or uses user-agent detection. Adaptation changes visual pools only;
-  the action and sound do not restart. Callers may choose a lower fixed tier instead.
-- `stats()` returns `quality`, `state`, `position`, and total visible `drawCalls`, `triangles`,
-  `particles` and `lights` reported by the current adapters. These are effect counts, not FPS.
-
-Sound is opt-in: provide `audio` to the registered `sound` factory. That factory receives it as
-an option alongside the initial quality and seed, and returns the clock-style `trigger`, `cancel`
-and `dispose` methods. Wire any context resume or adapter unlock to an explicit user gesture.
-There is no sound allocation or playback without `audio`.
+The trail needs a deterministic `sampleBlade` whenever it is enabled: sample both real endpoints
+at the requested time without moving the current render pose. `samplePose` runs before FX and
+on clear. `anchors[cueId]` can override a cue's default mount. Without a camera, audio context,
+or spirit model, the corresponding optional adapter is omitted. The camera delta is additive;
+disposal leaves the borrowed models, anchors, camera and audio context intact. A supplied
+`depthTexture` can enable smoke's soft opaque-depth intersection; the caller must provide the
+opaque prepass matching the current camera and framebuffer viewport.
 
 ## Presets
 
-| Preset | Action rhythm |
+| Preset | Signature |
 |---|---|
-| `thunder-judgment` | Engraving charge and dust lift, converging bolts, falling trail, contact hold, 50 ms rock wave, 150 ms dust and grit, 500 ms crack crawl, 1.5 s spirit, 3 s settle (offsets from contact). |
-| `soul-reaper` | Two quick cuts, a longer gap, then a heavier third cut with a trail, camera kick, hold, and spirit reveal. |
-| `phoenix-rebirth` | Embers gather, the weapon kindles, the spirit rises, a wing flare spreads, and ash falls. |
-| `frost-shatter` | A long freeze builds into a brief fracture, shard burst and drifting cold mist. |
-| `void-collapse` | A sustained draw-in, an isolated collapse and hold, then a subdued afterimage. |
-| `solar-eruption` | An opening flare, staggered ejecta around the main eruption, then falling cinders. |
+| `thunder-judgment` | Charge and lifting dust at −1.5 s, convergence at −0.8 s, falling ribbon at −0.26 s; bolt, fissures and hold at contact; rock wave at +0.05 s, grit at +0.15 s, ground arcs at +0.5 s, apparition at +1.5 s, settling at +3 s. |
+| `soul-reaper` | Two quick purple cuts, a pause, then the broad final sweep with much heavier sound, rupture and a spirit. |
+| `phoenix-rebirth` | Low embers build into an orange rising bird, a wing pulse and ashfall. |
+| `frost-shatter` | A cold, low bank with a brittle icy break, fast shards and lingering ground mist. |
+| `void-collapse` | A rotating violet field contracts into a short collapse, a deep transient and a residual afterimage. |
+| `solar-eruption` | Small flare, first ejection, then a wide ground-level eruption and warm cinders. |
 
-The presets are plain data in `runtime/vfx/presets.mjs`; the injected modules determine how their
-beats look and sound. Composer tests use small adapters, not production VFX or a device benchmark.
+## Shared budgets
+
+| Tier | Particles | Effect lights | Flying debris | Post scale ceiling |
+|---|---:|---:|---:|---:|
+| `mobile` | 2,000 | 2 | 30 | 0.25 |
+| `desktop` | 15,000 | 4 | 150 | 0.50 |
+| `cinematic` | 50,000 | 8 | 500 | 1.00 |
+
+`stats()` reports current visual `drawCalls`, `triangles`, `particles`, `lights` and `debris`
+plus `quality`, `state` and `position`. Debris is a subset of particles. Before render the composer
+clears any layer that cannot fit after higher-priority layers; it does not multiply the budget by
+effect count. World lighting, weapon/arena topology and post passes are not in these counts. The
+example uses no post pass; the post scale ceiling is for hosts that add one. These are resource
+budgets, not FPS. Adaptive mode drops a tier after four samples ≥25 ms; each sample ≤19 ms cancels
+two slow samples. It stays in the current action and does not restart audio or upgrade quality.
+
+## Author a preset
+
+1. Copy a definition in [`runtime/vfx/presets.mjs`](../runtime/vfx/presets.mjs) under a new name.
+   Place charge, commitment, contact, consequence and recovery at separate action times. Attach
+   bounded `hitStop` to contact only where a hold serves the action. Give each cue a stable `id` and
+   named `anchor`; `ground` must be world-static. Keep the loudest cue distinct.
+2. Fill `vfx` with module IDs and only parameters in their `META.params`. `effects[moduleId]`
+   overrides a layer, and `effects[cueId][moduleId]` overrides one cue; either can be `false`.
+   Explicit inputs are validated first; strength, opacity, density, gain, mist, haze, camera
+   kick/shake and square-root radius then scale within META bounds. Long cues extend the action.
+   A custom registry can attach `META` to each factory or supply `modules.META[id]`.
+3. For a new weapon, follow the offline [director](vfx-director.md) from the checkout:
+   export the real catalogue, bind the planned sockets, record the exact beat times on desktop
+   and at 390 px, and verify seek/replay and shared budgets. Look at the saved frames and review
+   the mix rather than treating catalogue validation as a visual or audio verdict.

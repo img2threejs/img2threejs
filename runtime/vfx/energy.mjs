@@ -7,7 +7,7 @@ export const META = {
     radius: { type: 'number', min: 0.05, max: 20, default: 1.42 },
     intensity: { type: 'number', min: 0.1, max: 3, default: 1 },
     flow: { type: 'number', min: 0, max: 6, default: 1.25 },
-    shape: { type: 'enum', values: ['socket', 'hammer'], default: 'socket' },
+    shape: { type: 'enum', values: ['socket', 'hammer', 'vortex'], default: 'socket' },
     color: { type: 'color', default: '#8466ff' },
   },
 };
@@ -96,7 +96,11 @@ export function createEnergy(THREE, parent, { quality = 'desktop', seed = 1, max
     const build=smooth(.02,.65,t);
     const swept=smooth(.59,.71,t), release=smooth(.722,.90,t);
     const flash=Math.exp(-((t-.746)**2)/.00022);
-    const strength=p.intensity*(.28+.8*build+.75*flash)*smooth(0,.14,t)*(1-smooth(.81,1,t));
+    const vortex = p.shape === 'vortex';
+    const shrink = vortex ? 1 - .88*smooth(.30,.90,t) : 1;
+    const strength = p.intensity * smooth(0,.14,t) * (vortex
+      ? (.55 + 1.1*build) * (1-smooth(.91,1,t))
+      : (.28+.8*build+.75*flash) * (1-smooth(.81,1,t)));
     const random=createRandom(key);
     const a=slot.arcs.geometry.attributes;
     const time=t*p.flow;
@@ -110,7 +114,11 @@ export function createEnergy(THREE, parent, { quality = 'desktop', seed = 1, max
         const arch=Math.max(0,1-v*v), wav=(random()-.5)*.09*arch;
         const wobble=wav*(1-.76*swept)+(.12+.28*phase)*release;
         const q=samples[j];
-        if(shaft) {
+        if (vortex) {
+          const theta = angle - time + v*(.94 + length*1.86);
+          const r = (.17 + length*(1-.73*u)) * shrink + .37*wobble*shrink;
+          q.set(Math.cos(theta)*r, .09 + (.12 + offset*.19 + .36*u)*shrink, Math.sin(theta)*r);
+        } else if(shaft) {
           const theta=angle+2.42*v;
           const r=.153+.025*arch+wobble;
           q.set(Math.cos(theta)*r, .62+1.57*(phase*.77+u*.23)+release*.52, Math.sin(theta)*r);
@@ -148,9 +156,11 @@ export function createEnergy(THREE, parent, { quality = 'desktop', seed = 1, max
       const u=(phase+t*rate*(.65+.35*p.flow))%1;
       const power=strength*Math.sin(Math.PI*u)*(.35+.5*phase);
       if(power<.015) continue;
-      const radius=(.29+scale*(1-u)**1.7)*(1-.69*swept)+release*(.45+scale)*smooth(.73,.83,t);
-      const turn=a+.9*u+1.17*release;
-      position.setXYZ(live,Math.cos(turn)*radius,height*radius*.77+.2+release*.29,Math.sin(turn)*radius);
+      const radius = vortex ? (.16+.64*(1-u))*shrink
+        : (.29+scale*(1-u)**1.7)*(1-.69*swept)+release*(.45+scale)*smooth(.73,.83,t);
+      const turn = vortex ? a + 2.8*u - time : a+.9*u+1.17*release;
+      const y = vortex ? .18 + (height*.11+.16)*shrink : height*radius*.77+.2+release*.29;
+      position.setXYZ(live,Math.cos(turn)*radius,y,Math.sin(turn)*radius);
       glow.setX(live++,Math.min(1,power));
     }
     if(live<g.drawRange.count) {
