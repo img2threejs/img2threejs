@@ -11,7 +11,7 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from forge.vfx._io import parse_json, protect_inputs, read_json, require, run, text, write_json
 from forge.vfx.plan import BEATS, TIERS
-from forge.vfx.review import accepted_reasons
+from forge.vfx.review import measurement_sha, reason_for, reason_problems, split_report
 
 
 def receipt(path: Path) -> dict:
@@ -29,10 +29,15 @@ def receipt(path: Path) -> dict:
     require(isinstance(flags, list) and all(isinstance(flag, dict) and text(flag.get("code")) for flag in flags),
             "iteration: report must list measured flags")
     if report["status"] == "pass":
-        accepted = accepted_reasons(flags, report.get("acceptedFlags", {}))
-        require(visual["status"] == "pass" and accepted is not None
-                and accepted == visual.get("acceptedFlags", {}) and all(flag["code"] in accepted for flag in flags),
+        accepted = report.get("acceptedFlags", {})
+        require(visual["status"] == "pass" and not reason_problems(flags, accepted)
+                and accepted == visual.get("acceptedFlags", {})
+                and all(reason_for(flag, accepted) is not None for flag in flags),
                 "iteration: passing status conflicts with the visual record or unaccepted measured flags")
+    measured, checksum = split_report(report)
+    require(text(report.get("contactSheet")), "iteration: report names no contact sheet")
+    require(checksum == measurement_sha(measured, Path(report["contactSheet"]).read_bytes()),
+            "iteration: the report or its contact sheet differs from the original measurement; rerun review.py")
     beats = report.get("beats")
     require(isinstance(beats, dict) and set(beats) == set(BEATS)
             and all(isinstance(row, dict) and text(row.get("frame")) and "at" in row for row in beats.values()),
@@ -76,12 +81,14 @@ def append_round(args) -> dict:
     best_path = Path(before["report"])
     after_path = args.after.resolve()
     known = {entry["report"] for entry in history}
-    require(str(after_path) not in known and not after_path.samefile(best_path),
+    require(str(after_path) not in known
+            and not any(Path(path).exists() and after_path.samefile(path) for path in known),
             "iteration: each round needs a new report path; do not overwrite earlier evidence")
     require(receipt(best_path) == before, "iteration: retained best report changed since it was recorded")
     after = receipt(after_path)
     require(before["quality"] == after["quality"], "iteration: compare frames at the same quality tier")
-    require(before["captureSha256"] != after["captureSha256"], "iteration: before and after must be different captures")
+    require(after["captureSha256"] not in {before["captureSha256"], *(entry.get("captureSha256") for entry in history)},
+            "iteration: this capture was already recorded; each round needs a new one")
     require(not (args.choice == "keep" and before["status"] == "pass" and after["status"] != "pass"),
             "iteration: cannot replace a passing best round with a blocked candidate")
     require(not (args.choice == "revert" and before["status"] != "pass" and after["status"] == "pass"),
