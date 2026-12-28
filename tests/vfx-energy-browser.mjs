@@ -1,0 +1,207 @@
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { mkdir, readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
+import { after, before, test } from 'node:test';
+import { pathToFileURL } from 'node:url';
+
+const shots = process.env.IMG2_VFX_ENERGY_EVIDENCE;
+const ids = ['lightning', 'energy', 'fire', 'shockwave'];
+const sheetTimes = {
+  lightning: [0.12, 0.245, 0.43, 0.82, 1], energy: [0.26, 0.72, 0.81, 0.93, 1],
+  fire: [0.05, 0.18, 0.40, 0.82, 1], shockwave: [0.023, 0.09, 0.25, 0.63, 1],
+};
+const samples = [0.245, 0.50, 0.30, 0.20];
+const build = dirname(createRequire(import.meta.url).resolve('three'));
+const routes = new Map([
+  ...['three.module.js', 'three.core.js'].map(name => [`/three/${name}`, join(build, name)]),
+  ...['runtime/scripts/action-fx.mjs', ...['core', ...ids].map(id => `runtime/vfx/${id}.mjs`)]
+    .map(path => [`/${path}`, new URL(`../${path}`, import.meta.url)]),
+]);
+const html = `<!doctype html><html lang="en"><meta charset="utf-8"><title>VFX stage</title>
+<style>html{background:#11181f}body{margin:0}canvas{display:block}</style>
+<script type="module">
+import * as T from '/three/three.module.js';
+import { createActionClock } from '/runtime/scripts/action-fx.mjs';
+const scene = new T.Scene();
+const fxLayer = new T.Group(); scene.add(fxLayer);
+const camera = new T.PerspectiveCamera(42, innerWidth/innerHeight, 0.1, 100);
+const renderer = new T.WebGLRenderer({ antialias:true, preserveDrawingBuffer:true });
+renderer.setSize(innerWidth, innerHeight); document.body.append(renderer.domElement);
+scene.background = new T.Color('#172531');
+scene.fog = new T.FogExp2('#172531', 0.065);
+scene.add(new T.HemisphereLight('#c9e1ff', '#271e20', 1.3));
+const lamp = new T.DirectionalLight('#ffe4b8', 2.8); lamp.position.set(4, 8, 6); scene.add(lamp);
+const rim = new T.DirectionalLight('#74cfff', 2); rim.position.set(3, 2, -5); scene.add(rim);
+const material = (color, metalness = 0.5, roughness = 0.38) => new T.MeshStandardMaterial({color,metalness,roughness});
+const stone = material('#253340', 0.17, 0.88), edge = material('#627480'), steel = material('#2c4555', 0.79);
+const brass = material('#9c6f3e', 0.72), wrap = material('#25191f', 0.1), inlay = material('#225366', 0.36);
+const ground = new T.Mesh(new T.PlaneGeometry(220, 220), stone); ground.rotation.x = -Math.PI/2; ground.position.y=-0.025; scene.add(ground);
+const grid = new T.GridHelper(60, 60, '#385664', '#354751'); grid.position.y = -0.018; scene.add(grid);
+const anchor = new T.Object3D(), charge = new T.Object3D(); scene.add(anchor,charge); charge.position.set(0,1.4,0);
+const hammer = new T.Group(); scene.add(hammer);
+function block(x,y,z,sx,sy,sz,mat) {
+  const mesh = new T.Mesh(new T.BoxGeometry(sx,sy,sz),mat);
+  mesh.position.set(x,y,z); hammer.add(mesh); return mesh;
+}
+function cylinder(y,top,bottom,h,mat) {
+  const mesh = new T.Mesh(new T.CylinderGeometry(top,bottom,h,10),mat);
+  mesh.position.y=y; hammer.add(mesh);
+}
+block(0,0.48,0,1.9,0.85,0.8,steel);
+for(const s of [-1,1]) {
+  block(s*0.79,0.48,0,0.28,0.92,0.89,edge);
+  block(s*1.0,0.48,0,0.16,0.74,0.77,brass);
+  for(const z of [-0.413,0.413]) {
+    block(s*0.60,0.49,z,0.065,0.62,0.035,brass);
+    block(0,0.49,z,0.36,0.36,0.045,inlay).rotation.z=Math.PI/4;
+  }
+}
+block(0,0.94,0,0.56,0.21,0.52,brass);
+cylinder(1.89,0.097,0.145,1.7,steel); cylinder(2.34,0.142,0.143,0.69,wrap);
+for(let i=0;i<7;i++) cylinder(2.03+i*0.10,0.146,0.146,0.023,brass);
+cylinder(2.77,0.145,0.14,0.17,steel); cylinder(2.88,0.10,0.157,0.099,brass);
+hammer.rotation.z = -0.27; hammer.rotation.y = -0.35; hammer.position.set(-0.08,0.17,0);
+
+function setCamera(id) {
+  const narrow = innerWidth < 500;
+  const framing = id === 'energy' ? [5,3.3,7,1.35] : id === 'fire' ? [5,3.3,7,1.4] :
+    id === 'shockwave' ? [6.5,6.1,8.3,0.7] : id==='layered' ? [5.2,4.3,7.25,2.05] : [6.6,4.6,9.5,1.95];
+  const [x,y,z,aim] = framing;
+  camera.position.set(x,y,z).multiplyScalar(narrow ? 1.13 : 1);
+  camera.lookAt(0,aim,0); camera.updateMatrixWorld();
+}
+const render = () => renderer.render(scene,camera);
+const image = () => renderer.domElement.toDataURL();
+const usage = () => ({ geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures,
+  programs: renderer.info.programs.length });
+const make = async (id, quality, seed, at = 0, options = {}, target = anchor) => {
+  const module = await import('/runtime/vfx/'+id+'.mjs');
+  const fx = module['create'+id[0].toUpperCase()+id.slice(1)](T,fxLayer,{quality,seed});
+  const duration = options.duration ?? module.META.params.duration.default;
+  return {fx, cue:{at,anchor:target,vfx:{[id]:options}},duration};
+};
+window.check = async (id,quality,moment) => {
+  setCamera(id);
+  if (id==='lightning') {
+    // The application's StandardMaterials cache one program per light count.
+    // Warm that caller-owned variant before measuring the adapter's allocations.
+    const warmup = new T.PointLight(0xffffff,1,1);
+    scene.add(warmup); render(); scene.remove(warmup); warmup.dispose();
+  }
+  render(); const baseline=image(), original=usage();
+  const base = {...renderer.info.render};
+  const a=await make(id,quality,159); render();
+  const time=moment*a.duration;
+  const clock=createActionClock({duration:a.duration+1,cues:[a.cue]},{visual:a.fx});
+  clock.seek(time,0); render(); const direct=image(), stats=a.fx.stats(), used=usage();
+  const calls=renderer.info.render.calls-base.calls, tris=renderer.info.render.triangles-base.triangles;
+  clock.stop(); render(); const clear=image(), clearing=usage();
+  clock.play(0);
+  for(let i=1;i<16;i++) clock.advance(time*i/16); clock.advance(time);
+  render(); const stepped=image();
+  clock.seek(a.duration,1); render(); const end=image();
+  clock.dispose(); clock.dispose(); render(); const disposed=usage();
+  const b=await make(id,quality,159); b.fx.draw([b.cue],time); render(); const equal=image(); b.fx.dispose();
+  const c=await make(id,quality,982); c.fx.draw([c.cue],time); render(); const unequal=image(); c.fx.dispose();
+  return {visible:direct!==baseline, stepped:direct===stepped, equal:direct===equal,
+    different:direct!==unequal, end:end===baseline, clear:clear===baseline,
+    original, used, clearing, disposed, calls, tris, stats};
+};
+let captured = [];
+window.capture = async (id,quality,fraction) => {
+  setCamera(id);
+  for(const entry of captured) entry.fx.dispose();
+  if(id==='layered') {
+    captured=await Promise.all([
+      make('lightning',quality,159,1.015,{duration:1.1,height:5.4,width:0.061}),
+      make('energy',quality,418,0.27,{duration:1.29,radius:1.20,color:'#59b7ff'},charge),
+      make('fire',quality,722,0.93,{height:2.95,radius:1.20,intensity:1.10}),
+      make('shockwave',quality,880,1.10,{radius:5.7,color:'#87bfff',dust:0.89}),
+    ]);
+  } else {
+    const target=id==='energy'?charge:anchor;
+    captured=[await make(id,quality,159,0,{},target)];
+  }
+  const time=id==='layered'?1.29:fraction*captured[0].duration;
+  for(const entry of captured) entry.fx.draw([entry.cue],time);
+  render();
+};
+</script></html>`;
+let server, url, browser;
+
+before(async () => {
+  server = createServer(async (req, res) => {
+    if (req.url === '/') return res.writeHead(200, { 'Content-Type': 'text/html' }).end(html);
+    const path = routes.get(req.url);
+    if (!path) return res.writeHead(404).end();
+    try {
+      const source = await readFile(path);
+      res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(source);
+    }
+    catch { res.writeHead(404).end(); }
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  url = `http://127.0.0.1:${server.address().port}`;
+  const args = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
+  const cloak = process.env.IMG2_ACTION_CLOAK_MODULE;
+  if (cloak) {
+    const { launch } = await import(pathToFileURL(cloak));
+    browser = await launch({ args, stealthArgs: false });
+  } else {
+    const { chromium } = await import('playwright-core');
+    browser = await chromium.launch({ args });
+  }
+  if (shots) await mkdir(shots, { recursive: true });
+});
+
+after(async () => {
+  await browser?.close();
+  if (server) await new Promise(resolve => server.close(resolve));
+});
+
+async function openStage(t, width, height) {
+  const page = await browser.newPage({ viewport: { width, height } });
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error' && message.text().includes('THREE.')) errors.push(message.text()); });
+  t.after(async () => { await page.close(); assert.deepEqual(errors, []); });
+  await page.goto(url);
+  await page.waitForFunction(() => typeof window.check === 'function');
+  return page;
+}
+
+for (const [index, id] of ids.entries()) {
+  test(`${id}: rendered pixels, renderer budget counts and GPU teardown`, { timeout: 30_000 }, async t => {
+    for (const quality of ['mobile', 'desktop', 'cinematic']) {
+      const page = await openStage(t, quality === 'mobile' ? 390 : 540, 390);
+      const result = await page.evaluate(([id, quality, time]) => window.check(id, quality, time), [id, quality, samples[index]]);
+      for (const key of ['visible', 'stepped', 'equal', 'different', 'end', 'clear']) assert.equal(result[key], true, `${quality}: ${key}`);
+      assert.ok(result.used.geometries > result.original.geometries, 'GPU geometry was not exercised');
+      assert.ok(result.used.programs > result.original.programs, 'effect shader was not exercised');
+      assert.deepEqual(result.disposed, result.original);
+      assert.deepEqual(result.clearing, result.used, 'clear retains reusable allocations');
+      assert.equal(result.calls, result.stats.drawCalls);
+      assert.equal(result.tris, result.stats.triangles);
+      await page.close();
+    }
+  });
+}
+
+test('renders the five authored phases, each mobile frame, and a stacked hammer impact', { timeout: 60_000 }, async t => {
+  const desktop = await openStage(t, 660, 460), mobile = await openStage(t, 390, 460);
+  async function capture(page, id, quality, fraction, label) {
+    await page.evaluate(([id, quality, fraction]) => window.capture(id, quality, fraction), [id, quality, fraction]);
+    const canvas = page.locator('canvas');
+    assert.equal(await canvas.getAttribute('width'), quality === 'mobile' ? '390' : '660');
+    return canvas.screenshot(shots ? { path: join(shots, label+'.png') } : {});
+  }
+  for (const id of ids) {
+    const unique = new Set();
+    for (const [i, at] of sheetTimes[id].entries()) unique.add((await capture(desktop, id, 'desktop', at, id+'-'+i)).toString('base64'));
+    assert.equal(unique.size, 5, `${id}: duplicate phase frames`);
+    await capture(mobile, id, 'mobile', id === 'energy' ? 0.61 : sheetTimes[id][2], id+'-mobile');
+  }
+  await capture(desktop, 'layered', 'desktop', 0, 'layered-impact');
+});
