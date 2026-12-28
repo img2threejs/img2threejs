@@ -17,6 +17,7 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const smooth = x => x * x * (3 - 2 * x);
 const mix = (a, b, x) => a + (b - a) * x;
 const REST = [.24, 2.83, .04, .62, -.27, .06];
+const HOME_DISTANCE = 9.65;
 // [time, head X/Y/Z, roll, yaw, pitch]. Head-space tracks keep the strike point authored.
 const SOUL = [
   [0, ...REST], [.68, -.43, 2.83, -.22, -.62, -.53, .05],
@@ -46,7 +47,7 @@ function trackFor(preset) {
     [hit + .23, -.16, 1.59, -.22, 1.82, .26, -.39], [3.83, ...REST]];
   const thunder = preset === 'thunder-judgment', frost = preset === 'frost-shatter';
   const charge = thunder ? 1.24 : hit - (frost ? .15 : .22);
-  const windup = frost ? [.27, 3.64, -.12, .58, -.55, .2] : [.67, 3.91, -.28, 1.01, -.42, -.18];
+  const windup = frost ? [.27, 3.50, -.12, .58, -.55, .2] : [.67, 3.53, -.28, 1.01, -.42, -.18];
   return [[0, ...REST], [charge * .61, -.02, 3.16, -.18, .22, -.54, .17], [charge, ...windup],
     [hit - .045, -.28, 1.23, .02, 2.18, -.11, .02], [hit, -.49, 1.02, .08, 2.42, -.18, -.03],
     [hit + .115, -.48, 1.10, .08, 2.35, -.20, -.03], [hit + .46, -.41, 1.03, .08, 2.4, -.22, -.04],
@@ -318,7 +319,7 @@ export function mountWeaponUltimate(T, host, { autoFrame = true, initialQuality 
   scene.add(spirit, singularity);
   const tempPosition = new T.Vector3(), tempRotation = new T.Euler(), tempMatrix = new T.Quaternion();
   const az0 = .32, el0 = .24;
-  let azimuth = az0, elevation = el0, distance = 9.05, preset = '', keys, skill, audioContext, muted = false, raf;
+  let azimuth = az0, elevation = el0, distance = HOME_DISTANCE, preset = '', keys, skill, audioContext, muted = false, raf;
   let disposed = false, needsDraw = true, audioReady = false, width = 0, height = 0, last = 0, drag;
   const now = () => performance.now() * .001;
   function pose(t) {
@@ -331,7 +332,7 @@ export function mountWeaponUltimate(T, host, { autoFrame = true, initialQuality 
     bird.rotation.set(.12 - phase * .31, -.15 + phase * .51, -.08 + phase * .22);
     const narrow = width < 580;
     const r = distance * (narrow ? 1.09 : 1);
-    const y = narrow ? 2.11 : 1.91;
+    const y = narrow ? 2.21 : 2.28;
     camera.position.set(Math.sin(azimuth) * Math.cos(elevation) * r,
       y + Math.sin(elevation) * r, Math.cos(azimuth) * Math.cos(elevation) * r);
     camera.lookAt(.03, y, -.06);
@@ -438,7 +439,7 @@ export function mountWeaponUltimate(T, host, { autoFrame = true, initialQuality 
     muted = !muted; skill.setMuted(muted);
     mute.textContent = muted ? 'Unmute' : 'Mute'; mute.setAttribute('aria-pressed', String(muted));
   });
-  listen(deck.querySelector('.ultimate-reset'), 'click', () => { azimuth = az0; elevation = el0; distance = 9.05; refresh(); });
+  listen(deck.querySelector('.ultimate-reset'), 'click', () => { azimuth = az0; elevation = el0; distance = HOME_DISTANCE; refresh(); });
   const canvas = renderer.domElement;
   listen(canvas, 'pointerdown', event => {
     if (!event.isPrimary || event.button !== 0) return;

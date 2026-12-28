@@ -41,7 +41,7 @@ test('the 390px touch deck can play, pause, seek and replay every preset, unlock
   const response = await page.goto(`http://127.0.0.1:${server.address().port}${entry}`);
   assert.equal(response.status(), 200);
   const quality = page.getByLabel('Quality'), seek = page.getByLabel('Seek');
-  const play = page.getByRole('button', { name: 'Play', exact: true }), pause = page.getByRole('button', { name: 'Pause', exact: true });
+  const play = page.getByRole('button', { name: 'Play', exact: true });
   await play.waitFor({ timeout: 5000 });
   assert.equal(await quality.inputValue(), 'adaptive');
   assert.equal(await page.getByLabel('Reduced motion').isChecked(), true);
@@ -60,17 +60,29 @@ test('the 390px touch deck can play, pause, seek and replay every preset, unlock
   for (const [name, duration] of presets) {
     await page.getByRole('button', { name, exact: true }).tap({ force: true });
     assert.equal(Number(await seek.getAttribute('max')), duration, `${name} must select its actual timeline`);
-    await play.tap({ force: true });
-    await pause.tap({ force: true });
+    // Keep the transport transitions in one browser task: a busy software renderer
+    // can otherwise finish a short action while the driver is issuing the next tap.
+    const transport = await page.evaluate(() => {
+      const [playButton, pauseButton] = document.querySelectorAll('.ultimate-buttons button');
+      const d = window.weaponUltimate;
+      playButton.click();
+      const playing = d.stats().state;
+      pauseButton.click();
+      return { playing, paused: d.stats().state };
+    });
+    assert.deepEqual(transport, { playing: 'playing', paused: 'paused' });
     const saved = await seek.inputValue();
     assert.equal(await page.evaluate(() => window.weaponUltimate.stats().state), 'paused');
     assert.equal(await seek.inputValue(), saved);
     await seek.focus();
     await seek.press('End');
     assert.equal(await seek.inputValue(), await seek.getAttribute('max'));
-    await page.getByRole('button', { name: 'Replay', exact: true }).tap({ force: true });
-    assert.equal(await page.evaluate(() => window.weaponUltimate.stats().state), 'playing');
-    assert.ok(Number(await seek.inputValue()) < 1);
+    const restarted = await page.evaluate(() => {
+      document.querySelector('.ultimate-buttons button:last-child').click();
+      const { state, position } = window.weaponUltimate.stats();
+      return { state, position };
+    });
+    assert.deepEqual(restarted, { state: 'playing', position: 0 });
   }
   await page.evaluate(() => {
     window.startedVoices = 0;
@@ -90,6 +102,26 @@ test('the 390px touch deck can play, pause, seek and replay every preset, unlock
   const mute = page.getByRole('button', { name: 'Mute', exact: true });
   await mute.tap();
   assert.equal(await page.getByRole('button', { name: 'Unmute' }).getAttribute('aria-pressed'), 'true');
+  await page.setViewportSize({ width: 800, height: 520 });
+  await page.getByRole('button', { name: 'Reset view' }).tap();
+  const windupInside = await page.evaluate(async () => {
+    const { Vector3 } = await import('/node_modules/three/build/three.module.js');
+    const d = window.weaponUltimate, v = new Vector3();
+    let farthest = 0;
+    for (const t of [1.15, 1.24, 1.27]) {
+      d.seek(t);
+      d.hammer.traverse(part => {
+        if (!part.isMesh) return;
+        const p = part.geometry.attributes.position;
+        for (let i = 0; i < p.count; i++) {
+          v.fromBufferAttribute(p, i).applyMatrix4(part.matrixWorld).project(d.camera);
+          farthest = Math.max(farthest, Math.abs(v.x), Math.abs(v.y));
+        }
+      });
+    }
+    return farthest;
+  });
+  assert.ok(windupInside < .98, `windup should leave framing room, NDC ${windupInside}`);
   await page.evaluate(() => window.weaponUltimate.dispose());
   assert.equal(await stage.count(), 0);
   assert.deepEqual(errors, []);
