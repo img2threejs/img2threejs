@@ -20,6 +20,7 @@ COUNTS = ("particles", "lights", "debris")
 RESOURCES = (*COUNTS, "postScale")
 RESOURCE_FIELDS = frozenset(RESOURCES)
 MIN_BEAT_SPACING = 1 / 30
+TIME_TOLERANCE = 1e-4  # plan and capture times are often rounded to four or more digits
 
 
 def value_matches(value, rule: dict) -> bool:
@@ -94,7 +95,7 @@ def key_times(plan: dict) -> dict:
     keys = {}
     for beat, end in zip(beats, starts[1:] + [duration]):
         label, start = beat["id"], beat["at"]
-        require(end - start >= MIN_BEAT_SPACING - 1e-9,
+        require(end - start >= MIN_BEAT_SPACING - TIME_TOLERANCE,
                 f"beat-spacing: {label} needs a window of at least one 30 Hz frame")
         sample = beat.get("sample", start)
         require(number(sample) and start <= sample < end, f"{label}.sample: choose a time inside its beat window")
@@ -145,7 +146,7 @@ def validate_plan(plan: dict, brief: dict, catalogue: dict) -> dict:
 
     cues = plan.get("cues")
     require(isinstance(cues, list) and 1 <= len(cues) <= 1024, "cues: expected between 1 and 1024 cue rows")
-    names, visual_times, audio_ids, contact_cost_tiers = set(), set(), set(), set()
+    names, visual_times, strike_times, audio_ids, contact_cost_tiers = set(), set(), set(), set(), set()
     intervals: dict[str, list[tuple]] = {tier: [] for tier in TIERS}
     for cue in cues:
         require(isinstance(cue, dict) and identifier(cue.get("id")) and cue["id"] not in names,
@@ -180,17 +181,20 @@ def validate_plan(plan: dict, brief: dict, catalogue: dict) -> dict:
         visual_times.add(at)
         cost = cue.get("cost")
         require(isinstance(cost, dict) and set(cost) == set(TIERS), f"{cue_id}.cost: estimate visual costs for all tiers")
+        # An effect started just before contact and still live there lands with the hit, not ahead of it.
+        strike_at = contact if at < contact and end > contact + TIME_TOLERANCE else at
         for tier, row in cost.items():
             values = resources(row, f"{cue_id}.cost.{tier}", complete=False)
-            if contact <= at < consequence and any(values.values()):
-                contact_cost_tiers.add(tier)
+            if strike_at >= contact and any(values.values()):
+                strike_times.add(strike_at)
+                if strike_at < consequence:
+                    contact_cost_tiers.add(tier)
             intervals[tier].extend(((at, 1, values), (end, -1, values)))
-    strike_times = [at for at in visual_times if at >= contact]
-    require(strike_times and max(strike_times) - min(strike_times) >= MIN_BEAT_SPACING - 1e-9,
-            "all-at-once: stagger visual starts from contact onward by at least one 30 Hz frame, not just their sound")
-    require(any(at < plan["beats"][1]["at"] for at in visual_times), "no-anticipation: give the windup a visible cue")
     require(len(contact_cost_tiers) == len(TIERS),
-            "weak-finisher: start a visible effect with nonzero cost in the contact window on every tier")
+            "weak-finisher: have an effect with nonzero cost start in the contact window, or still be live at contact, on every tier")
+    require(max(strike_times) - min(strike_times) >= MIN_BEAT_SPACING - TIME_TOLERANCE,
+            "all-at-once: stagger effects with nonzero cost from contact onward by at least one 30 Hz frame, not just their sound")
+    require(any(at < plan["beats"][1]["at"] for at in visual_times), "no-anticipation: give the windup a visible cue")
 
     hits = plan.get("hits")
     require(isinstance(hits, list) and hits, "weak-finisher: declare impact times and their intended strength")
@@ -222,7 +226,7 @@ def validate_plan(plan: dict, brief: dict, catalogue: dict) -> dict:
             "camera: specify one framing/motion intent for each beat")
     stop = plan.get("hitStop")
     require(isinstance(stop, dict) and number(stop.get("at")) and stop["at"] == contact
-            and number(stop.get("duration")) and 0 <= stop["duration"] <= min(0.25, consequence - contact),
+            and number(stop.get("duration")) and 0 <= stop["duration"] <= min(0.25, consequence - contact + TIME_TOLERANCE),
             "hitStop: must begin at contact and end by consequence (maximum 0.25 seconds)")
     only_fields(stop, {"at", "duration"}, "hitStop")
 

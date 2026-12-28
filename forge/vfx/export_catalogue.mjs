@@ -1,10 +1,20 @@
 // Offline exporter for the integrated runtime. Import trusted local modules only.
 import { mkdir, realpath, stat, writeFile } from 'node:fs/promises';
-import { dirname, resolve } from 'node:path';
+import { basename, dirname, join, relative, isAbsolute, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const IDS = ['lightning', 'fire', 'smoke', 'weapon-trail', 'shockwave', 'destruction',
   'energy', 'particles', 'atmosphere', 'spirit', 'camera-fx', 'sound'];
+
+// Resolve links in the part of the path that exists; the file or its folders may not exist yet.
+async function realOutput(path) {
+  try {
+    return await realpath(path);
+  } catch (error) {
+    if (error.code !== 'ENOENT' || dirname(path) === path) throw error;
+    return join(await realOutput(dirname(path)), basename(path));
+  }
+}
 
 async function main([runtime, option, out, ...extra]) {
   if (!runtime || option !== '--out' || !out || extra.length) {
@@ -19,6 +29,10 @@ async function main([runtime, option, out, ...extra]) {
     }
   }));
   const output = resolve(out);
+  const inside = relative(await realpath(runtime), await realOutput(output));
+  if (!isAbsolute(inside) && inside !== '..' && !inside.startsWith(`..${sep}`)) {
+    throw new Error(`output path is inside the runtime folder: ${out}`);
+  }
   const target = await stat(output, { bigint: true }).catch(error => {
     if (error.code !== 'ENOENT') throw error;
     return null;

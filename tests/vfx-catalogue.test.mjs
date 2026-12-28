@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile, mkdir } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, symlink, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -62,4 +62,21 @@ test('cannot overwrite runtime inputs', async t => {
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /output path/);
   assert.equal(await readFile(core, 'utf8'), original);
+});
+
+test('refuses any output inside the runtime folder', async t => {
+  const { runtime, run } = await setup(t);
+  const helper = join(runtime, 'presets.mjs');
+  await writeFile(helper, 'export const PRESETS = {};\n');
+  const alias = `${runtime}-alias`;
+  await symlink(runtime, alias);
+  for (const out of [helper, join(alias, 'presets.mjs'), join(runtime, 'new.json'), join(runtime, 'new', 'deep.json')]) {
+    const result = run(out);
+    assert.notEqual(result.status, 0, out);
+    assert.match(result.stderr, /output path.*runtime/, out);
+  }
+  assert.equal(await readFile(helper, 'utf8'), 'export const PRESETS = {};\n');
+  await assert.rejects(readFile(join(runtime, 'new.json')), { code: 'ENOENT' });
+  const sibling = run(`${runtime}-catalogue.json`);
+  assert.equal(sibling.status, 0, sibling.stderr);
 });
