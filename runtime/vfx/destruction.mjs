@@ -378,34 +378,103 @@ function rockGeometry(THREE, random, sides, variant) {
   return { geometry: g, points: [...rows.flat(), ...centers] };
 }
 
+// Tapered, slightly crooked prisms with a point. Same triangle count as a rock; roots at y = 0, tip near y = 1.
+function crystalGeometry(THREE, random, sides) {
+  const rows = [[0, .92], [.36, 1], [.70+random()*.10, .66]].map(([y, reach], row) => Array.from({ length: sides }, (_, i) => {
+    const a = TAU*(i+(random()-.5)*.34)/sides, r = reach*(.86+random()*.14);
+    return [Math.cos(a)*r, y+(row === 2 ? (random()-.5)*.17 : 0), Math.sin(a)*r];
+  }));
+  const tip = [(random()-.5)*.30, 1, (random()-.5)*.30], root = [0, 0, 0], vertex = [], facet = [];
+  const put = (p, a, b) => { vertex.push(...p); facet.push(a, b); };
+  for (let i = 0; i < sides; i++) {
+    const j = (i+1)%sides;
+    for (let b = 0; b < 2; b++) {
+      const lo = rows[b], hi = rows[b+1];
+      put(lo[i],0,1); put(hi[i],0,1); put(lo[j],1,0);
+      put(lo[j],1,0); put(hi[i],0,1); put(hi[j],1,0);
+    }
+    put(rows[2][i],0,1); put(tip,0,0); put(rows[2][j],1,0);
+    put(root,.5,.5); put(rows[0][i],.5,.5); put(rows[0][j],.5,.5);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(vertex, 3));
+  g.setAttribute('facet', new THREE.Float32BufferAttribute(facet, 2));
+  g.computeVertexNormals();
+  return g;
+}
+
 const rockVertex = `
+  attribute vec2 facet;
   varying vec3 worldNormal;
-  varying vec3 vLocal;
+  varying vec3 vLocal, vEye;
+  varying vec3 vFacet;
   void main() {
     mat3 basis = mat3(instanceMatrix);
     vec3 invScaleSq = 1./vec3(dot(basis[0],basis[0]), dot(basis[1],basis[1]), dot(basis[2],basis[2]));
     worldNormal = normalize(mat3(modelMatrix) * basis * (normal*invScaleSq));
     vLocal = position;
+    vec4 world = modelMatrix * instanceMatrix * vec4(position,1.);
+    vEye = isOrthographic ? vec3(viewMatrix[0].z,viewMatrix[1].z,viewMatrix[2].z) : cameraPosition-world.xyz;
+    vFacet = vec3(facet, fract(instanceMatrix[3].x*3.71+instanceMatrix[3].z*2.13));
     gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position,1.);
   }
 `;
 const rockFragment = `
   uniform vec3 stone, glow;
-  uniform float debrisFade, heat, crystal;
+  uniform float debrisFade, heat, crystal, worn;
   varying vec3 worldNormal;
-  varying vec3 vLocal;
+  varying vec3 vLocal, vEye, vFacet;
+  float hash(vec3 p) {
+    p = fract(p*.1031); p += dot(p,p.yzx+33.33);
+    return fract((p.x+p.y)*p.z);
+  }
+  float noise(vec3 p) {
+    vec3 i = floor(p), f = fract(p); f = f*f*(3.-2.*f);
+    return mix(mix(mix(hash(i),hash(i+vec3(1,0,0)),f.x),mix(hash(i+vec3(0,1,0)),hash(i+vec3(1,1,0)),f.x),f.y),
+      mix(mix(hash(i+vec3(0,0,1)),hash(i+vec3(1,0,1)),f.x),mix(hash(i+vec3(0,1,1)),hash(i+vec3(1,1,1)),f.x),f.y),f.z);
+  }
+  // Clear ice: dark, see-through middle, light carried up to the point and out to the edges, cracks at two depths, rime at the root.
+  vec4 iceColor(vec3 n) {
+    vec3 eye = normalize(vEye);
+    float facing = abs(dot(n,eye)), fresnel = pow(1.-facing,2.6);
+    float light = max(0.,dot(n,${up})), y = vLocal.y;
+    float nearEdge = min(vFacet.x,vFacet.y), aa = max(fwidth(nearEdge),.004);
+    float edge = 1.-smoothstep(.012,.030+aa*1.5,nearEdge), bevel = exp(-nearEdge*13.);
+    vec3 cell = vec3(1.7,6.5,1.7), inside = vec3(eye.x,eye.y*.22,eye.z);
+    float cracks = 0., cloud = 0.;
+    for (int layer = 0; layer < 2; layer++) {
+      float depth = .30+.52*float(layer);
+      vec3 p = (vLocal-inside*depth)*cell+vFacet.z*37.+float(layer)*9.;
+      float a = noise(p), b = noise(p*vec3(2.1,1.3,2.1)+4.);
+      cracks += (1.-smoothstep(0.,.045,abs(a-.52+.22*(b-.5))))*(1.-.42*float(layer))*smoothstep(.30,.62,b);
+      cloud += .5*smoothstep(.46,.86,a*.6+b*.4);
+    }
+    float carried = .12+.88*smoothstep(0.,1.,y);
+    float glint = pow(max(0.,dot(reflect(-eye,n),normalize(vec3(-.35,.72,.45)))),22.);
+    vec3 c = stone*(.055+.16*light)+glow*(.035+.13*carried*carried+.10*cloud);
+    c += glow*(fresnel*.58+bevel*.24*carried)+vec3(.78,.97,1.)*(edge*(.22+.62*carried)+glint*.9+cracks*.30);
+    float grain = noise(vLocal*vec3(9.,21.,9.)+vFacet.z*19.), fine = noise(vLocal*vec3(27.,61.,27.));
+    float rime = 1.-smoothstep(.02,.30,y+(grain-.5)*.26);
+    c = mix(c,vec3(.50,.68,.76)*(.20+.52*light+.34*fine),rime*.90);
+    float a = .40+.42*fresnel+.40*edge+.20*bevel+.26*cracks+.16*cloud+glint;
+    return vec4(c,clamp(mix(a,.97,rime),0.,.98));
+  }
   void main() {
     vec3 n = normalize(worldNormal);
+    if (crystal > .5) {
+      gl_FragColor = iceColor(n);
+      ${output}
+      return;
+    }
     float facet = max(0.,dot(n,${up}));
     vec3 voxel = fract(floor(vLocal*vec3(23.,31.,27.))*vec3(.1031,.11369,.13787));
     voxel += dot(voxel,voxel.yzx+19.19);
     float grit = fract((voxel.x+voxel.y)*voxel.z);
+    // Slowly drifting stones are seen close and long enough to show the cells above.
+    if (worn > .5) grit = .6*noise(vLocal*9.)+.4*noise(vLocal*23.);
     float fracture = smoothstep(.64,.94,fract(vLocal.y*4.1 + vLocal.x*2.3 - vLocal.z*.4 + grit*.15));
     vec3 c = stone * (.18 + facet*.89 + grit*.20) * (1.-fracture*.20);
     c += glow * (max(0.,-n.y)*.29+pow(max(0.,dot(n,vec3(.73,.25,-.63))),4.)*.20) * (.25 + heat*.75);
-    float ice = smoothstep(-.32,.58,vLocal.y);
-    float glint = pow(abs(dot(n,normalize(vec3(.42,.58,.79)))),7.);
-    c=mix(c,stone*(.19+.49*facet)+glow*(.10+.23*ice+.53*glint+.27*fracture*ice),crystal);
     gl_FragColor = vec4(c,debrisFade);
     ${output}
   }
@@ -429,9 +498,22 @@ const trailFragment = `
   uniform float heat, debrisFade;
   varying vec2 q;
   varying float alpha, variation;
+  float hash(vec2 p) {
+    vec3 k = fract(vec3(p.xyx)*.1031);
+    k += dot(k,k.yzx+33.33);
+    return fract((k.x+k.y)*k.z);
+  }
+  float noise(vec2 p) {
+    vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f);
+    return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);
+  }
   void main() {
     float r = dot(q,q);
-    float eddies = sin(q.x*14.+q.y*12.+variation*9.) * cos(q.y*17.-q.x*7.+variation);
+    // Crossed sine waves here once drew the same dot lattice on every puff. Each puff now turns its own noise.
+    float turn = variation*1.7;
+    vec2 p = mat2(cos(turn),sin(turn),-sin(turn),cos(turn))*q*1.8 + vec2(variation*3.1,7.-variation*2.3);
+    float roll = noise(p);
+    float eddies = 1.5*(.64*roll+.36*noise(p.yx*2.3+roll*1.6+11.)-.5);
     float haze = 1.-smoothstep(.1,1., r + .12*eddies);
     if (haze < .007) discard;
     gl_FragColor = vec4(stone*(.68+.29*eddies)+glow * heat*.20, haze * alpha * debrisFade);
@@ -471,13 +553,15 @@ export function createDestruction(THREE, parent, { quality = 'desktop', seed = 1
   const random = createRandom(seed ^ 0x4fdc913b);
   const ground = groundGeometry(THREE, random, damage);
   const variants = Array.from({ length: 3 }, (_, i) => rockGeometry(THREE, random, sides, i));
+  const crystalRandom = createRandom(seed ^ 0x2f1b6e55);
+  const crystals = variants.map(() => crystalGeometry(THREE, crystalRandom, sides));
   const trailCap = { mobile: 20, desktop: 62, cinematic: 118 }[quality];
   const trailQuad = new THREE.Float32BufferAttribute([-1,-1,0, 1,-1,0, -1,1,0, 1,1,0], 3);
   const slots = Array.from({ length: maxActive }, () => {
     const root = new THREE.Group();
     const uniforms = { stone: { value: new THREE.Color() }, glow: { value: new THREE.Color() },
       fade: { value: 0 }, debrisFade: { value: 0 }, heat: { value: 0 }, clock: { value: 0 },
-      force: { value: 1 }, radius: { value: 1 }, lift: { value: 0 }, crystal: { value: 0 },
+      force: { value: 1 }, radius: { value: 1 }, lift: { value: 0 }, crystal: { value: 0 }, worn: { value: 0 },
       pit: { value: damage.slabs.pit }, rim: { value: damage.slabs.rim } };
     const plateMat = new THREE.ShaderMaterial({ uniforms, defines: quality === 'mobile' ? {} : { FINE_GRAVEL: 1 }, vertexShader: groundVertex, fragmentShader: groundFragment,
       transparent: true, depthWrite: true, side: THREE.DoubleSide, forceSinglePass: true });
@@ -571,12 +655,14 @@ export function createDestruction(THREE, parent, { quality = 'desktop', seed = 1
         uniforms.fade.value = lastingDamage ? .80 + fade*.20 : fade;
         uniforms.debrisFade.value = shatter ? fade : 1;
         uniforms.crystal.value = Number(freeze);
+        uniforms.worn.value = Number(motion === 'implode');
+        slot.rockMat.depthWrite = !freeze;
         uniforms.heat.value = shatter ? fade * Math.exp(-age/heatLife) : .72;
         uniforms.lift.value = lift * force;
         uniforms.force.value = force;
         uniforms.stone.value.set(color);
         uniforms.glow.value.set(crackColor);
-        for (const mesh of rocks) mesh.count = 0;
+        for (const [k, mesh] of rocks.entries()) { mesh.count = 0; mesh.geometry = freeze ? crystals[k] : variants[k].geometry; }
         const total = residue || !fade ? 0 : Math.min(wanted, debrisLimit);
         const energy = Math.sqrt(force);
         let puffs = 0;
@@ -586,31 +672,42 @@ export function createDestruction(THREE, parent, { quality = 'desktop', seed = 1
           const born = i === 0 ? 0 : data[j+2]**2 * Math.min(hero ? .026 : .12, duration*.18);
           const t = flightAge-born;
           if (t < 0) continue;
+          if (freeze) {
+            // Clusters of three: one leader, two shorter crystals leaning away from its root.
+            const lead = i-i%3, l = lead*9, member = i%3;
+            const start = data[l+2]*.40+member*.07, grow = 1-(1-Math.min(1, Math.max(0, (progress-start)/(1-start))*2.5))**3;
+            if (grow <= 0) continue;
+            const bearing = lead/3*2.39996+data[l]*.61, side = data[j]*TAU;
+            const tall = radius*(.15+.40*data[l+6]**1.5)*(member ? .34+.30*data[j+6] : 1);
+            const wide = tall*(.085+.055*data[j+1])+radius*.006;
+            const spread = member ? radius*.030+wide*1.7 : 0, r = radius*(.33+.60*data[l+3]);
+            const lean = member ? .34+.30*data[j+7] : .10+.26*data[j+7], toward = member ? side : bearing;
+            axis.set(Math.sin(toward), 0, -Math.cos(toward));
+            rotation.setFromAxisAngle(axis, -lean);
+            scale.set(wide*(.35+.65*grow), tall*grow, wide*(.35+.65*grow));
+            offset.set(Math.cos(bearing)*r+Math.cos(side)*spread, -.045-wide*Math.sin(lean), Math.sin(bearing)*r+Math.sin(side)*spread);
+            const mesh = rocks[i%variants.length];
+            mesh.setMatrixAt(mesh.count++, transform.compose(offset, rotation, scale));
+            if (puffs < trailCap && member === 0) {
+              dust.setXYZW(puffs++, offset.x+wide*Math.cos(side)*1.5, .07, offset.z+wide*Math.sin(side)*1.5, .17*grow*(1-.45*progress));
+            }
+            continue;
+          }
           if (!shatter) {
             const start = data[j+2]*.53, live = Math.max(0, (progress-start)/(1-start));
             const grow = Math.min(1, live*3.2);
             if (grow <= 0) continue;
-            const angle = i*2.39996 + data[j]*.61 - (freeze ? 0 : 3.05*live**1.7);
-            const r = radius*(freeze ? .31+.65*data[j+3] : (.24+.87*data[j+3])*(1-.95*live)**2);
-            const width = radius*(freeze ? .018+.041*data[j+1] : .012+.057*data[j+1]**2);
-            const height = freeze ? radius*(.13+.51*data[j+6]**1.5)*grow*(1-.23*progress)
-              : width*(.85+.53*data[j+5])*(1-.82*live**4);
+            const angle = i*2.39996 + data[j]*.61 - 3.05*live**1.7;
+            const r = radius*(.24+.87*data[j+3])*(1-.95*live)**2;
+            const width = radius*(.012+.057*data[j+1]**2);
+            const height = width*(.85+.53*data[j+5])*(1-.82*live**4);
             axis.set(Math.sin(angle), 0, -Math.cos(angle));
-            rotation.setFromAxisAngle(axis, freeze ? -.21-.37*data[j+7] : 2.5*live+data[j+7]*TAU);
+            rotation.setFromAxisAngle(axis, 2.5*live+data[j+7]*TAU);
             scale.set(width*grow,height,width*grow);
-            const k = i%variants.length;
-            const mesh=rocks[k];
-            let heightAbove = .035+width*.58+lift*live*(.21+data[j+5]*1.21);
-            if (freeze) {
-              heightAbove = 0;
-              for (const p of variants[k].points) {
-                heightAbove = Math.max(heightAbove,-point.set(p[0]*scale.x,p[1]*scale.y,p[2]*scale.z).applyQuaternion(rotation).y);
-              }
-              heightAbove -= .035;
-            }
-            offset.set(Math.cos(angle)*r, heightAbove, Math.sin(angle)*r);
+            const mesh = rocks[i%variants.length];
+            offset.set(Math.cos(angle)*r, .035+width*.58+lift*live*(.21+data[j+5]*1.21), Math.sin(angle)*r);
             mesh.setMatrixAt(mesh.count++,transform.compose(offset,rotation,scale));
-            if (!freeze && puffs < trailCap && i%2 === 0) {
+            if (puffs < trailCap && i%2 === 0) {
               const trailAngle=angle+.24, trailRadius=r+radius*.065;
               dust.setXYZW(puffs++, Math.cos(trailAngle)*trailRadius, offset.y*.79, Math.sin(trailAngle)*trailRadius, .18+.29*grow);
             }
@@ -688,6 +785,7 @@ export function createDestruction(THREE, parent, { quality = 'desktop', seed = 1
       }
       ground.dispose();
       for (const { geometry } of variants) geometry.dispose();
+      for (const geometry of crystals) geometry.dispose();
       slots.length = 0;
     },
     stats() { return { drawCalls: plateDraws + calls, triangles: plateDraws*plateTriangles + pieces*rockTriangles + driftPuffs*2,

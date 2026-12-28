@@ -19,22 +19,93 @@ const COUNTS = { mobile: [320, 24], desktop: [1000, 64], cinematic: [2400, 144] 
 const vertexShader = `attribute vec3 center;
 attribute vec4 shape;
 attribute vec2 textureKey;
+attribute vec4 streak; // velocity, burnt fraction of a released piece
+uniform float flame;
 varying vec2 vLocal;
 varying vec4 vStyle;
+varying float vBurn;
 void main() {
   vec4 mv = modelViewMatrix * vec4(center, 1.0);
+  vLocal = position.xy;
+  vStyle = vec4(shape.z, shape.w, textureKey);
+  vBurn = streak.w;
+  if (flame > 0.5) {
+    // Embers and tongues lie along their own motion; loose feathers tumble.
+    vec2 heading = (modelViewMatrix * vec4(streak.xyz, 0.0)).xy;
+    float speed = length(heading), loose = textureKey.x * step(0.001, streak.w);
+    vec2 axis = loose < 0.5 && speed > 0.001 ? heading / speed : vec2(cos(shape.y), sin(shape.y));
+    float stretch = loose > 0.5 ? 1.0 : textureKey.x > 0.5 ? 1.25 : 1.0 + min(9.0, speed * 1.5);
+    float girth = loose > 0.5 ? 0.30 + 0.10 * sin(shape.y * 1.7) : textureKey.x > 0.5 ? 0.42 : 0.46;
+    mv.xy += shape.x * (axis * (position.x * stretch - (stretch - 1.0) * 0.7) + vec2(-axis.y, axis.x) * position.y * girth);
+    gl_Position = projectionMatrix * mv;
+    return;
+  }
   float c = cos(shape.y), s = sin(shape.y);
   vec2 ellipse = position.xy * vec2(mix(0.53, 1.0, textureKey.x), mix(1.35, 1.0, textureKey.x));
   mv.xy += mat2(c, s, -s, c) * ellipse * shape.x;
   gl_Position = projectionMatrix * mv;
-  vLocal = position.xy;
-  vStyle = vec4(shape.z, shape.w, textureKey);
+}`;
+const heatRamp = `vec3 burning(float heat) {
+  vec3 c = mix(vec3(0.055, 0.004, 0.001), vec3(1.05, 0.075, 0.004), smoothstep(0.04, 0.42, heat));
+  c = mix(c, vec3(1.75, 0.52, 0.045), smoothstep(0.38, 0.72, heat));
+  return mix(c, vec3(2.35, 1.62, 0.66), smoothstep(0.70, 1.05, heat));
 }`;
 const fragmentShader = `uniform vec3 tint;
 uniform float clock, flame;
 varying vec2 vLocal;
 varying vec4 vStyle;
+varying float vBurn;
+${heatRamp}
+float flameHash(vec2 p) {
+  vec3 q = fract(vec3(p.xyx) * 0.1031);
+  q += dot(q, q.yzx + 33.33);
+  return fract((q.x + q.y) * q.z);
+}
+float flameNoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f*f*(3.0 - 2.0*f);
+  return mix(mix(flameHash(i), flameHash(i + vec2(1,0)), f.x),
+    mix(flameHash(i + vec2(0,1)), flameHash(i + vec2(1,1)), f.x), f.y);
+}
+vec4 fireColor() {
+  float x = vLocal.x, y = abs(vLocal.y), key = vStyle.w * 41.0;
+  if (vStyle.z < 0.5) {
+    // Ember: hot round head, thin cooling tail.
+    float width = mix(0.16, 0.92, smoothstep(-1.0, 0.72, x)) * (1.0 - smoothstep(0.74, 1.0, x));
+    float across = y / max(0.001, width), along = smoothstep(-1.0, 0.65, x);
+    float a = (1.0 - smoothstep(0.25, 1.0, across)) * along;
+    return vec4(burning(vStyle.y * (0.55 + 0.55 * along) * (1.12 - 0.45 * across)), vStyle.x * a);
+  }
+  if (vBurn > 0.0) {
+    // Feather: curved vane split by its barbs, eaten from the edge by a glowing front.
+    float bend = vLocal.y - 0.30 * (x*x - 0.4), side = abs(bend);
+    float vane = 0.62 * pow(max(0.0, 1.0 - x*x), 0.55) * (0.72 + 0.28 * x);
+    float barbs = 0.5 + 0.5 * sin(x * 34.0 - side * 21.0 + key);
+    float torn = flameNoise(vec2(x * 3.6 + key, vLocal.y * 5.0));
+    float inside = vane * (0.80 + 0.20 * barbs) - side;
+    float front = inside - vBurn * 0.55 + (torn - 0.5) * 0.36;
+    float body = smoothstep(0.0, 0.05, inside) * smoothstep(-0.02, 0.05, front);
+    float glow = exp(-abs(front) * 15.0), quill = exp(-side * 42.0);
+    float heat = (0.20 + 0.62 * glow + 0.22 * quill + 0.18 * barbs * torn) * (1.0 - 0.45 * vBurn);
+    return vec4(burning(heat + 0.10 * vStyle.y), vStyle.x * body);
+  }
+  // Tongue: broad at the plumage, torn and pointed where it leaves it.
+  float lick = flameNoise(vec2(x * 2.4 - clock * 5.5 + key, vLocal.y * 2.6 + key));
+  float fine = flameNoise(vec2(x * 5.3 - clock * 9.0, vLocal.y * 5.2 - key));
+  float width = (0.88 - 0.62 * smoothstep(-0.7, 1.0, x)) * smoothstep(-1.0, -0.45, x);
+  float body = width - abs(vLocal.y + (lick - 0.5) * 0.7 * smoothstep(-0.6, 0.8, x));
+  float field = body + (lick - 0.5) * 0.75 + (fine - 0.5) * 0.34;
+  float a = smoothstep(0.02, 0.55, field) * (1.0 - smoothstep(0.62, 1.0, x)) * (1.0 - smoothstep(0.72, 1.0, y));
+  return vec4(burning(0.26 + 0.62 * field - 0.24 * smoothstep(-0.2, 1.0, x)), vStyle.x * a);
+}
 void main() {
+  if (flame > 0.5) {
+    gl_FragColor = fireColor();
+    if (gl_FragColor.a < 0.003) discard;
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+    return;
+  }
   float r2 = dot(vLocal, vLocal), puff = vStyle.z;
   float a = sin(vStyle.w * 6.2831), c = cos(vStyle.w * 6.2831);
   vec2 p = mat2(c, a, -a, c) * vLocal;
@@ -51,16 +122,19 @@ void main() {
   vec3 halo = mix(vec3(.72,.82,.95), tint, .84);
   vec3 glow = mix(halo, tint * 2.55 + vec3(.31), core * vStyle.y);
   vec3 smoke = mix(tint * .64, tint * 1.34 + vec3(.17), .34 * vStyle.y * lobes);
-  vec3 fire = mix(vec3(.32,.022,.002), vec3(1.85,.68,.14), smoothstep(.12,.65,feather));
-  gl_FragColor = vec4(mix(mix(glow, smoke, puff), fire, flame), alpha*mix(1.,1.24,flame));
+  gl_FragColor = vec4(mix(glow, smoke, puff), alpha);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;
 
 const shellVaryings = `varying vec3 vSpiritPoint, vSpiritView;`;
 const shellVertex = `${shellVaryings}
-uniform mat4 spiritFrame;`;
+varying vec2 vSpiritUv;
+uniform mat4 spiritFrame;
+uniform vec3 spiritField;
+uniform float spiritFlame;`;
 const shellFragment = `${shellVaryings}
+varying vec2 vSpiritUv;
 uniform vec3 spiritTint;
 uniform vec3 spiritField;
 uniform float spiritFlame;
@@ -78,7 +152,8 @@ float spiritNoise(vec3 p) {
     vec2(spiritHash(i + vec3(1,1,0)), spiritHash(i + vec3(1,1,1))), f.x);
   vec2 z = mix(low, high, f.y);
   return mix(z.x, z.y, f.z);
-}`;
+}
+${heatRamp}`;
 const shellSurface = `
   vec3 n = normalize(cross(dFdx(vSpiritView), dFdy(vSpiritView)));
   float facing = abs(dot(n, normalize(vSpiritView)));
@@ -97,14 +172,20 @@ const shellSurface = `
   outgoingLight = outgoingLight * (0.19 + field * 0.32) +
     spiritTint * (0.09 + charge * 1.97 + .68 * rim * skin);
   if (spiritFlame > .5) {
-    float licks=spiritNoise(p*vec3(1.8,1.1,2.5)+vec3(spiritField.x*9.1,0.,5.));
-    float seed=sin(10.2*vSpiritPoint.x + 7.4*vSpiritPoint.y + licks*4.2 - spiritField.x*5.5);
-    float flame=smoothstep(.25,.82,field*.68 + .34*licks + .21*seed - .24*rim);
-    float covert=smoothstep(.27,.91,facing);
-    vec3 ember=mix(vec3(.20,.007,.001),vec3(1.85,.20,.012),flame);
-    vec3 heart=mix(vec3(1.42,.16,.009),vec3(2.22,.94,.15),flame);
-    outgoingLight=mix(ember,heart,covert*flame)+vec3(1.0,.30,.025)*front;
-    diffuseColor.a=opacity*rise*mix(.66,1.,smoothstep(.20,.68,field));
+    // Each part burns from its root to its far end (UV y): gold quill, orange vane, torn red tongues at the tip.
+    float along = vSpiritUv.y, time = spiritField.x;
+    vec3 q = vec3(vSpiritPoint.x*11.0, vSpiritPoint.y*8.0, vSpiritPoint.z*11.0);
+    float broad = spiritNoise(q - vec3(sign(vSpiritPoint.x)*time*1.6, time*2.1, 0.0));
+    float fine = spiritNoise(q*2.7 + vec3(broad*2.2) - vec3(0.0, time*5.2, time));
+    float fire = 0.60*broad + 0.40*fine;
+    float tip = smoothstep(0.30, 1.0, along);
+    float tongue = smoothstep(0.0, 0.26, fire*1.55 + 0.20 - 0.95*tip);
+    float heat = 0.70 - 0.30*tip + 0.95*(fire - 0.48) + 0.16*(1.0 - facing) + 0.25*front;
+    // Release: the glowing front eats the plumage from the tips back to the body.
+    float left = 0.22 + 0.62*fire + 0.55*(1.0 - along) - spiritField.z*1.62;
+    float keep = smoothstep(0.0, 0.09, left), scorch = exp(-abs(left)*9.0)*smoothstep(0.02, 0.2, spiritField.z);
+    outgoingLight = burning(clamp(heat + 0.42*scorch, 0.0, 1.05)) * (0.62 + 0.38*facing);
+    diffuseColor.a = opacity*rise*tongue*keep*mix(0.94, 0.72, tip);
   }
   #include <opaque_fragment>`;
 
@@ -189,7 +270,12 @@ export function createSpirit(THREE, parent, { model, quality = 'desktop', seed =
           !shader.fragmentShader.includes('#include <opaque_fragment>')) return;
       Object.assign(shader.uniforms, shellUniforms);
       shader.vertexShader = `${shellVertex}\n${shader.vertexShader}`.replace('#include <project_vertex>',
-        `#include <project_vertex>
+        `if (spiritFlame > .5) {
+           float whip = uv.y*uv.y*.085;
+           transformed += whip*vec3(.35, 1., .8)*sin(uv.y*7. - spiritField.x*11. + position.x*2.6 + vec3(0., .7, 2.1));
+         }
+         #include <project_vertex>
+         vSpiritUv = uv;
          vSpiritView = mvPosition.xyz;
          vSpiritPoint = (spiritFrame * modelMatrix * vec4(transformed, 1.0)).xyz;`);
       shader.fragmentShader = `${shellFragment}\n${shader.fragmentShader}`.replace('#include <opaque_fragment>', shellSurface);
@@ -211,7 +297,7 @@ export function createSpirit(THREE, parent, { model, quality = 'desktop', seed =
     geometry.setAttribute(name, a);
     return a;
   }
-  const center = attribute('center', 3), shape = attribute('shape', 4), textureKey = attribute('textureKey', 2, false);
+  const center = attribute('center', 3), shape = attribute('shape', 4), textureKey = attribute('textureKey', 2, false), streak = attribute('streak', 4);
   geometry.instanceCount = 0;
   const material = new THREE.ShaderMaterial({ vertexShader, fragmentShader, transparent: true, depthWrite: false,
     uniforms: { tint: shellUniforms.spiritTint, clock: { value: 0 }, flame: shellUniforms.spiritFlame } });
@@ -236,7 +322,7 @@ export function createSpirit(THREE, parent, { model, quality = 'desktop', seed =
       phase: angle, delay: random(), distance: 0.24 + 0.77*random() ** 0.7, size: 0.35 + 0.97*random() ** 2, key };
   });
   const toLocal = new THREE.Matrix4(), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
-  const origin = new THREE.Vector3(), modelOrigin = new THREE.Vector3();
+  const origin = new THREE.Vector3(), modelOrigin = new THREE.Vector3(), velocity = new THREE.Vector3();
 
   function restoreModel() {
     if (!installed) return;
@@ -267,6 +353,46 @@ export function createSpirit(THREE, parent, { model, quality = 'desktop', seed =
     }
   }
 
+  // Flame spirits: tongues and sparks stream off the plumage, then the release throws embers and burning feathers.
+  function burn(i, s, a, p, age, gather, travel, released, opacity) {
+    const feather = i < smoke;
+    const side = a.x < modelOrigin.x ? -1 : 1, wing = Math.min(1, Math.abs(a.x - modelOrigin.x) * 0.42);
+    const start = p.duration * (1 - p.release * (1 - 0.39 * s.delay)), loose = released ? Math.max(0, age - start) : 0;
+    const flicker = Math.sin(Math.min(age, start) * (5.1 + s.key*3.4) + s.phase);
+    let vx = side * (0.35 + 0.9*wing), vy = feather ? 0.55 - 0.9*wing : 0.4 - 0.5*wing, vz = -0.75, burnt = 0;
+    let size = s.size * (feather ? p.smokeSize * (0.62 + 0.45*gather) : p.particleSize * 0.52);
+    let alpha = feather ? 0.60 + 0.18*flicker : 0.42 + 0.50*gather + 0.28*flicker;
+    let heat = 0.46 + 0.42*s.key, angle = s.phase;
+    // Sparks ride a short way down the slipstream while the form holds.
+    const slip = feather ? 0.05 : (0.05 + 0.75 * ((age*(0.8 + s.key) + s.delay) % 1)) * (1 - gather);
+    a.x += vx*slip*p.spread*0.5; a.y += vy*slip*p.spread*0.5; a.z += vz*slip*p.spread*0.5;
+    if (loose > 0) {
+      const drag = feather ? 2.5 : 1.55, fall = feather ? -0.62 : s.key > 0.72 ? 0.30 : -1.25;
+      const power = p.spread * (feather ? 1.5 + 1.9*s.distance : 1.3 + 4.4*s.distance**1.6);
+      const reach = -Math.expm1(-drag*loose) / drag, slow = Math.exp(-drag*loose);
+      const dx = s.x*0.8 + side*wing*0.75, dy = 0.42 + s.y*0.75, dz = s.z*0.8;
+      const sway = feather ? 0.16*Math.sin(loose*3.1 + s.phase) * Math.min(1, loose*2) : 0;
+      a.x += dx*power*reach + sway;
+      a.y += dy*power*reach + 0.5*fall*loose*loose;
+      a.z += dz*power*reach;
+      vx = dx*power*slow; vy = dy*power*slow + fall*loose; vz = dz*power*slow;
+      const life = feather ? 0.75 + 0.75*s.key : 0.45 + 1.05*s.key;
+      burnt = Math.min(1, loose / life);
+      size = s.size * (feather ? p.smokeSize*0.50 : p.particleSize*0.46) * (1 - 0.4*burnt);
+      alpha = feather ? Math.min(1, (1 - burnt)*3) : (1 - burnt)**0.8;
+      heat = (0.95 + 0.15*s.key)*(1 - 0.72*burnt);
+      angle += loose*(1.1 + 2.3*s.key)*(s.x < 0 ? -1 : 1);
+    } else if (gather > 0) {
+      // Flight up from the anchor: aim the streaks along the rising stream.
+      vy += 5.5*gather*travel; vx *= 1 - gather;
+    }
+    a.applyMatrix4(toLocal);
+    center.setXYZ(i, a.x, a.y, a.z);
+    shape.setXYZW(i, size, angle, opacity * Math.max(0, alpha), heat);
+    velocity.set(vx, vy, vz).transformDirection(toLocal).multiplyScalar(Math.hypot(vx, vy, vz));
+    streak.setXYZW(i, velocity.x, velocity.y, velocity.z, loose > 0 ? Math.max(0.001, burnt) : 0);
+  }
+
   return {
     draw(cues, position) {
       if (disposed) return;
@@ -284,7 +410,7 @@ export function createSpirit(THREE, parent, { model, quality = 'desktop', seed =
       }
       const assemble = t / p.assembly;
       const release = ease((t - 1 + p.release) / p.release);
-      const solid = ease((assemble - 0.14) / 0.38) * (1 - release);
+      const solid = ease((assemble - 0.14) / 0.38) * (p.flame ? 1 - ease((release - 0.80) / 0.20) : 1 - release);
       for (const [source, shell] of cloneMap) shell.opacity = source.opacity * opacity * solid;
       model.updateWorldMatrix(true, false);
       model.updateMatrixWorld(true);
@@ -322,13 +448,10 @@ export function createSpirit(THREE, parent, { model, quality = 'desktop', seed =
           a.y += curl * 0.65;
         }
         if (p.flame) {
-          // Surface samples lengthen into fire streams from the wing extremities and tail.
-          const wing = Math.min(1, Math.abs(a.x-modelOrigin.x)*.48);
-          const wake = s.distance**2 * (.22 + 1.13*wing) * (1-gather);
-          a.x += (a.x < modelOrigin.x ? -1 : 1)*wake*.38;
-          a.y -= wake*(.39+.56*drift*drift);
-          a.z -= wake*.42;
+          burn(i, s, a, p, age, gather, travel, breakaway > 0, opacity * (cue.anchor ? ease((assemble - s.delay * 0.40 + 0.03) / 0.13) : 1));
+          continue;
         }
+        streak.setXYZW(i, 0, 0, 0, 0);
         a.x += distance * (s.x + 0.43*drift);
         a.y += distance * (s.y + 0.74*breakaway + (fog ? 0.36*drift : -0.32*gather));
         a.z += distance * (s.z + 0.39*Math.cos(phase));
@@ -342,7 +465,7 @@ export function createSpirit(THREE, parent, { model, quality = 'desktop', seed =
         shape.setXYZW(i, size * (!fog && quality === 'mobile' ? 1.14 : 1), s.phase + 0.74*drift,
           opacity * born * Math.max(0, alpha), (0.49 + 0.49*s.key) * (1 - 0.45*breakaway));
       }
-      center.needsUpdate = shape.needsUpdate = true;
+      center.needsUpdate = shape.needsUpdate = streak.needsUpdate = true;
       geometry.instanceCount = total;
       cloud.visible = true;
       draws = 1; particles = total; triangles = 2 * total;

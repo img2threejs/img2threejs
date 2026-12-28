@@ -9,6 +9,8 @@ export const META = {
     referenceSpeed: { type: 'number', min: 0.1, max: 100, default: 8 },
     tear: { type: 'number', min: 0, max: 1, default: 0.68 },
     opacity: { type: 'number', min: 0, max: 1, default: 0.95 },
+    glow: { type: 'number', min: 0.1, max: 4, default: 1 },
+    taper: { type: 'number', min: 0, max: 1, default: 0 },
     color: { type: 'color', default: '#6fc8ff' },
     style: { type: 'enum', values: ['slash', 'heavy'], default: 'slash' },
   },
@@ -23,7 +25,7 @@ void main() {
 }`;
 const fragmentShader = `varying vec3 vRibbon;
 uniform vec3 tint;
-uniform float opacity, tear, variation, tail, time, heavy;
+uniform float opacity, glow, tear, variation, tail, time, heavy;
 float hash(vec2 p) {
   vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1173, 0.1379));
   q += dot(q, q.yzx + 19.19);
@@ -71,7 +73,7 @@ void main() {
   vec3 energy = tint * (wake + bleed * 0.39) + mix(tint, vec3(1.0, 0.94, 0.79), 0.42) * sheds * tear * 1.48;
   energy += mix(tint, vec3(0.96, 1.0, 1.0), 0.88) * core * (2.2 + 2.8 * heat);
   float alpha = opacity * tailFade * life * mix(0.43, 1.0, heat);
-  gl_FragColor = vec4(energy, alpha);
+  gl_FragColor = vec4(energy * glow, alpha);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;
@@ -99,7 +101,7 @@ export function createWeaponTrail(THREE, parent, { quality = 'desktop', seed = 1
     const material = new THREE.ShaderMaterial({
       vertexShader, fragmentShader, transparent: true, depthWrite: false, side: THREE.DoubleSide,
       forceSinglePass: true, blending: THREE.AdditiveBlending,
-      uniforms: { tint: { value: new THREE.Color() }, opacity: { value: 0 }, tear: { value: 0 },
+      uniforms: { tint: { value: new THREE.Color() }, opacity: { value: 0 }, glow: { value: 1 }, tear: { value: 0 },
         variation: { value: 0 }, tail: { value: 1 }, time: { value: 0 }, heavy: { value: 0 } },
     });
     const mesh = new THREE.Mesh(geometry, material);
@@ -126,15 +128,18 @@ export function createWeaponTrail(THREE, parent, { quality = 'desktop', seed = 1
     if (typeof cue.sampleBlade !== 'function' || window <= 0 || opacity <= 0) return 0;
     const step = window / (samples - 1);
     const { position: vertices, uv, heat } = mesh.geometry.attributes;
-    let rows = 0, lastAge = 0;
+    let rows = 0, lastAge = 0, newest = 0, span01 = 1;
     function row(t, center, span, speed) {
       const lookback = (position - t) / reach;
       const factor = Math.min(1, speed / p.referenceSpeed);
       const width = p.width * (0.32 + 0.68 * Math.sqrt(factor)) * (1 - 0.36 * lookback) * (heavy ? 1 : 0.66);
       const outer = 1.07 + 0.15 * p.tear;
+      // A crescent closes onto the sampled tip at both ends; the fullest part sits just behind the leading end.
+      const along = Math.min(1, Math.max(0, (lookback - newest) / span01));
+      const crescent = 1 - p.taper * (1 - Math.max(0, Math.sin(Math.PI * along ** 0.55)) ** 0.8);
       // UV 1 is the sampled tip; the narrow margin allows sparks to separate from the edge.
-      left.copy(center).addScaledVector(span, 0.5 - 1.1 * width).applyMatrix4(local);
-      right.copy(center).addScaledVector(span, 0.5 + (outer - 1) * width).applyMatrix4(local);
+      left.copy(center).addScaledVector(span, 0.5 - 1.1 * width * crescent).applyMatrix4(local);
+      right.copy(center).addScaledVector(span, 0.5 + (outer - 1) * width * crescent).applyMatrix4(local);
       vertices.setXYZ(rows*2, left.x, left.y, left.z);
       vertices.setXYZ(rows*2+1, right.x, right.y, right.z);
       heat.setX(rows*2, factor);
@@ -191,6 +196,8 @@ export function createWeaponTrail(THREE, parent, { quality = 'desktop', seed = 1
     }
     remember();
     if (bestEnd <= bestStart) return 0;
+    newest = (position - history[bestStart].t) / reach;
+    span01 = Math.max(1e-6, (position - history[bestEnd].t) / reach - newest);
     let headSpeed = 0, previous = history[bestStart];
     for (let i = bestStart + 1; i <= bestEnd; i++) {
       const h = history[i];
@@ -211,6 +218,7 @@ export function createWeaponTrail(THREE, parent, { quality = 'desktop', seed = 1
     const uniforms = mesh.material.uniforms;
     uniforms.tint.value.set(p.color);
     uniforms.opacity.value = opacity;
+    uniforms.glow.value = p.glow;
     uniforms.tear.value = p.tear;
     uniforms.variation.value = createRandom(seed ^ Math.imul(index + 1, 0x9e3779b1))();
     uniforms.tail.value = lastAge;

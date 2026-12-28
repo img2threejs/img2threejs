@@ -57,15 +57,15 @@ export const PRESETS = {
     cues: [
       { id: 'draw-in', at: .08, anchor: 'weapon', vfx: { energy: { duration: .58, radius: .61, intensity: .42, flow: 2.2, color: '#8940bd' } } },
       { id: 'slash-1', at: .61, anchor: 'weapon', vfx: {
-        'weapon-trail': { ...trail(.33, .55, .58, '#afd8ff'), history: .29, tear: .31 },
+        'weapon-trail': { ...trail(.33, .60, .60, '#86ccff'), glow: 1.5, taper: 1, history: .30, tear: .22 },
         sound: sound('slash', .3, .49, 1.27),
       } },
       { id: 'slash-2', at: .95, anchor: 'weapon', vfx: {
-        'weapon-trail': { ...trail(.44, .56, .61, '#e493ff'), history: .33, tear: .39 },
+        'weapon-trail': { ...trail(.44, .62, .62, '#bb86ff'), glow: 1.9, taper: 1, history: .34, tear: .30 },
         sound: sound('slash', .38, .63, 1.09),
       } },
       { id: 'slash-3', at: 1.51, anchor: 'weapon', vfx: {
-        'weapon-trail': { ...trail(.83, .92, 1, '#ef89ff', 'heavy'), history: .36, tear: .54, referenceSpeed: 6 },
+        'weapon-trail': { ...trail(.83, 1, 1, '#e070ff', 'heavy'), glow: 1.75, taper: 1, history: .30, tear: .42, referenceSpeed: 6 },
       } },
       { id: 'finisher-contact', at: 1.76, anchor: 'weapon', hitStop: .12, vfx: {
         energy: { duration: .24, radius: 1.44, intensity: 1.45, flow: 4.1, shape: 'hammer', color: '#cf7bff' },
@@ -86,23 +86,29 @@ export const PRESETS = {
     duration: 4.45,
     cues: [
       { id: 'embers', at: .04, anchor: 'ground', vfx: { particles: {
-        duration: 1.42, count: 120, speed: 2.2, gravity: .85, drag: .32, spread: .18, color: '#ffad4e', dustColor: '#ad7154',
+        duration: 1.5, count: 130, speed: 2.2, gravity: .85, drag: .32, spread: .18, color: '#ffad4e', dustColor: '#ad7154',
       } } },
-      { id: 'kindle', at: .46, anchor: 'ground', vfx: { fire: {
-        duration: .84, mode: 'plume', radius: .95, height: 2.42, intensity: 1.26, turbulence: 1.12, light: 27,
-      }, sound: sound('roar-swell', .78, .51, 1.24) } },
-      { id: 'phoenix-column', at: 1.17, anchor: 'ground', vfx: { fire: {
-        duration: 1.71, mode: 'plume', radius: 1.56, height: 5.85, intensity: 2.04, turbulence: 1.67, light: 74,
+      // Kindling is still burning when the column takes over, and the column carries the bird.
+      { id: 'kindle', at: .30, anchor: 'ground', vfx: { fire: {
+        duration: 1.95, mode: 'plume', radius: 1.02, height: 2.5, intensity: 1.38, turbulence: 1.12, light: 30,
+      }, sound: sound('roar-swell', .94, .51, 1.24) } },
+      { id: 'phoenix-column', at: .88, anchor: 'ground', vfx: { fire: {
+        duration: 2.25, mode: 'plume', radius: 1.72, height: 6.0, intensity: 2.04, turbulence: 1.67, light: 74,
       } } },
       { id: 'take-flight', at: 1.21, anchor: 'spirit', vfx: {
-        spirit: { duration: 2.15, opacity: 1, release: .34, assembly: .08, spread: 1.1, flame: true,
-          particleSize: .07, smokeSize: .56, color: '#ffa326' },
+        spirit: { duration: 2.95, opacity: 1, release: .45, assembly: .085, spread: 1.15, flame: true,
+          particleSize: .085, smokeSize: .52, color: '#ffa326' },
       } },
-      { id: 'wing-flare', at: 1.36, anchor: 'ground', vfx: {
+      { id: 'wing-flare', at: 1.36, anchor: 'ground', hitStop: .05, vfx: {
         shockwave: { duration: .66, radius: 5.8, height: .51, dust: .22, intensity: 1.63, color: '#ff9d4b' },
         particles: { duration: 1.55, count: 830, speed: 11.5, gravity: 3.6, drag: 1.5, spread: .56, size: .026, color: '#ff9b49', dustColor: '#c7895e' },
+        destruction: { duration: 2.7, radius: 3.7, impulse: .035, heatLife: 1.5, lift: .22, force: .7, pieces: 20,
+          color: '#5b463c', crackColor: '#ff7a2c' },
         sound: sound('air-rip', .74, .83, .76),
       } },
+      { id: 'cinders', at: 2.72, anchor: 'ground', vfx: { fire: {
+        duration: 1.7, mode: 'plume', radius: 1.25, height: .92, intensity: 1.05, turbulence: 1.3, light: 16,
+      }, sound: sound('roar-swell', 1.05, .30, 1.55) } },
     ],
   },
   'frost-shatter': {
@@ -113,7 +119,7 @@ export const PRESETS = {
         energy: { duration: 1.24, shape: 'hammer', radius: .9, intensity: .58, flow: .65, color: '#a1f1ff' }, sound: sound('electric-charge', .89, .24, 1.49),
       } },
       { id: 'ice-growth', at: .36, anchor: 'ground', vfx: { destruction: {
-        motion: 'freeze', duration: 1.26, radius: 4.32, pieces: 27, color: '#4e9fbf', crackColor: '#8ff6ff',
+        motion: 'freeze', duration: 1.26, radius: 4.32, pieces: 45, color: '#4e9fbf', crackColor: '#8ff6ff',
       } } },
       { id: 'fracture', at: 1.57, anchor: 'ground', hitStop: .06, vfx: {
         destruction: { duration: 1.87, radius: 5.85, impulse: .031, heatLife: .48, force: 1.28, lift: .65,

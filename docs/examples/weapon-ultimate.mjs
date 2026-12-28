@@ -18,26 +18,17 @@ const smooth = x => x * x * (3 - 2 * x);
 const mix = (a, b, x) => a + (b - a) * x;
 const REST = [.24, 2.83, .04, .62, -.27, .06];
 const HOME_DISTANCE = 9.3;
+const BIRD_ENVELOPE = [[-3.42,1.75,-.6], [3.42,1.75,-.6], [-3.3,-.9,-.6], [3.3,-.9,-.6], [0,-1.95,-.6]];
 // Two boxes enclose the head and grip separately, so their empty diagonal does not drive the camera.
 const WEAPON_BOXES = [
   [[-1.37,1.37],[-.69,.65],[-.58,.58]],
   [[-.24,.24],[-3.12,-.64],[-.24,.24]],
 ];
-// [time, head X/Y/Z, roll, yaw, pitch]. Head-space tracks keep the strike point authored.
-const SOUL = [
-  [0, ...REST], [.68, -.43, 2.83, -.22, -.62, -.53, .05],
-  [.85, .64, 2.48, .23, 1.6, .6, .38], [1.04, .86, 2.52, -.21, 1.75, .56, .35],
-  [1.25, -.69, 2.81, .24, -.90, -.58, -.31], [1.53, .87, 2.91, .14, 1.14, -.29, -.10],
-  [1.76, -.67, 2.33, .53, 1.47, -.31, .13], [1.95, -1.05, 1.49, .42, 2.12, .31, .29],
-  [2.3, -.67, 1.45, .09, 2.26, .2, .22], [3.62, ...REST],
-];
-
-// [start, end, radius, center XYZ, start angle, sweep, cutting-plane tilt].
-const SOUL_ARCS = [
-  [.61,.88,2.86,.07,2.33,.41,2.72,-2.58,.79],
-  [.95,1.25,3.12,.17,2.36,.57,-.21,-2.56,-.59],
-  [1.51,1.82,3.90,.04,1.63,-.39,.28,2.75,.54],
-];
+// Where every ground strike lands, and the hand position used as the pivot of a real swing.
+export const IMPACT = [-.69, .018, .55];
+const GRIP = 2.4, FACE = 1.34;
+// Slash windows and the head face that leads each one.
+const CUTS = [[.61, .88, -1], [.95, 1.25, 1], [1.51, 1.76, -1]];
 
 function sampleTrack(keys, t, position, rotation) {
   let index = 1;
@@ -49,14 +40,9 @@ function sampleTrack(keys, t, position, rotation) {
   rotation.set(mix(a[6], b[6], k), mix(a[5], b[5], k), mix(a[4], b[4], k), 'ZXY');
 }
 
+// [time, head X/Y/Z, roll, yaw, pitch]. Head-space tracks keep the strike point authored.
 function trackFor(preset) {
   const hit = SHOTS[preset][2];
-  if (preset === 'soul-reaper') return SOUL;
-  if (preset === 'phoenix-rebirth') return [[0, ...REST], [.82, -.45, 2.04, .09, 1.02, -.5, .14],
-    [hit, .34, 3.12, .18, .76, .17, -.22], [2.1, .9, 3.22, -.15, .37, .55, -.12], [3.9, ...REST]];
-  if (preset === 'void-collapse') return [[0, ...REST], [.58, .7, 3.35, .13, .92, .29, .21],
-    [1.73, .36, 3.73, .11, .37, -.45, .35], [hit, -.22, 1.69, -.36, 1.77, .3, -.33],
-    [hit + .23, -.16, 1.59, -.22, 1.82, .26, -.39], [3.83, ...REST]];
   const thunder = preset === 'thunder-judgment', frost = preset === 'frost-shatter';
   const charge = thunder ? 1.24 : hit - (frost ? .15 : .22);
   const windup = frost ? [.27, 3.50, -.12, .58, -.55, .2] : [.67, 3.53, -.28, 1.01, -.42, -.18];
@@ -64,6 +50,83 @@ function trackFor(preset) {
     [hit - .045, -.28, 1.23, .02, 2.18, -.11, .02], [hit, -.49, 1.02, .08, 2.42, -.18, -.03],
     [hit + .115, -.48, 1.10, .08, 2.35, -.20, -.03], [hit + .46, -.41, 1.03, .08, 2.4, -.22, -.04],
     [hit + 1.22, -.13, 1.98, .05, 1.67, -.32, -.01], [hit + 2.55, ...REST]];
+}
+
+// Poses, slash edges and moving effect mounts as pure functions of action time.
+export function createPoseSampler(T) {
+  const euler = new T.Euler(), spin = new T.Quaternion(), plane = new T.Quaternion(), arm = new T.Vector3();
+  const position = new T.Vector3(), quaternion = new T.Quaternion(), xAxis = new T.Vector3(1, 0, 0);
+  const turn = (roll, yaw, pitch, tilt, out) =>
+    out.setFromEuler(euler.set(pitch, yaw, roll, 'ZXY')).premultiply(plane.setFromAxisAngle(xAxis, tilt));
+  // Swing keys: [time, grip X/Y/Z, roll, yaw, pitch, swing-plane tilt, ease-in exponent (0 = smooth)].
+  const grip = (t, [x, y, z], angles, ease = 0) => [t, x, y, z, ...angles, ease];
+  const from = (t, head, angles, ease = 0) => {
+    arm.set(0, -GRIP, 0).applyQuaternion(turn(...angles, spin));
+    return grip(t, [head[0] + arm.x, head[1] + arm.y, head[2] + arm.z], angles, ease);
+  };
+  const rest = t => from(t, REST.slice(0, 3), [...REST.slice(3), 0]);
+  // Puts the leading face on the impact point, driven slightly into the stone.
+  const strike = (t, angles, ease, sink = .07) => {
+    arm.set(FACE, -GRIP, 0).applyQuaternion(turn(...angles, spin));
+    return grip(t, [IMPACT[0] + arm.x, IMPACT[1] + arm.y - sink, IMPACT[2] + arm.z], angles, ease);
+  };
+  const swings = {
+    'soul-reaper': [rest(0), grip(.50, [.28, 1.55, 0], [-1.02, -.16, .06, -.30]), grip(.61, [.30, 1.55, 0], [-1.06, -.16, .06, -.30]),
+      grip(.88, [.45, 1.62, 0], [1.30, -.12, .04, -.30], 1.15), grip(.95, [.42, 1.66, 0], [1.40, -.10, .04, .30]),
+      grip(1.25, [-.15, 1.78, -.2], [-1.32, -.20, .05, .82], 1.15), grip(1.42, [.95, 1.60, .2], [-.98, -.22, .05, .12]),
+      grip(1.51, [1.12, 1.62, .3], [-.92, -.22, .05, 0]), strike(1.76, [1.66, -.14, .02, 0], 1.45),
+      strike(1.95, [1.60, -.13, .02, 0], 0, .03), strike(2.4, [1.64, -.13, .02, 0], 0, .05), rest(3.62)],
+    'void-collapse': [rest(0), from(.55, [1.36, 3.00, .62], [.80, -.24, .12, 0]), from(1.28, [1.14, 3.28, .58], [.62, -.34, .16, 0]),
+      grip(1.72, [1.52, 1.98, .42], [.20, -.30, .12, 0]), grip(1.78, [1.52, 2.02, .42], [.16, -.30, .12, 0]),
+      strike(1.96, [1.74, -.16, .02, 0], 1.6, .09), strike(2.19, [1.70, -.15, .02, 0], 0, .06), strike(2.75, [1.72, -.15, .02, 0], 0, .07), rest(3.95)],
+    'phoenix-rebirth': [rest(0), from(.56, [-.20, 1.98, .42], [1.12, -.32, .08, 0]), from(.98, [-.16, 2.06, .40], [1.06, -.34, .10, 0]),
+      grip(1.17, [1.38, 1.62, .36], [.24, -.28, .08, 0]), strike(1.36, [1.70, -.16, .02, 0], 1.5),
+      strike(1.56, [1.66, -.15, .02, 0], 0, .04), strike(3.0, [1.68, -.15, .02, 0], 0, .05), rest(4.34)],
+  };
+  const tracks = {};
+  function pose(preset, t, position, quaternion) {
+    const keys = swings[preset];
+    if (!keys) {
+      sampleTrack(tracks[preset] ??= trackFor(preset), t, position, euler);
+      quaternion.setFromEuler(euler);
+      return;
+    }
+    let index = 1;
+    while (index < keys.length - 1 && t > keys[index][0]) index++;
+    const a = keys[index - 1], b = keys[index], x = clamp((t - a[0]) / (b[0] - a[0]), 0, 1);
+    const k = b[8] ? x ** b[8] : smooth(x), at = i => mix(a[i], b[i], k);
+    turn(at(4), at(5), at(6), at(7), quaternion);
+    position.set(0, GRIP, 0).applyQuaternion(quaternion);
+    position.x += at(1); position.y += at(2); position.z += at(3);
+  }
+  // The slash edge is the outer rim of the leading face, held at the end of its cut while the trail fades.
+  function blade(preset, t, base, tip) {
+    if (preset === 'soul-reaper') {
+      const i = t < .95 ? 0 : t < 1.5 ? 1 : 2, [start, end, side] = CUTS[i];
+      pose(preset, clamp(t, start, end), position, quaternion);
+      base.set(side*FACE, i === 2 ? -1.05 : -.62, .05).applyQuaternion(quaternion).add(position);
+      tip.set(side*FACE, i === 2 ? .86 : .74, .05).applyQuaternion(quaternion).add(position);
+      return;
+    }
+    pose(preset, t, position, quaternion);
+    base.set(-.34,.20,.39).applyQuaternion(quaternion).add(position);
+    tip.set(-1.36,.38,.43).applyQuaternion(quaternion).add(position);
+  }
+  const ground = new T.Object3D(), spirit = new T.Object3D(), backfire = new T.Object3D(), well = new T.Object3D();
+  ground.position.set(...IMPACT);
+  function placeMounts(preset, t) {
+    spirit.position.set(-.82, 1.48, -1.3);
+    if (preset === 'phoenix-rebirth') {
+      spirit.position.set(-.72, .5, -1.0);
+      backfire.position.set(-.95, .05, -1.95);
+    } else backfire.position.set(-2.34, .05, -1.15);
+    // The hole opens behind the hammer, then is dragged to the point the hammer is about to hit.
+    const drag = smooth(clamp((t - .80) / 1.0, 0, 1));
+    well.position.set(mix(-1.75, IMPACT[0], drag), IMPACT[1], mix(-1.35, IMPACT[2], drag));
+  }
+  return { pose, blade, placeMounts, mounts: [ground, spirit, backfire, well],
+    anchors: weapon => ({ weapon, ground, spirit, 'phoenix-column': backfire, 'solar-column': backfire,
+      singularity: well, 'draw-atmosphere': well }) };
 }
 
 function buildHammer(T, parent) {
@@ -447,37 +510,37 @@ export function mountWeaponUltimate(T, host, { autoFrame = true, initialQuality 
   const { hammer, rune } = buildHammer(T, world);
   const { bird, wings } = buildSpirit(T, scene);
   const souls = buildSouls(T, scene), crown = buildStormCrown(T, scene);
-  const engraving = new T.Object3D(), ground = new T.Object3D();
+  const engraving = new T.Object3D(), sampler = createPoseSampler(T);
   engraving.position.set(0, 0, .24); hammer.add(engraving);
-  ground.position.set(-.69, .018, .55); scene.add(ground);
-  const spirit = new T.Object3D(), backfire = new T.Object3D();
-  spirit.position.set(-.82, 1.48, -1.3);
-  scene.add(spirit, backfire);
-  const tempPosition = new T.Vector3(), tempRotation = new T.Euler(), tempMatrix = new T.Quaternion();
-  const corner = new T.Vector3();
+  scene.add(...sampler.mounts);
+  const corner = new T.Vector3(), coldRune = rune.emissive.clone(), hotRune = new T.Color(0xff5a10);
   const az0 = .32, el0 = .24;
-  let azimuth = az0, elevation = el0, distance = HOME_DISTANCE, preset = '', keys, skill, audioContext, muted = false, raf;
+  let azimuth = az0, elevation = el0, distance = HOME_DISTANCE, preset = '', skill, audioContext, muted = false, raf;
   let disposed = false, needsDraw = true, audioReady = false, width = 0, height = 0, last = 0, drag;
   const now = () => performance.now() * .001;
   function pose(t) {
-    sampleTrack(keys, t, hammer.position, hammer.rotation);
+    sampler.pose(preset, t, hammer.position, hammer.quaternion);
+    sampler.placeMounts(preset, t);
     const hit = SHOTS[preset][2];
     const charge = t < hit ? Math.sin(Math.PI * clamp((t + .05) / (hit + .08), 0, 1)) : Math.exp(-(t - hit) * 5.2);
     rune.emissiveIntensity = .14 + charge * (preset === 'thunder-judgment' ? .79 : .38);
-    const phase = clamp((t - 1.29) / 1.5, 0, 1);
+    const phase = clamp((t - 1.24) / 1.7, 0, 1);
+    rune.emissive.copy(coldRune);
     if (preset === 'phoenix-rebirth') {
-      bird.position.set(-1.38-.39*phase, 2.94+2.06*smooth(phase), -2.22-.94*phase);
-      bird.rotation.set(.25-.31*phase,-.08+.42*phase,-.12+.22*phase);
-      backfire.position.set(-1.65,.05,-2.52);
-      const flap=.29*Math.sin(phase*11.8-.3)+.17;
-      wings[0].rotation.set(.12*flap,-.41*flap,-flap);
-      wings[1].rotation.set(.12*flap,.41*flap,flap);
+      const lift = 1-(1-phase)**2.2;
+      bird.position.set(-.62-.12*phase, 2.55+2.05*lift, -1.75-.95*lift);
+      bird.rotation.set(.16-.20*phase,.20+.10*phase,-.07+.12*phase);
+      const flap=.31*Math.sin(phase*13.2-1.2)+.10;
+      wings[0].rotation.set(.12*flap,-.38*flap,-flap);
+      wings[1].rotation.set(.12*flap,.38*flap,flap);
+      // The fire stays in the metal after the bird has gone.
+      const soak = smooth(clamp((t-.42)/.85,0,1)), cool = 1-.62*smooth(clamp((t-1.6)/2.8,0,1));
+      rune.emissive.lerp(hotRune, soak);
+      rune.emissiveIntensity = mix(.14, 3.1*cool*(1+.10*Math.sin(t*9.7)*Math.sin(t*4.1)), soak);
     } else if (preset === 'soul-reaper') {
       const raise = clamp((t-1.84)/1.5,0,1);
       souls.position.set(-.32,.10+raise*1.72,-.52);
       souls.rotation.y=raise*.65;
-    } else if (preset === 'solar-eruption') {
-      backfire.position.set(-2.34,.05,-1.15);
     } else if (preset === 'thunder-judgment') {
       const swell = smooth(clamp((t-3)/1.3,0,1));
       crown.position.set(-1.24,2.22+2.18*swell,-1.05);
@@ -488,21 +551,35 @@ export function mountWeaponUltimate(T, host, { autoFrame = true, initialQuality 
     const push = smooth(clamp((age+.78)/.74, 0, 1)) * (1-smooth(clamp((age-.13)/1.16, 0, 1)));
     const tension = reduce.checked ? .58 : 1;
     const phoenix = preset === 'phoenix-rebirth';
+    const flight = phoenix ? smooth(clamp((t-1.02)/.52,0,1))*(1-smooth(clamp((t-3.05)/1.2,0,1))) : 0;
     const scale = narrow ? 1.16 - (phoenix ? .09 : .15)*push*tension : 1 - (phoenix ? .16 : .28)*push*tension;
     let r = distance * scale;
     const followDown = smooth(clamp((age+.10)/.14, 0, 1)) * (1-smooth(clamp((age-.45)/1.05, 0, 1)));
     const low = preset === 'thunder-judgment' || preset === 'frost-shatter' || preset === 'solar-eruption';
     const y = (narrow ? 2.2 : 2.34) - followDown*(low ? .69 : .25)
-      + (phoenix ? .49*smooth(clamp((age+.41)/.58,0,1))*(1-smooth(clamp((age-1.18)/1.14,0,1))) : 0);
+      + (phoenix ? 1.02*flight : 0);
     const steerGrip = narrow && (preset === 'soul-reaper' || preset === 'void-collapse') ? .47 : 0;
-    const x = .04 + hammer.position.x*.27 + steerGrip;
+    // A wide swing must not drag the view after the head.
+    const x = .04 + (preset === 'soul-reaper' ? .30 : hammer.position.x*.27) + steerGrip;
     const sa = Math.sin(azimuth), ca = Math.cos(azimuth), se = Math.sin(elevation), ce = Math.cos(elevation);
     const halfY = .89*Math.tan(camera.fov*Math.PI/360), halfX = halfY*camera.aspect;
-    for (const [xs, ys, zs] of WEAPON_BOXES) for (const i of xs) for (const j of ys) for (const k of zs) {
-      corner.set(i,j,k).applyQuaternion(hammer.quaternion).add(hammer.position);
+    const reach = () => {
       const dx=corner.x-x, dy=corner.y-y, dz=corner.z+.06;
       const along=sa*dx+ca*dz, depth=ce*along+se*dy;
-      r=Math.max(r, depth+Math.max(Math.abs(ca*dx-sa*dz)/halfX,Math.abs(ce*dy-se*along)/halfY));
+      return depth+Math.max(Math.abs(ca*dx-sa*dz)/halfX,Math.abs(ce*dy-se*along)/halfY);
+    };
+    for (const [xs, ys, zs] of WEAPON_BOXES) for (const i of xs) for (const j of ys) for (const k of zs) {
+      corner.set(i,j,k).applyQuaternion(hammer.quaternion).add(hammer.position);
+      r=Math.max(r, reach());
+    }
+    // Pull back for the whole wingspan; a fixed envelope keeps the wing beat out of the camera.
+    if (flight > 0) {
+      let wide = r;
+      for (const point of BIRD_ENVELOPE) {
+        corner.set(...point).add(bird.position);
+        wide=Math.max(wide, reach());
+      }
+      r = mix(r, wide, flight);
     }
     camera.position.set(x + sa*ce*r, y + se*r, -.06 + ca*ce*r);
     camera.lookAt(x, y, -.06);
@@ -511,25 +588,8 @@ export function mountWeaponUltimate(T, host, { autoFrame = true, initialQuality 
       preset === 'soul-reaper' || preset === 'void-collapse' ? '#9562ff' : '#6798ff');
     sky.glow.value = age < 0 ? .09*charge : .79*Math.exp(-age*3.2);
   }
-  function sampleBlade(t, base, tip) {
-    if (preset === 'soul-reaper') {
-      const i = t < .95 ? 0 : t < 1.5 ? 1 : 2;
-      const [start, end, radius, x, y, z, a, sweep, slope] = SOUL_ARCS[i];
-      const f=clamp((t-start)/(end-start),0,1);
-      const angle=a+sweep*f, c=Math.cos(angle), s=Math.sin(angle);
-      const ry=s*Math.cos(slope), rz=s*Math.sin(slope);
-      const inner = i === 2 ? 2.21 : .64;
-      base.set(x+c*inner,y+ry*inner,z+rz*inner);
-      tip.set(x+c*radius,y+ry*radius,z+rz*radius);
-      return;
-    }
-    sampleTrack(keys, t, tempPosition, tempRotation);
-    tempMatrix.setFromEuler(tempRotation);
-    base.set(-.34,.20,.39).applyQuaternion(tempMatrix).add(tempPosition);
-    tip.set(-1.36,.38,.43).applyQuaternion(tempMatrix).add(tempPosition);
-  }
-  const anchors = { engraving, weapon: hammer, ground, spirit,
-    'phoenix-column': backfire, 'solar-column': backfire, samplePose: pose, sampleBlade };
+  const anchors = { ...sampler.anchors(hammer), engraving, samplePose: pose,
+    sampleBlade: (t, base, tip) => sampler.blade(preset, t, base, tip) };
   function resize() {
     const w = stage.clientWidth, h = stage.clientHeight;
     if (!w || !h || (w === width && h === height)) return;
@@ -544,7 +604,7 @@ export function mountWeaponUltimate(T, host, { autoFrame = true, initialQuality 
   function configure(next, preserve = false) {
     const previous = preserve ? skill?.stats() : null;
     skill?.dispose();
-    preset = next; keys = trackFor(preset);
+    preset = next;
     const spiritModel = preset === 'thunder-judgment' ? crown : preset === 'soul-reaper' ? souls : bird;
     skill = createWeaponSkill(T, { parent: effects, weapon: hammer, anchors, camera, spiritModel,
       preset, quality: quality.value, qualityHint: width < 580 ? 'mobile' : 'desktop', reducedMotion: reduce.checked,
