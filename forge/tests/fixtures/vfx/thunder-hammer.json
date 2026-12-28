@@ -8,7 +8,7 @@
     {"id":"consequence","at":0.68,"sample":0.84,"intent":"Rock ejects first, dust catches up after it"},
     {"id":"aftermath","at":1.15,"sample":1.28,"intent":"Falloff reveals the face; view returns to rest"}
   ],
-  "sceneAnchors": {"ground":"World-space floor point touched by the striking socket"},
+  "sceneAnchors": {"ground":{"space":"world","placement":"Floor point touched by the striking socket"}},
   "hits": [{"at":0.42,"strength":0.25},{"at":0.6,"strength":0.95}],
   "cues": [
     {"id":"charge","at":0.1,"module":"energy","anchor":"head:strike","params":{"shape":"vein"},"cost":{"mobile":{"particles":180},"desktop":{"particles":480},"cinematic":{"particles":900}}},

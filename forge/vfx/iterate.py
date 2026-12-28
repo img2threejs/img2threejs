@@ -2,18 +2,21 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 from pathlib import Path
 import re
 import sys
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from forge.vfx._io import read_json, require, run, text, write_json
+from forge.vfx._io import parse_json, protect_inputs, read_json, require, run, text, write_json
 from forge.vfx.plan import BEATS, TIERS
+from forge.vfx.review import accepted_reasons
 
 
 def receipt(path: Path) -> dict:
-    report = read_json(path)
+    data = path.read_bytes()
+    report = parse_json(data, path)
     require(report.get("version") == 1 and report.get("kind") == "vfx-review"
             and report.get("status") in ("pass", "blocked") and report.get("quality") in TIERS,
             "iteration: expected a vfx-review report for one quality tier")
@@ -22,11 +25,20 @@ def receipt(path: Path) -> dict:
     visual = report.get("visual")
     require(isinstance(visual, dict) and visual.get("status") in ("pass", "refine"),
             "iteration: each round needs a separate, fresh visual review")
+    flags = report.get("flags")
+    require(isinstance(flags, list) and all(isinstance(flag, dict) and text(flag.get("code")) for flag in flags),
+            "iteration: report must list measured flags")
+    if report["status"] == "pass":
+        accepted = accepted_reasons(flags, report.get("acceptedFlags", {}))
+        require(visual["status"] == "pass" and accepted is not None
+                and accepted == visual.get("acceptedFlags", {}) and all(flag["code"] in accepted for flag in flags),
+                "iteration: passing status conflicts with the visual record or unaccepted measured flags")
     beats = report.get("beats")
     require(isinstance(beats, dict) and set(beats) == set(BEATS)
             and all(isinstance(row, dict) and text(row.get("frame")) and "at" in row for row in beats.values()),
             "iteration: report must include a frame for every beat")
-    return {"report": str(path.resolve()), "captureSha256": digest, "status": report["status"],
+    return {"report": str(path.resolve()), "reportSha256": hashlib.sha256(data).hexdigest(),
+            "captureSha256": digest, "status": report["status"],
             "quality": report["quality"],
             "beats": {beat: {"at": row["at"], "frame": row["frame"]} for beat, row in beats.items()}}
 
@@ -57,11 +69,23 @@ def append_round(args) -> dict:
             f"iteration: stopped ({record.get('status')}); retain round {record.get('bestRound')}")
     require(all(map(text, (args.change, args.before_evidence, args.after_evidence))),
             "iteration: name one change and concrete before/after evidence")
-    before, after = record["best"], receipt(args.after)
+    before = record["best"]
+    history = [record.get("baseline"), *(row.get("after") if isinstance(row, dict) else None for row in rounds)]
+    require(all(isinstance(entry, dict) and text(entry.get("report")) for entry in [before, *history]),
+            "iteration: record is missing a previously recorded report path")
+    best_path = Path(before["report"])
+    after_path = args.after.resolve()
+    known = {entry["report"] for entry in history}
+    require(str(after_path) not in known and not after_path.samefile(best_path),
+            "iteration: each round needs a new report path; do not overwrite earlier evidence")
+    require(receipt(best_path) == before, "iteration: retained best report changed since it was recorded")
+    after = receipt(after_path)
     require(before["quality"] == after["quality"], "iteration: compare frames at the same quality tier")
     require(before["captureSha256"] != after["captureSha256"], "iteration: before and after must be different captures")
     require(not (args.choice == "keep" and before["status"] == "pass" and after["status"] != "pass"),
             "iteration: cannot replace a passing best round with a blocked candidate")
+    require(not (args.choice == "revert" and before["status"] != "pass" and after["status"] == "pass"),
+            "iteration: keep the passing candidate when the retained round is blocked")
     index = len(rounds) + 1
     entry = {"round": index, "beat": args.beat, "change": args.change, "choice": args.choice,
              "before": {"report": before["report"], "captureSha256": before["captureSha256"],
@@ -92,6 +116,7 @@ def main() -> int:
         command.add_argument("record", type=Path)
         command.add_argument("--weakness", required=True, help="remaining weakness, or empty for a finished passing round")
     args = parser.parse_args()
+    protect_inputs([args.record], [args.baseline if args.command == "init" else args.after])
     result = initialize(args) if args.command == "init" else append_round(args)
     write_json(args.record, result)
     print(f"{result['status']}: retain round {result['bestRound']}; remaining weakness: {result['remainingWeakness'] or 'none'}")

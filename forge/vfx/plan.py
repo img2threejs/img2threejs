@@ -9,7 +9,7 @@ import sys
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from forge.vfx._io import number, read_json, require, run, text, write_json
+from forge.vfx._io import number, only_fields, protect_inputs, read_json, require, run, text, write_json
 from forge.vfx.brief import identifier
 
 BEATS = ("anticipation", "commitment", "contact", "consequence", "aftermath")
@@ -18,6 +18,8 @@ MODULES = frozenset(("lightning", "fire", "smoke", "weapon-trail", "shockwave", 
 TIERS = ("mobile", "desktop", "cinematic")
 COUNTS = ("particles", "lights", "debris")
 RESOURCES = (*COUNTS, "postScale")
+RESOURCE_FIELDS = frozenset(RESOURCES)
+MIN_BEAT_SPACING = 1 / 30
 
 
 def value_matches(value, rule: dict) -> bool:
@@ -37,8 +39,9 @@ def value_matches(value, rule: dict) -> bool:
 
 
 def resources(row, label: str, *, complete: bool) -> dict:
-    require(isinstance(row, dict) and set(row) <= set(RESOURCES)
-            and (not complete or set(row) == set(RESOURCES)), f"over-budget: invalid {label} resource fields")
+    require(isinstance(row, dict), f"{label}: expected a resource object")
+    only_fields(row, RESOURCE_FIELDS, label)
+    require(not complete or row.keys() == RESOURCE_FIELDS, f"{label}: specify {', '.join(RESOURCES)}")
     values = {name: row.get(name, 0) for name in RESOURCES}
     require(all(type(values[name]) is int and values[name] >= 0 for name in COUNTS)
             and number(values["postScale"]) and 0 <= values["postScale"] <= 1,
@@ -72,6 +75,8 @@ def catalogue_rows(catalogue: dict) -> tuple[dict, dict]:
 
 def key_times(plan: dict) -> dict:
     """Validate story order and return the exact sample for each beat and final clear."""
+    only_fields(plan, {"version", "duration", "beats", "sceneAnchors", "budgets", "cues",
+                      "hits", "soundLayers", "camera", "hitStop"}, "vfx-plan")
     require(type(plan.get("version")) is int and plan["version"] == 1, "vfx-plan version must be 1")
     duration = plan.get("duration")
     require(number(duration) and duration > 0, "duration must be positive seconds")
@@ -80,14 +85,20 @@ def key_times(plan: dict) -> dict:
     ids = tuple(beat.get("id") for beat in beats)
     require("anticipation" in ids, "no-anticipation: give the viewer a distinct windup beat before commitment")
     require(ids == BEATS, "story beats must be anticipation, commitment, contact, consequence, aftermath in order")
-    starts = [beat.get("at") for beat in beats]
-    require(all(map(number, starts)) and starts[0] == 0 and all(a < b for a, b in zip(starts, starts[1:] + [duration])),
-            "no-anticipation: beat windows must start at zero and rise strictly to duration")
+    for beat in beats:
+        label = beat["id"]
+        only_fields(beat, {"id", "at", "sample", "intent"}, label)
+        require(number(beat.get("at")), f"{label}.at: set a finite beat start in seconds")
+    starts = [beat["at"] for beat in beats]
+    require(starts[0] == 0, "anticipation.at: the action must start at zero")
     keys = {}
     for beat, end in zip(beats, starts[1:] + [duration]):
-        sample = beat.get("sample", beat["at"])
-        require(number(sample) and beat["at"] <= sample < end and text(beat.get("intent")),
-                f"{beat['id']}: sample must be inside its beat window and have a stated intent")
+        label, start = beat["id"], beat["at"]
+        require(end - start >= MIN_BEAT_SPACING - 1e-9,
+                f"beat-spacing: {label} needs a window of at least one 30 Hz frame")
+        sample = beat.get("sample", start)
+        require(number(sample) and start <= sample < end, f"{label}.sample: choose a time inside its beat window")
+        require(text(beat.get("intent")), f"{label}.intent: describe the beat")
         keys[beat["id"]] = sample
     return {**keys, "end": duration}
 
@@ -117,20 +128,24 @@ def validate_plan(plan: dict, brief: dict, catalogue: dict) -> dict:
             "invalid-brief: generate the weapon brief first")
     require(not tasks, "missing-anchor: resolve the weapon brief's socketTasks and regenerate the brief")
     scene = plan.get("sceneAnchors", {})
-    require(isinstance(scene, dict) and all(identifier(key) and text(value) for key, value in scene.items()),
-            "missing-anchor: sceneAnchors must map named scene mounts to their placement intent")
+    require(isinstance(scene, dict), "missing-anchor: sceneAnchors must map named world-space mounts")
+    for name, row in scene.items():
+        require(identifier(name) and isinstance(row, dict) and row.get("space") == "world" and text(row.get("placement")),
+                f"missing-anchor: sceneAnchors.{name} needs a static world-space mount; weapon mounts must be brief sockets")
+        only_fields(row, {"space", "placement"}, f"sceneAnchors.{name}")
     anchors = set(sockets) | set(scene)
 
     budgets = plan.get("budgets")
-    require(isinstance(budgets, dict) and set(budgets) == set(TIERS), "over-budget: budget all three quality tiers")
+    require(isinstance(budgets, dict) and set(budgets) == set(TIERS),
+            "budgets: expected mobile, desktop and cinematic resource budgets")
     for tier, row in budgets.items():
-        budget = resources(row, tier, complete=True)
+        budget = resources(row, f"budgets.{tier}", complete=True)
         for name in RESOURCES:
             require(budget[name] <= caps[tier][name], f"over-budget: {tier}.{name} exceeds the catalogue cap")
 
     cues = plan.get("cues")
     require(isinstance(cues, list) and 1 <= len(cues) <= 1024, "cues: expected between 1 and 1024 cue rows")
-    names, times, visual_times, audio_ids = set(), set(), set(), set()
+    names, visual_times, audio_ids, contact_cost_tiers = set(), set(), set(), set()
     intervals: dict[str, list[tuple]] = {tier: [] for tier in TIERS}
     for cue in cues:
         require(isinstance(cue, dict) and identifier(cue.get("id")) and cue["id"] not in names,
@@ -139,6 +154,10 @@ def validate_plan(plan: dict, brief: dict, catalogue: dict) -> dict:
         names.add(cue_id)
         module, at, anchor = cue.get("module"), cue.get("at"), cue.get("anchor")
         require(text(module) and module in meta, f"unknown-module: {cue_id} selects {module!r}")
+        allowed = {"id", "at", "module", "anchor", "params", "cost"}
+        if module == "weapon-trail":
+            allowed.add("trailSockets")
+        only_fields(cue, allowed, f"cue {cue_id}")
         require(text(anchor) and anchor in anchors, f"missing-anchor: {cue_id} needs a brief socket or explicit scene mount ({anchor!r})")
         if module == "weapon-trail":
             endpoints = cue.get("trailSockets")
@@ -147,7 +166,6 @@ def validate_plan(plan: dict, brief: dict, catalogue: dict) -> dict:
                     and endpoints["base"] != endpoints["tip"],
                     f"missing-anchor: {cue_id} needs distinct base and tip sockets for sampleBlade")
         require(number(at) and 0 <= at < duration, f"{cue_id}: at must be in [0, duration)")
-        times.add(at)
         params = cue.get("params")
         rules = meta[module]
         require(isinstance(params, dict) and set(params) <= set(rules), f"invalid-param: {cue_id} has unknown parameters or no params object")
@@ -161,13 +179,18 @@ def validate_plan(plan: dict, brief: dict, catalogue: dict) -> dict:
             continue
         visual_times.add(at)
         cost = cue.get("cost")
-        require(isinstance(cost, dict) and set(cost) == set(TIERS), f"over-budget: {cue_id} requires costs for all tiers")
+        require(isinstance(cost, dict) and set(cost) == set(TIERS), f"{cue_id}.cost: estimate visual costs for all tiers")
         for tier, row in cost.items():
-            values = resources(row, f"{cue_id}.{tier}", complete=False)
+            values = resources(row, f"{cue_id}.cost.{tier}", complete=False)
+            if contact <= at < consequence and any(values.values()):
+                contact_cost_tiers.add(tier)
             intervals[tier].extend(((at, 1, values), (end, -1, values)))
-    require(len(times) > 1 and len(visual_times) > 1, "all-at-once: stagger visible cues across beats, not just their sound")
+    strike_times = [at for at in visual_times if at >= contact]
+    require(strike_times and max(strike_times) - min(strike_times) >= MIN_BEAT_SPACING - 1e-9,
+            "all-at-once: stagger visual starts from contact onward by at least one 30 Hz frame, not just their sound")
     require(any(at < plan["beats"][1]["at"] for at in visual_times), "no-anticipation: give the windup a visible cue")
-    require(any(contact <= at < consequence for at in visual_times), "contact: place a visible effect inside the strike window")
+    require(len(contact_cost_tiers) == len(TIERS),
+            "weak-finisher: start a visible effect with nonzero cost in the contact window on every tier")
 
     hits = plan.get("hits")
     require(isinstance(hits, list) and hits, "weak-finisher: declare impact times and their intended strength")
@@ -176,6 +199,7 @@ def validate_plan(plan: dict, brief: dict, catalogue: dict) -> dict:
         require(isinstance(hit, dict) and number(hit.get("at")) and number(hit.get("strength"))
                 and prior_at < hit["at"] <= contact and 0 < hit["strength"] <= 1,
                 "weak-finisher: hits must be chronological with strength in (0, 1]")
+        only_fields(hit, {"at", "strength"}, "hit")
         require(hit["at"] >= 0, "weak-finisher: hits cannot precede the action")
         if index == len(hits) - 1:
             require(hit["at"] == contact and hit["strength"] > prior_strength,
@@ -190,6 +214,7 @@ def validate_plan(plan: dict, brief: dict, catalogue: dict) -> dict:
         require(isinstance(row, dict) and text(row.get("cue")) and row["cue"] in audio_ids
                 and row["cue"] not in mapped and text(row.get("role")) and row["role"] in roles,
                 "soundLayers: reference each sound cue once with a mix role")
+        only_fields(row, {"cue", "role"}, "sound layer")
         mapped.add(row["cue"])
     require(mapped == audio_ids, "soundLayers: include each sound cue's role")
     camera = plan.get("camera")
@@ -199,6 +224,7 @@ def validate_plan(plan: dict, brief: dict, catalogue: dict) -> dict:
     require(isinstance(stop, dict) and number(stop.get("at")) and stop["at"] == contact
             and number(stop.get("duration")) and 0 <= stop["duration"] <= min(0.25, consequence - contact),
             "hitStop: must begin at contact and end by consequence (maximum 0.25 seconds)")
+    only_fields(stop, {"at", "duration"}, "hitStop")
 
     peaks = {tier: peak_costs(events) for tier, events in intervals.items()}
     for tier, peak in peaks.items():
@@ -218,6 +244,8 @@ def main() -> int:
         if name == "create":
             command.add_argument("--out", type=Path, default=Path("vfx-plan.json"))
     args = parser.parse_args()
+    if args.command == "create":
+        protect_inputs([args.out], [args.input, args.brief, args.catalogue])
     plan = read_json(args.input)
     result = validate_plan(plan, read_json(args.brief), read_json(args.catalogue))
     if args.command == "create":

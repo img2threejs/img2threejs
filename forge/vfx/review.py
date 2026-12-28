@@ -6,20 +6,24 @@ from collections import deque
 import hashlib
 import json
 from pathlib import Path
+import re
 import sys
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from forge.stage0_route.images import decode, png
 from forge.stage0_route.storage import RouteError
-from forge.vfx._io import number, read_json, run, text, write_json
+from forge.vfx._io import number, protect_inputs, read_json, run, text, write_json
 from forge.vfx.plan import BEATS, TIERS, validate_plan
 
 MAX_SAMPLE_GAP = 1 / 24
+METRIC_VERSION = 2
+REVIEWABLE_FLAGS = frozenset(("subject-obscured", "weak-contact-contrast", "weak-motion"))
 THRESHOLDS = {
     "whiteChannelMin": 250, "whiteFractionMax": 0.18,
     "blackLumaMax": 8, "blackFractionMin": 0.98,
-    "flashDeltaMin": 55, "flashAreaMin": 0.25, "flashWindowSeconds": 0.32,
+    "flashDeltaMin": 55, "flashAreaMin": 0.6, "flashWindowSeconds": 0.48,
+    "flashLagSeconds": 1 / 30, "flashTransitionsMin": 5,
     "contactContrastGainMin": 0.02, "motionMin": 0.01,
     "subjectDeltaMax": 48, "subjectRetentionMin": 0.35,
     "residueDeltaMin": 20, "residueFractionMax": 0.02,
@@ -39,9 +43,7 @@ def frame_path(folder: Path, name) -> Path:
     return path
 
 
-def image(folder: Path, name, binding):
-    path = frame_path(folder, name)
-    data = path.read_bytes()
+def image(data: bytes, name: str):
     checked(data.startswith(b"\x89PNG\r\n\x1a\n"), f"{name}: expected a PNG capture")
     try:
         width, height, channels, pixels = decode(data)
@@ -50,7 +52,6 @@ def image(folder: Path, name, binding):
     if channels in (2, 4):
         checked(all(alpha == 255 for alpha in pixels[channels - 1::channels]),
                 f"{name}: capture must have an opaque background")
-    binding.update(hashlib.sha256(data).digest())
     return width, height, channels, pixels
 
 
@@ -69,6 +70,33 @@ def white_fraction(pixels: bytearray, channels: int) -> float:
         return sum(value >= cutoff for value in pixels[::channels]) / (len(pixels) // channels)
     return sum(r >= cutoff and g >= cutoff and b >= cutoff
                for r, g, b in zip(pixels[::channels], pixels[1::channels], pixels[2::channels])) / (len(pixels) // channels)
+
+
+def rgb_channels(pixels, channels):
+    view = memoryview(pixels)
+    if channels <= 2:
+        mono = view[::channels]
+        return mono, mono, mono
+    return view[::channels], view[1::channels], view[2::channels]
+
+
+def residue_fraction(actual, channels, clean, clean_channels, cutoff, count):
+    ar, ag, ab = rgb_channels(actual, channels)
+    cr, cg, cb = rgb_channels(clean, clean_channels)
+    return sum(abs(r - rr) >= cutoff or abs(g - gg) >= cutoff or abs(b - bb) >= cutoff
+               for r, g, b, rr, gg, bb in zip(ar, ag, ab, cr, cg, cb)) / count
+
+
+def flash_change(current, previous, minimum, count):
+    brighter = darker = 0
+    for a, b in zip(current, previous):
+        delta = a - b
+        if delta >= minimum:
+            brighter += 1
+        elif delta <= -minimum:
+            darker += 1
+    area = max(brighter, darker) / count
+    return (1 if brighter > darker else -1) if area >= THRESHOLDS["flashAreaMin"] else 0, area
 
 
 def rgb_thumb(pixels: bytearray, channels: int, width: int, height: int, tw: int, th: int) -> bytes:
@@ -116,25 +144,50 @@ def capture_rows(manifest: dict, times: dict) -> list[dict]:
     return rows
 
 
-def measure(plan: dict, manifest_path: Path, times: dict) -> tuple[dict, bytes]:
+def capture_paths(folder: Path, rows: list[dict]) -> list[dict]:
+    paths = []
+    for row in rows:
+        beauty = frame_path(folder, row.get("beauty"))
+        entry = {"beauty": beauty}
+        for role in ("clean", "subject"):
+            if role in row:
+                path = frame_path(folder, row[role])
+                checked(path != beauty and not path.samefile(beauty),
+                        f"capture: {row['at']}s beauty and {role} need distinct files")
+                entry[role] = path
+        paths.append(entry)
+    return paths
+
+
+def json_bytes(value) -> bytes:
+    return json.dumps(value, sort_keys=True, allow_nan=False, separators=(",", ":")).encode("utf-8")
+
+
+def capture_data(paths, binding):
+    for entry in paths:
+        images = {}
+        for role, path in entry.items():
+            data = path.read_bytes()
+            binding.update(hashlib.sha256(data).digest())
+            images[role] = data
+        yield images
+
+
+def measure(manifest: dict, manifest_path: Path, times: dict, paths, binding) -> tuple[dict, bytes]:
     t = THRESHOLDS
-    manifest = read_json(manifest_path)
-    rows = capture_rows(manifest, times)
-    folder = manifest_path.resolve().parent
     by_time = {at: label for label, at in times.items()}
-    binding = hashlib.sha256(json.dumps([plan, manifest["quality"]], sort_keys=True).encode("utf-8"))
     tiles, flags, samples, beats = [], [], [], {}
-    last_luma = last_key_luma = size = None
-    flashes = deque(maxlen=3)
+    previous = last_key_luma = size = None
+    recent = deque()
+    flashes = deque(maxlen=t["flashTransitionsMin"])
     strobing = False
 
     def flag(code, at, value):
         flags.append({"code": code, "at": at, "value": round(value, 6)})
 
-    for row in rows:
+    for row, data in zip(manifest["frames"], capture_data(paths, binding)):
         at = row["at"]
-        binding.update(f"{float(at).hex()}\0".encode("ascii"))
-        width, height, channels, pixels = image(folder, row.get("beauty"), binding)
+        width, height, channels, pixels = image(data["beauty"], row["beauty"])
         if size is None:
             size = (width, height)
             tw = min(width, 390)
@@ -149,39 +202,46 @@ def measure(plan: dict, manifest_path: Path, times: dict) -> tuple[dict, bytes]:
             flag("clipped-white", at, white)
         if black >= t["blackFractionMin"]:
             flag("black-frame", at, black)
-        if last_luma is not None and not strobing:
-            brighter = darker = 0
-            for current, previous in zip(luma, last_luma):
-                delta = current - previous
-                brighter += delta >= t["flashDeltaMin"]
-                darker += delta <= -t["flashDeltaMin"]
-            area = max(brighter, darker) / count
-            if area >= t["flashAreaMin"]:
-                direction = 1 if brighter > darker else -1
-                if flashes and flashes[-1][1] == direction:
-                    flashes.clear()
-                flashes.append((at, direction))
-                if len(flashes) == 3 and at - flashes[0][0] <= t["flashWindowSeconds"]:
-                    flag("strobing", at, area)
-                    strobing = True
-        last_luma = luma
+        if not strobing:
+            if previous is not None:
+                # Prefer an adjacent edge. Also look back at least 1/30 s so a
+                # rise spread over several high-rate samples still counts.
+                cutoff = at - t["flashLagSeconds"] + 1e-7
+                while len(recent) > 1 and recent[1][0] <= cutoff:
+                    recent.popleft()
+                dt, lookback = recent[0]
+                direction, area = flash_change(luma, previous, t["flashDeltaMin"], count)
+                if not direction and dt <= cutoff and lookback is not previous:
+                    direction, area = flash_change(luma, lookback, t["flashDeltaMin"], count)
+                if direction and (not flashes or direction != flashes[-1][1]):
+                    # A sustained rise is one edge, not several flashes. Two complete
+                    # strokes only contribute four edges; require repeated oscillation.
+                    flashes.append((at, direction))
+                    if len(flashes) == flashes.maxlen and at - flashes[0][0] <= t["flashWindowSeconds"]:
+                        flag("strobing", at, area)
+                        strobing = True
+                        recent.clear()
+            if not strobing:
+                previous = luma
+                # Keep a bounded lookback even if key samples cluster at one time.
+                if not recent or at - recent[-1][0] >= t["flashLagSeconds"] / 2 - 1e-7:
+                    recent.append((at, luma))
 
         label = by_time.get(at)
         if label is None:
             continue
-        cw, ch, clean_channels, clean = image(folder, row["clean"], binding)
-        mw, mh, mask_channels, mask = image(folder, row["subject"], binding)
+        cw, ch, clean_channels, clean = image(data["clean"], row["clean"])
+        mw, mh, mask_channels, mask = image(data["subject"], row["subject"])
         checked((cw, ch) == size == (mw, mh), f"{label}: mismatched clean or subject-mask dimensions")
         clean_luma, mask_luma = lumas(clean, clean_channels), lumas(mask, mask_channels)
         foreground = mask_luma.count(255)
         checked(foreground and foreground + mask_luma.count(0) == count and foreground < count,
                 f"{label}: expected a nonempty binary subject mask with some background")
-        total = retained = residue = 0
+        total = retained = 0
         for actual, baseline, selected in zip(luma, clean_luma, mask_luma):
             delta = abs(actual - baseline)
             total += delta
             retained += selected == 255 and delta <= t["subjectDeltaMax"]
-            residue += delta >= t["residueDeltaMin"]
         metric = {**samples[-1], "cleanFrame": row["clean"], "subjectMask": row["subject"],
                   "fxContrast": total / (255 * count), "subjectCoverage": foreground / count,
                   "subjectRetention": retained / foreground, "sheetCell": len(tiles) + 1}
@@ -193,7 +253,7 @@ def measure(plan: dict, manifest_path: Path, times: dict) -> tuple[dict, bytes]:
         if metric["subjectRetention"] < t["subjectRetentionMin"]:
             flag("subject-obscured", at, metric["subjectRetention"])
         if label == "end":
-            metric["residue"] = residue / count
+            metric["residue"] = residue_fraction(pixels, channels, clean, clean_channels, t["residueDeltaMin"], count)
             if metric["residue"] > t["residueFractionMax"]:
                 flag("end-residue", at, metric["residue"])
         tiles.append(rgb_thumb(pixels, channels, width, height, tw, th))
@@ -211,6 +271,21 @@ def measure(plan: dict, manifest_path: Path, times: dict) -> tuple[dict, bytes]:
     return result, contact_sheet(tiles, tw, th)
 
 
+def meaningful_words(value) -> tuple[str, ...]:
+    if not text(value):
+        return ()
+    words = tuple(re.findall(r"[^\W_]+", value.casefold()))
+    return words if len(words) >= 3 and sum(map(len, words)) >= 12 else ()
+
+
+def accepted_reasons(flags: list[dict], reasons) -> dict | None:
+    if not isinstance(reasons, dict) or reasons.keys() - REVIEWABLE_FLAGS:
+        return None
+    if reasons.keys() - {flag["code"] for flag in flags} or not all(map(meaningful_words, reasons.values())):
+        return None
+    return reasons
+
+
 def visual_gate(result: dict, record: dict | None) -> dict:
     if record is None:
         return {"status": "missing"}
@@ -218,10 +293,41 @@ def visual_gate(result: dict, record: dict | None) -> dict:
         return {"status": "stale"}
     observations = record.get("beats")
     if (not text(record.get("reviewer")) or record.get("decision") not in ("pass", "refine")
-            or not isinstance(observations, dict) or set(observations) != set(BEATS)
-            or not all(map(text, observations.values()))):
+            or not isinstance(observations, dict) or observations.keys() != set(BEATS)):
         return {"status": "incomplete"}
-    return {"status": record["decision"], "reviewer": record["reviewer"], "beats": observations}
+    evidence = set(map(meaningful_words, observations.values()))
+    reasons = accepted_reasons(result["flags"], record.get("acceptedFlags", {}))
+    if () in evidence or len(evidence) != len(BEATS) or reasons is None:
+        return {"status": "incomplete"}
+    return {"status": record["decision"], "reviewer": record["reviewer"], "beats": observations,
+            "acceptedFlags": reasons}
+
+
+def measurement_sha(report: dict, sheet: bytes) -> str:
+    # Detect stale or edited files; this is a local checksum, not a signature.
+    return hashlib.sha256(json_bytes([METRIC_VERSION, report, hashlib.sha256(sheet).hexdigest()])).hexdigest()
+
+
+def cached_measurement(report_path: Path, sheet_path: Path, manifest_path: Path, paths, binding) -> tuple[dict, str] | None:
+    try:
+        previous = read_json(report_path)
+        if (previous.get("contactSheet") != str(sheet_path.resolve())
+                or previous.get("framesManifest") != str(manifest_path.resolve())
+                or previous.get("thresholds") != THRESHOLDS):
+            return None
+        checksum = previous.pop("measurementSha256", None)
+        for field in ("acceptedFlags", "visual", "status", "contactSheet"):
+            previous.pop(field, None)
+        if not checksum or checksum != measurement_sha(previous, sheet_path.read_bytes()):
+            return None
+    except (OSError, ValueError):
+        return None
+    current = binding.copy()
+    for _ in capture_data(paths, current):
+        pass
+    if previous.get("captureSha256") == current.hexdigest():
+        return previous, checksum
+    return None
 
 
 def main() -> int:
@@ -233,15 +339,30 @@ def main() -> int:
     args = parser.parse_args()
     plan = read_json(args.plan)
     validated = validate_plan(plan, read_json(args.brief), read_json(args.catalogue))
-    report, sheet = measure(plan, args.frames, validated["keyTimes"])
-    report["visual"] = visual_gate(report, read_json(args.visual_review) if args.visual_review else None)
-    passed = report["visual"]["status"] == "pass" and not report["flags"]
-    report["status"] = "pass" if passed else "blocked"
-    args.sheet.parent.mkdir(parents=True, exist_ok=True)
-    args.sheet.write_bytes(sheet)
-    report["contactSheet"] = str(args.sheet.resolve())
+    manifest = read_json(args.frames)
+    times = validated["keyTimes"]
+    paths = capture_paths(args.frames.resolve().parent, capture_rows(manifest, times))
+    protect_inputs([args.out, args.sheet], [args.plan, args.brief, args.catalogue, args.frames, args.visual_review,
+                                          *(path for row in paths for path in row.values())])
+    binding = hashlib.sha256(json_bytes([plan, manifest]))
+    cached = cached_measurement(args.out, args.sheet, args.frames, paths, binding)
+    if cached is None:
+        report, sheet = measure(manifest, args.frames, times, paths, binding)
+        checksum = measurement_sha(report, sheet)
+        args.sheet.parent.mkdir(parents=True, exist_ok=True)
+        args.sheet.write_bytes(sheet)
+    else:
+        report, checksum = cached
+    visual = visual_gate(report, read_json(args.visual_review) if args.visual_review else None)
+    accepted = visual.get("acceptedFlags", {}) if visual["status"] == "pass" else {}
+    blockers = sum(flag["code"] not in accepted for flag in report["flags"])
+    passed = visual["status"] == "pass" and not blockers
+    report.update(visual=visual, acceptedFlags=accepted, status="pass" if passed else "blocked",
+                  contactSheet=str(args.sheet.resolve()), measurementSha256=checksum)
     write_json(args.out, report)
-    print(f"{report['status']}: {len(report['flags'])} measured flags; visual review {report['visual']['status']}")
+    reuse_note = " (measurements reused)" if cached is not None else ""
+    print(f"{report['status']}: {len(report['flags'])} measured flags, {blockers} blocking; "
+          f"visual review {visual['status']}{reuse_note}")
     return 0 if passed else 1
 
 
