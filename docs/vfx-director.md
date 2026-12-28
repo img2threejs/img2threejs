@@ -289,7 +289,9 @@ The hard stop needs at least 60% of the frame to change at one moment, within on
 may go opposite ways, so two halves flashing in turn count. A small arc that sweeps across the frame
 after a triple stroke does not become a fourth full-frame flash; it raises `partial-flicker` at most.
 A slow exposure change (one that takes more than about 1/6 s to move one step) before or after three
-strokes does not count as part of a fourth flash either; the strokes stay `brief-flicker`. A single flash
+strokes does not count as part of a fourth flash either; the strokes stay `brief-flicker`. That time is
+sampled and allows for noise, so a sky that recovers in about 200 ms right after three strokes can still
+count as fast; 300 ms or longer is safer. A single flash
 and a double stroke raise nothing by themselves, but every change within the same second counts: a contact
 flash followed by a full-frame triple stroke is four flashes.
 
@@ -301,6 +303,8 @@ second before it, and a ramp when it takes longer than one 24 Hz sample (about 0
 stay `brief-flicker`, which you can accept with a reason. A jump cut in place of the ramp still counts. So
 does the ramp if another fast change follows within a second of the third stroke, or a slow one after
 strokes that did not go a full step past the level the ramp came from: that is a fourth flash fading out.
+A fourth light that comes on and stays lit for over a second is only `brief-flicker`, because it looks the
+same as a ramp and three dark strokes: check it yourself.
 
 **Weapon visibility.** The script cannot tell whether a weapon is visible, so it asks you. Every visual
 record must answer `weaponAtContact`, whatever the measurements say. `subject-obscured` only marks a
@@ -320,10 +324,11 @@ notes must differ from each other in more than the ignored parts.
 
 Answer `weaponAtContact` from the enlarged pair on the sheet. Compare the two sides: is the weapon that
 `clean` shows on the left still there in `beauty` on the right? Set `visible` to `true` or `false`, name
-`where` in the crop you see it or miss it (at least one letter or digit, in any language), and give
+`where` in the crop you see it or miss it (at least one letter or number, in any language), and give
 `evidence`, which follows the same length rule. A missing or empty answer blocks. So does `visible: false`: record it with `"decision": "refine"` and
 fix the shot. `captureSha256` binds the answer to this capture, so a new capture needs a new answer.
 Records made before this version need `weaponAtContact` and a fresh measurement (rerun `review.py`).
+Keep old iteration archives unchanged, and start a new iteration record after measuring again.
 
 The script does not judge whether your observations are true. Unknown fields and refused notes are named in the output and under
 `visual.problems`. Inspect the idle reset and verify audible sync separately if the output has sound.
