@@ -19,7 +19,7 @@ const vertexShader = `
   uniform float radius, climb, clock, drift, angle, impulse;
   varying vec2 q;
   varying vec4 field;
-  varying float illumination, depthBank;
+  varying float illumination, depthBank, above;
   void main() {
     q = position.xy;
     float a = randomA.x * 6.2831853 + angle, kind = randomA.w;
@@ -32,6 +32,7 @@ const vertexShader = `
     p.xz += dir * impulse * radius * (low > .5 ? .20 : .08);
     float sx = radius * (.18 + randomB.y*.30);
     float sy = climb * (low > .5 ? .07 + .065*randomB.z : .19 + .28*randomB.z);
+    if (low > .5) p.y += sy*.5;
     if (beam > .5) {
       p = vec3(dir.x*r*.43 + wind*.42, climb*(.47 + randomB.y*.46), dir.y*r*.72);
     }
@@ -50,6 +51,9 @@ const vertexShader = `
       center.xy += q * vec2(sx*(1.+depthBank*.80),sy*(1.+depthBank*.30));
     }
     field = vec4(kind, randomB.w, randomA.z, randomB.x);
+    // Height over the anchor plane, in cloud heights: the fragment fades to nothing before the floor cuts a card.
+    vec3 rise = (modelViewMatrix * vec4(0.,1.,0.,0.)).xyz;
+    above = dot(center.xyz-focus.xyz,rise)/(dot(rise,rise)*climb);
     illumination = exp(-length(p.xz)/(radius*.62));
     gl_Position = projectionMatrix * center;
   }
@@ -59,7 +63,7 @@ const fragmentShader = `
   uniform float envelope, light, clock, angle, flashAt;
   varying vec2 q;
   varying vec4 field;
-  varying float illumination, depthBank;
+  varying float illumination, depthBank, above;
   float hash(vec2 p) {
     p = fract(p * vec2(123.34,456.21));
     p += dot(p,p+45.32);
@@ -97,15 +101,18 @@ const fragmentShader = `
       float lit = clamp((cloud-grain(p+vec2(-.32,.26)))*2.1 + .31,0.,1.);
       float ground = 1.-step(.5,field.x);
       float bank = mix(.34+.33*depthBank,.37+.30*depthBank,ground);
-      a = mix(strength.x,strength.y,ground) * bank * crest * (1.-smoothstep(.15,1.,r));
+      a = mix(strength.x,strength.y,ground) * bank * crest * pow(1.-smoothstep(.10,1.,r),1.35);
       float shadow = mix(.09,1.,smoothstep(-.02,.17,t-flashAt));
       c = baseColor*(.051+.14*lit+.09*depthBank)*shadow + glowColor*light*illumination*(.024+lit*.22);
     }
-    a = min(.62,a*envelope);
+    float contact = beam > .5 ? .16 : field.x > .5 ? .34 : .19;
+    a = min(.62,a*envelope) * smoothstep(0.,contact,above);
     if (a < .003) discard;
     gl_FragColor = vec4(c,a);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
+    // Half a display step of fixed grain keeps the dark gradients from contouring.
+    gl_FragColor.rgb += (hash(gl_FragCoord.xy*.0137+field.yw)-.5)*.0042/max(a,.06);
   }
 `;
 

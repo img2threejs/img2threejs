@@ -1,6 +1,6 @@
 # Atmosphere
 
-A soft storm bank sits behind the subject, with a separate low mist drifting in the layer's X direction. The volume darkens locally before contact and lights from inside at the flash. Ground mist pushes outward with `(1 − exp(−9t)) exp(−1.1t)` afterward. Optional feathered, noise-broken shafts are dark before contact and follow the same two-stage light decay. These are local, depth-tested effects, not a screen overlay or global fog change.
+A soft storm bank sits behind the subject, with a separate low mist drifting in the layer's X direction. The volume darkens locally before contact and lights from inside at the flash. Ground mist pushes outward with `(1 − exp(−9t)) exp(−1.1t)` afterward. Optional feathered, noise-broken shafts are dark before contact and follow the same two-stage light decay. Every card fades out before it reaches the anchor's ground plane, so the floor never cuts a straight line through it, and a fixed sub-step grain hides contour bands in the dark gradients. These are local, depth-tested effects, not a screen overlay or global fog change.
 
 ```js
 import { createAtmosphere } from './runtime/vfx/atmosphere.mjs';

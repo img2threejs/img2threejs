@@ -93,6 +93,15 @@ test('matter VFX: residue round-trip and flash-gated shafts in the framebuffer',
   }
 });
 
+test('matter VFX: ground mist has no straight seam where its cards meet the floor', { timeout: 20_000 }, async t => {
+  const page = await open(t, { width: 900, height: 570 });
+  for (const quality of ['mobile', 'desktop', 'cinematic']) for (const age of [-.1, 0]) {
+    const { longest, strength } = await page.evaluate(([q, age]) => matter.mistSeam(q, age), [quality, age]);
+    assert.ok(strength > 20, `${quality} at ${age}: the mist is gone (${strength})`);
+    assert.ok(longest < 60, `${quality} at ${age}: ${longest} px straight seam`);
+  }
+});
+
 test('matter VFX: five visual beats per module, 390px mobile, and layered hammer contact', { timeout: 60_000 }, async t => {
   const page = await open(t, { width: 1600, height: 255 });
   for (const id of ids) {
