@@ -8,6 +8,7 @@ const SHOTS = {
   'frost-shatter': ['Frost Shatter', 'Still air, then a brittle fracture.', 1.57, .55],
   'void-collapse': ['Void Collapse', 'A long pull into a single implosion.', 1.96, .85],
   'solar-eruption': ['Solar Eruption', 'A warning pulse before the main blast.', 1.37, .48],
+  'gale-dance': ['Gale Dance', 'Three cuts, a rising funnel, then an arena-wide sweep.', 2.95, 2.76],
 };
 export const ULTIMATE_BEATS = Object.fromEntries(Object.entries(SHOTS).map(([name, [, , hit, anticipation]]) =>
   [name, { anticipation, commitment: name === 'soul-reaper' ? 1.15 : hit - .033, contact: hit, 'contact-050': hit + .05,
@@ -15,7 +16,11 @@ export const ULTIMATE_BEATS = Object.fromEntries(Object.entries(SHOTS).map(([nam
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const smooth = x => x * x * (3 - 2 * x);
+const ease = (a,b,t) => smooth(clamp((t-a)/(b-a),0,1));
 const mix = (a, b, x) => a + (b - a) * x;
+const PREPARING = 'Preparing effects. You can play now, but it may stutter.';
+const WAITING = 'Effects not ready yet. Preparation continues when the action stops.';
+const LOST = 'The browser stopped the graphics. The effects are prepared again when they return.';
 const REST = [.24, 2.83, .04, .62, -.27, .06];
 const HOME_DISTANCE = 9.3;
 const BIRD_ENVELOPE = [[-3.05,1.75,-.6], [3.05,1.75,-.6], [-3.3,.2,-.6], [3.3,.2,-.6], [0,-1.95,-.6]];
@@ -127,6 +132,121 @@ export function createPoseSampler(T) {
   return { pose, blade, placeMounts, well, mounts: [ground, spirit, backfire, well],
     anchors: weapon => ({ weapon, ground, spirit, 'phoenix-column': backfire, 'solar-column': backfire,
       singularity: well, 'draw-atmosphere': well }) };
+}
+
+const GALE_CUTS = [.29,.69,1.20];
+// [action seconds, pivot XYZ, bank/yaw/pitch, spread]. Angles are unwrapped through the spin.
+const FAN_TRACK = [
+  [0, .02, 1.17, .03, -.39, -.32, .12, .20],
+  [.20, .64, 1.49, -.23, -1.43, -.67, .24, .59],
+  [.29, .25, 1.55, .23, -.33, .03, .33, 1],
+  [.40, .30, 1.58, .30, .99, .48, .08, .92],
+  [.60, .10, 1.66, -.13, 1.37, .70, -.33, .56],
+  [.69, -.28, 1.45, .23, .33, .16, -.46, 1],
+  [.80, -.42, 1.40, .30, -1.05, -.27, -.21, .94],
+  [1.07, .65, .92, .14, -1.14, -.39, .55, .45],
+  [1.20, .14, 1.38, .32, -.15, .07, .15, 1],
+  [1.34, -.49, 2.02, .01, .91, .48, -.44, .87],
+  [1.52, -.29, 1.62, -.28, .64, 1.62, -.38, .66],
+  [1.61, -.08, 1.37, -.24, .23, 2.42, -.13, .93],
+  [1.82, -.20, 2.02, -.33, -.16, 4.90, .10, .34],
+  [2.13, -.31, 2.31, -.31, .13, 6.44, -.08, .27],
+  [2.55, .02, 1.36, -.20, -.36, 6.13, .39, .27],
+  [2.80, -.17, 1.19, -.51, -.68, 5.64, .69, .17],
+  [2.88, -.25, 1.11, -.56, -.73, 5.62, .72, .15],
+  [2.95, -.26, 1.04, -.80, .10, 6.43, -.12, 1],
+  [3.11, -.38, 1.13, -.70, .67, 6.72, -.48, 1],
+  [3.30, -.15, 1.28, -.52, .25, 6.38, -.17, .95],
+  [3.76, .07, 1.40, .02, -.15, 6.17, -.11, .78],
+  [4.49, .02, 1.17, .03, -.39, 5.96, .12, .20],
+];
+
+function buildFan(T, world) {
+  const root = new T.Group();
+  root.name = 'Nine-rib folding fan';
+  root.visible = false;
+  world.add(root);
+  const wood = new T.MeshStandardMaterial({ color: 0x302224, metalness: .34, roughness: .39 });
+  const guard = new T.MeshStandardMaterial({ color: 0xe0ad6c, metalness: .67, roughness: .31 });
+  const hinge = new T.Mesh(new T.CylinderGeometry(.125, .125, .16, 20), guard);
+  hinge.rotation.x = Math.PI/2;
+  root.add(hinge);
+  for (const face of [-1, 1]) {
+    const pin = new T.Mesh(new T.SphereGeometry(.076, 12, 6), wood);
+    pin.scale.z = .38; pin.position.z = face*.087; root.add(pin);
+  }
+  const ribGeo = new T.BoxGeometry(.060, 1.61, .068);
+  const ribs = Array.from({ length: 9 }, (_, i) => {
+    const joint = new T.Group();
+    const rib = new T.Mesh(ribGeo, i === 0 || i === 8 ? guard : wood);
+    rib.position.y = .81;
+    joint.position.z = (i%3 - 1) * .026;
+    joint.add(rib); root.add(joint);
+    return joint;
+  });
+  const paper = new T.BufferGeometry();
+  const steps = 32, bands = [.45, .59, .62, 1.36, 1.43, 1.54, 1.57, 1.62];
+  const tint = [0x263a3b, 0xa48054, 0x377778, 0xd6c499, 0x8dbaae, 0xcea772, 0x2d5253].map(c => new T.Color(c));
+  const p = new T.BufferAttribute(new Float32Array(steps*(bands.length-1)*18), 3).setUsage(T.DynamicDrawUsage);
+  const color = new T.BufferAttribute(new Float32Array(p.array.length), 3);
+  const silk = new T.Color();
+  for (let band = 0; band < bands.length-1; band++) for (let i = 0; i < steps; i++) {
+    const panel = Math.floor(i/4), shade = i%4 < 2 ? 1.08 : .80;
+    for (let j = 0; j < 6; j++) {
+      silk.copy(tint[band]).multiplyScalar(shade * (.90 + .13*Math.sin(panel*2.28+j*.29)));
+      color.setXYZ((band*steps+i)*6+j,silk.r,silk.g,silk.b);
+    }
+  }
+  paper.setAttribute('position', p); paper.setAttribute('color', color);
+  const leaf = new T.Mesh(paper, new T.MeshStandardMaterial({
+    vertexColors: true, roughness: .50, metalness: .18, side: T.DoubleSide, flatShading: true,
+  }));
+  leaf.frustumCulled = false;
+  root.add(leaf);
+
+  function track(t, pos, rotation) {
+    let i = 1;
+    while (i < FAN_TRACK.length-1 && t > FAN_TRACK[i][0]) i++;
+    const a = FAN_TRACK[i-1], b = FAN_TRACK[i];
+    const u = smooth(clamp((t-a[0])/(b[0]-a[0]), 0, 1));
+    pos.set(mix(a[1],b[1],u), mix(a[2],b[2],u), mix(a[3],b[3],u));
+    rotation.set(mix(a[6],b[6],u),mix(a[5],b[5],u),mix(a[4],b[4],u),'ZXY');
+    return mix(a[7],b[7],u);
+  }
+  function point(i, slot, r, opening) {
+    const angle = (slot-4)*opening*.31;
+    const pleat = Math.sin(Math.PI*(slot%1))**1.17;
+    const fold = pleat*(.085+.14*(1-opening))*r/1.62;
+    const scallop = (r > 1.3 ? .017*pleat : 0);
+    p.setXYZ(i,-(r+scallop)*Math.sin(angle),(r+scallop)*Math.cos(angle),fold-.032);
+  }
+  const angles = new T.Euler(), release = new T.Quaternion(), local = new T.Vector3();
+  return {
+    root,
+    pose(t) {
+      const opening = track(t, root.position, root.rotation);
+      for (let i = 0; i < ribs.length; i++) ribs[i].rotation.z = (i-4) * opening * .31;
+      for (let band = 0; band < bands.length-1; band++) for (let i = 0; i < steps; i++) {
+        const a = i*.25, b = a+.25, o = (band*steps+i)*6, r = bands[band], outer = bands[band+1];
+        point(o,a,r,opening); point(o+1,a,outer,opening); point(o+2,b,r,opening);
+        point(o+3,a,outer,opening); point(o+4,b,outer,opening); point(o+5,b,r,opening);
+      }
+      p.needsUpdate = true;
+    },
+    launch(t, _anchor, out) {
+      track(t, out, angles);
+      release.setFromEuler(angles);
+      out.add(local.set(0, .59, .20).applyQuaternion(release));
+      world.localToWorld(out);
+    },
+    blade(t, base, tip) {
+      track(t,base,angles);
+      release.setFromEuler(angles);
+      tip.copy(base).add(local.set(0,1.63,.03).applyQuaternion(release));
+      base.add(local.set(0,.27,.03).applyQuaternion(release));
+      world.localToWorld(base); world.localToWorld(tip);
+    },
+  };
 }
 
 function buildHammer(T, parent) {
@@ -472,7 +592,7 @@ export function mountWeaponUltimate(T, host, { autoFrame = true, initialQuality 
   const deck = document.createElement('section');
   deck.className = 'ultimate';
   deck.innerHTML = `<div class="ultimate-stage" aria-label="Interactive warhammer view">
-    <header><p>Stormforged warhammer</p><h1></h1><p class="ultimate-note"></p></header>
+    <header><p>Stormforged warhammer</p><h1></h1><p class="ultimate-note"></p><p class="ultimate-ready" role="status"></p></header>
     <button type="button" class="ultimate-reset">Reset view</button></div>
     <div class="ultimate-controls">
       <div class="ultimate-presets" role="group" aria-label="Weapon presets"></div>
@@ -493,6 +613,7 @@ export function mountWeaponUltimate(T, host, { autoFrame = true, initialQuality 
   const quality = deck.querySelector('select');
   const readout = deck.querySelector('output');
   const status = deck.querySelector('.ultimate-audio-status');
+  const readiness = deck.querySelector('.ultimate-ready');
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   reduce.checked = motion.matches;
   quality.value = initialQuality;
@@ -503,11 +624,12 @@ export function mountWeaponUltimate(T, host, { autoFrame = true, initialQuality 
   stage.prepend(renderer.domElement);
   host.append(deck);
 
-  const scene = new T.Scene(), effects = new T.Group(), world = new T.Group();
+  const scene = new T.Scene(), effects = new T.Group(), shown = new T.Group(), world = new T.Group();
   const camera = new T.PerspectiveCamera(37, 1, .08, 86);
   scene.background = new T.Color(0x080d18);
   scene.fog = new T.FogExp2(0x101a2a, .034);
-  scene.add(world, effects);
+  shown.add(effects); // holds the effects of one tier at a time, so their lamps are never counted twice
+  scene.add(world, shown);
   const sky = buildStormSky(T, scene);
   buildArena(T, world);
   const environment = lighting(T, renderer, scene);
@@ -515,6 +637,17 @@ export function mountWeaponUltimate(T, host, { autoFrame = true, initialQuality 
   const { bird, wings } = buildSpirit(T, scene);
   const souls = buildSouls(T, scene), crown = buildStormCrown(T, scene);
   const engraving = new T.Object3D(), sampler = createPoseSampler(T);
+  const windGround = new T.Object3D(), whirlGround = new T.Object3D();
+  windGround.position.set(-.66, .024, -1.69);
+  whirlGround.position.set(-.27, .024, -.32);
+  const galeLamp = new T.PointLight(0xb2f6d6,0,7,2);
+  galeLamp.visible = false;
+  const dustSockets = {};
+  for (const [id,x,z] of [['gale-dust-1',-.36,.33],['gale-dust-2',.63,.49],['gale-dust-3',-.23,.89]]) {
+    const socket = new T.Object3D();
+    socket.position.set(x,.024,z); scene.add(socket); dustSockets[id] = socket;
+  }
+  scene.add(windGround, whirlGround, galeLamp);
   engraving.position.set(0, 0, .24); hammer.add(engraving);
   // The energy layout runs up +Y along a handle; this handle hangs down -Y.
   const haft = new T.Object3D();
@@ -522,10 +655,33 @@ export function mountWeaponUltimate(T, host, { autoFrame = true, initialQuality 
   scene.add(...sampler.mounts);
   const corner = new T.Vector3(), inner = new T.Vector3(), coldRune = rune.emissive.clone(), hotRune = new T.Color(0xff5006), hotPlate = new T.Color(0xff8a1c);
   const az0 = .32, el0 = .24;
-  let azimuth = az0, elevation = el0, distance = HOME_DISTANCE, preset = '', skill, audioContext, muted = false, raf;
+  let azimuth = az0, elevation = el0, distance = HOME_DISTANCE, preset = '', skill, standIn, standIns = [], warming = 0, ready = false, audioContext, muted = false, raf, fan;
   let disposed = false, needsDraw = true, audioReady = false, width = 0, height = 0, last = 0, drag;
   const now = () => performance.now() * .001;
   function pose(t) {
+    if (preset === 'gale-dance') {
+      fan.pose(t);
+      const narrow = width < 580;
+      const funnel = ease(1.43,1.81,t)*(1-ease(2.20,2.67,t));
+      const load = ease(2.57,2.90,t)*(1-ease(2.96,3.16,t));
+      const sweep = ease(2.97,3.18,t)*(1-ease(3.44,4.22,t));
+      const cut = ease(.24,.43,t)*(1-ease(1.39,1.63,t));
+      const r = distance*((narrow ? .91 : .77) + (narrow ? .115 : .07)*cut + .14*funnel + .10*sweep - .086*load);
+      const x = -.17 + .22*sweep, y = 1.73 + .16*cut + .87*funnel + (narrow ? -.18 : .30)*sweep - .27*load, z = -.36 + .55*sweep;
+      const e = elevation + .087*sweep - .048*funnel;
+      const ce = Math.cos(e), ca = Math.cos(azimuth), sa = Math.sin(azimuth);
+      camera.position.set(x+sa*ce*r,y+Math.sin(e)*r,z+ca*ce*r);
+      camera.lookAt(x,y,z);
+      const flare = t < 2.95 ? 0 : Math.exp(-6.6*(t-2.95));
+      let spark = 0;
+      for (const hit of GALE_CUTS) if (t >= hit) spark += Math.exp(-9.2*(t-hit));
+      galeLamp.position.set(fan.root.position.x-.33,fan.root.position.y+.48,fan.root.position.z+.78);
+      galeLamp.intensity = 2.2+6*spark+8*funnel+9*load+21*flare;
+      sky.clock.value = t;
+      sky.tint.value.set('#69c8b4');
+      sky.glow.value = .055+.13*funnel+.13*load+.46*flare;
+      return;
+    }
     sampler.pose(preset, t, hammer.position, hammer.quaternion);
     sampler.placeMounts(preset, t);
     const hit = SHOTS[preset][2];
@@ -631,14 +787,73 @@ export function mountWeaponUltimate(T, host, { autoFrame = true, initialQuality 
     camera.updateProjectionMatrix();
     needsDraw = true;
   }
+  // Once the player has been at rest for a moment, builds the shaders of its preset in the background and
+  // draws each cue into one pixel, a cue per task. Any command goes ahead; the work then waits for the next
+  // rest, and every task puts the resting frame back before the browser can show anything else.
+  // Stand-ins do the drawing: the skill on screen is never stopped, moved or drawn at another time. Adaptive
+  // quality can drop a tier during play, so that tier gets a stand-in too. They stay, to hold the shaders.
+  async function warm() {
+    const run = ++warming; // a later run, or a lost context, ends this one at its next step
+    const say = text => { if (readiness.textContent !== text) readiness.textContent = text; };
+    const lost = () => renderer.getContext().isContextLost();
+    ready = false;
+    for (const old of standIns.splice(0)) old.dispose();
+    say(lost() ? LOST : PREPARING);
+    const rest = async (ms = 0) => {
+      for (;; ms = 250) {
+        await new Promise(done => setTimeout(done, ms));
+        if (disposed || run !== warming || lost()) return false;
+        const playing = skill.stats().state === 'playing';
+        say(playing ? WAITING : PREPARING);
+        if (!playing && now() - transportTime > .2) return true;
+      }
+    };
+    const staged = (group, work) => {
+      shown.clear(); shown.add(group);
+      try { work(); } finally { shown.clear(); shown.add(effects); }
+    };
+    if (!await rest()) return;
+    for (const tier of new Set([skill.stats().quality, ...(quality.value === 'adaptive' ? ['mobile'] : [])])) {
+      const group = new T.Group(), actor = standIn(group, tier);
+      standIns.push(actor);
+      group.traverse(part => { part.frustumCulled = false; }); // the resting camera may look elsewhere
+      staged(group, () => renderer.compile(scene, camera));
+      do { if (!await rest(16)) return; } while (!renderer.info.programs.every(program => program.isReady()));
+      for (const { at, vfx } of PRESETS[preset].cues) {
+        const longest = Math.max(...Object.values(vfx).map(({ duration = 0 }) => duration));
+        actor.seek(Math.min(at + .3*longest, actor.duration), transportTime);
+        staged(group, () => {
+          renderer.setScissorTest(true); renderer.setScissor(0, 0, 1, 1);
+          renderer.render(scene, camera);
+          renderer.setScissorTest(false);
+        });
+        actor.stop();
+        renderer.render(scene, camera);
+        if (!await rest()) return;
+      }
+    }
+    ready = true;
+    say('Effects ready');
+  }
   function configure(next, preserve = false) {
     const previous = preserve ? skill?.stats() : null;
     skill?.dispose();
     preset = next;
+    const gale = preset === 'gale-dance';
+    if (gale) fan ??= buildFan(T, world);
+    hammer.visible = !gale;
+    if (fan) fan.root.visible = gale;
+    galeLamp.visible = gale;
+    const activeAnchors = gale ? { ground: windGround, 'gale-whirl': whirlGround, ...dustSockets, samplePose: pose,
+      sampleWind: fan.launch, sampleBlade: fan.blade } : anchors;
     const spiritModel = preset === 'thunder-judgment' ? crown : preset === 'soul-reaper' ? souls : bird;
-    skill = createWeaponSkill(T, { parent: effects, weapon: hammer, anchors, camera, spiritModel,
-      preset, quality: quality.value, qualityHint: width < 580 ? 'mobile' : 'desktop', reducedMotion: reduce.checked,
-      audio: audioContext && { context: audioContext, spatial: false }, seed: 76 });
+    const cast = { weapon: gale ? fan.root : hammer, preset, reducedMotion: reduce.checked, seed: 76 };
+    // A stand-in only reads the anchors: it gets no pose to set, no camera to kick, no sound, and a spirit of its own.
+    const spiritCopy = spiritModel.clone();
+    standIn = (parent, quality) => createWeaponSkill(T, { ...cast, parent: parent.add(spiritCopy), spiritModel: spiritCopy,
+      anchors: { ...activeAnchors, samplePose: undefined }, quality });
+    skill = createWeaponSkill(T, { ...cast, parent: effects, anchors: activeAnchors, camera, spiritModel, quality: quality.value,
+      qualityHint: width < 580 ? 'mobile' : 'desktop', audio: audioContext && { context: audioContext, spatial: false } });
     skill.setMuted(muted);
     if (audioReady) void skill.unlockSound(); // The borrowed context is already running.
     const p = Math.min(previous?.position ?? 0, skill.duration);
@@ -649,9 +864,13 @@ export function mountWeaponUltimate(T, host, { autoFrame = true, initialQuality 
     seek.max = skill.duration; seek.value = p;
     const [title, note] = SHOTS[preset];
     deck.querySelector('h1').textContent = title;
+    deck.querySelector('header > p:first-child').textContent = gale ? 'Nine-rib folding fan' : 'Stormforged warhammer';
+    stage.setAttribute('aria-label', gale ? 'Interactive folding fan view' : 'Interactive warhammer view');
+    renderer.domElement.setAttribute('aria-label', gale ? 'Drag to orbit the procedural folding fan' : 'Drag to orbit the procedural warhammer');
     deck.querySelector('.ultimate-note').textContent = note;
     for (const button of presetButtons.children) button.setAttribute('aria-pressed', String(button.dataset.preset === preset));
     present();
+    void warm();
   }
   // A command alone leaves the camera kick off; advancing by no time puts it in the picture.
   function present() {
@@ -726,7 +945,9 @@ export function mountWeaponUltimate(T, host, { autoFrame = true, initialQuality 
   });
   listen(deck.querySelector('.ultimate-reset'), 'click', () => { azimuth = az0; elevation = el0; distance = HOME_DISTANCE; refresh(); });
   const canvas = renderer.domElement;
-  listen(canvas, 'webglcontextrestored', () => { needsDraw = true; });
+  // A lost context takes every shader with it. warm() waits for its return, then starts from the first cue.
+  listen(canvas, 'webglcontextlost', () => { void warm(); });
+  listen(canvas, 'webglcontextrestored', () => { renderer.render(scene, camera); void warm(); });
   listen(canvas, 'pointerdown', event => {
     if (!event.isPrimary || event.button !== 0) return;
     drag = [event.pointerId, event.clientX, event.clientY]; canvas.setPointerCapture(event.pointerId);
@@ -745,7 +966,9 @@ export function mountWeaponUltimate(T, host, { autoFrame = true, initialQuality 
 
   return {
     renderer, scene, camera, hammer, effects,
+    get weapon() { return preset === 'gale-dance' ? fan.root : hammer; },
     get preset() { return preset; },
+    get ready() { return ready; }, // every shader of this preset has been built and drawn once
     get duration() { return skill.duration; },
     get timeOnHost() { return skill.hostTime(skill.stats().position); },
     setPreset(name) { if (!Object.hasOwn(PRESETS, name)) throw new RangeError(`Unknown preset: ${name}`); configure(name); },
@@ -754,6 +977,7 @@ export function mountWeaponUltimate(T, host, { autoFrame = true, initialQuality 
     dispose() {
       if (disposed) return;
       disposed = true; cancelAnimationFrame(raf); abort.abort(); resized.disconnect(); skill.dispose();
+      for (const actor of standIns) actor.dispose();
       if (audioContext) void audioContext.close();
       const geometries = new Set(), materials = new Set();
       scene.traverse(object => {

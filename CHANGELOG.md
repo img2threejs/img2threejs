@@ -213,6 +213,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - These are internal foundation APIs. Automatic profile selection, plugin adapters, pass hooks,
   scene composition and live Jev qualification are not implied by these modules or their tests.
 
+## [2.6.1] — 2026-12-29
+
+### Added
+
+- [Wind effects](docs/vfx/wind.md) for the optional [weapon VFX library](docs/weapon-vfx.md): flying wind
+  blades, a tornado and a sweeping gust, with petals or leaves, dust and stones. The library now has 13
+  effects and 7 ready-made ultimates.
+- Gale Dance, a new preset on a simple folding fan: three cuts, a tornado, a short pause, then a gust across
+  the arena. It is in the weapon demo next to the six hammer presets.
+- The demo shows when its effects are ready. Playing or seeking early only delays the preparation, which
+  continues when the player is at rest.
+- A preset can list a weapon trail in a cue's `optional` field, so it is left out when the page has no blade
+  sampler. That field is now reserved for this list.
+
+### Changed
+
+- A custom effect module can ask for the particles and debris that are still free with `budgeted: true`. Such
+  a module fills and returns a borrowed stats object. Modules and presets made for 2.6.0 keep working,
+  unless they already use the newly reserved fields `optional` or `budgeted`.
+- Set the core version to `2.6.1` in the skill, README badge and new routing records.
+
+### Known limits
+
+- Some older transparent effects (lightning, weapon trails, energy, fire and destruction) can blend slightly
+  differently after a different first frame. The demo's preparation does not count as one. Wind does not do this.
+- Pressing Play before the demo says "Effects ready" works, but the first run can stutter.
+- Not measured on a physical phone or in Safari. The budgets are resource limits, not frame rates.
+- The limit of 2.6.0 still holds: with three or more overlapping fires on one anchor in a custom preset, a
+  returning fire can light the floor twice for about half a second. The bundled presets do not do this.
+
 ## [2.6.0] — 2026-12-29
 
 ### Added
@@ -866,6 +896,7 @@ and harness improvements to the underlying code generator.
 - Action-ready runtime hierarchy exposing pivots, sockets, and colliders.
 - Token-efficient, code-only output (diffable TypeScript + JSON spec, no binaries).
 
+[2.6.1]: https://github.com/img2threejs/img2threejs/compare/v2.6.0...v2.6.1
 [2.6.0]: https://github.com/img2threejs/img2threejs/compare/v2.5.1...v2.6.0
 [2.5.1]: https://github.com/img2threejs/img2threejs/compare/v2.5.0...v2.5.1
 [1.5.1]: https://github.com/img2threejs/img2threejs/compare/v1.5.0...v1.5.1

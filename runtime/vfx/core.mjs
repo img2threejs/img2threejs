@@ -10,16 +10,18 @@ export function qualityOf(name) {
   return QUALITY[name];
 }
 
-// Seeded generator: the same seed always yields the same sequence.
+// Random access to the same stream as createRandom; index starts at 1.
+export function randomAt(seed, index) {
+  let t = (seed + Math.imul(index, 0x6d2b79f5)) >>> 0;
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+
 export function createRandom(seed) {
-  let state = seed >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = state;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
+  const start = seed >>> 0;
+  let index = 0;
+  return () => randomAt(start, ++index);
 }
 
 function checkParam(id, name, rule, value) {
@@ -50,7 +52,7 @@ export function readParams(meta, input = {}) {
 }
 
 const cache = new WeakMap();
-function cachedParams(meta, input) {
+export function cachedParams(meta, input) {
   let byMeta = cache.get(input);
   if (!byMeta) cache.set(input, byMeta = new Map());
   let params = byMeta.get(meta);

@@ -15,6 +15,7 @@ const RECIPES = {
   'roar-swell': [['roar-swell', 0, 1], ['air-rip', 0.18, 0.25]],
   'heavy-impact': [['transient', 0, 1.46], ['body', 0.010, 0.91], ['sub-bass', 0.021, 0.43],
     ['stone-break', 0.041, 0.30], ['thunder', 0.078, 1.08], ['debris', 0.321, 0.30]],
+  'wind-whirl': [['wind-whirl', 0, 1]],
 };
 export const PRESETS = Object.freeze(Object.keys(RECIPES));
 export const META = {
@@ -75,6 +76,14 @@ const LAYERS = {
     const breath = Math.sin(Math.PI * u) ** 1.4;
     const pulse = 0.53 + 0.47 * Math.sin(2*Math.PI*(17*t + 5*t*t) + ph) ** 2;
     return breath * (pulse * (2.25 * lo + 1.21 * band) + 0.22 * sweep(t, 129, 51, 0.31) + 0.11 * n);
+  }],
+  'wind-whirl': [1.26, 0.49, (t, u, n, band, lo, ph, events, smooth) => {
+    const breath = (1 - Math.exp(-t*12)) * (1-u)**1.35;
+    // Two overlapping passes accelerate into the funnel and then slow as it opens.
+    const turn = TAU * (3.2*t + 4.1*t*t - 2*t*t*t);
+    const near = .64 + .23*Math.sin(turn + ph) + .13*Math.sin(turn*1.61 + 2*ph);
+    const upper = Math.sin(Math.PI*u)**1.4;
+    return breath * (3.5*lo + (1.9+.9*near)*smooth + near*((.72+1.2*upper)*band + .085*upper*n));
   }],
 };
 
