@@ -310,6 +310,56 @@ def scale_vector(component: dict[str, Any], transform: dict[str, Any]) -> str:
     return vector(None, [1, 1, 1])
 
 
+def hinge_frame_quaternion(hinge: dict[str, Any]) -> tuple[float, float, float, float]:
+    """Unit quaternion (x, y, z, w) turning local +Y onto the axisStart -> axisEnd direction."""
+    start, end = hinge["axisStart"], hinge["axisEnd"]
+    delta = [float(end[i]) - float(start[i]) for i in range(3)]
+    length = math.hypot(*delta)
+    x, y, z = (value / length for value in delta)
+    across = x * x + z * z
+    # 1 + y cancels to noise for an axis pointing almost straight down; the second form is the
+    # same number without the subtraction.
+    w = 1.0 + y if y >= 0 else across / (1.0 - y)
+    norm = math.hypot(z, x, w)
+    if norm == 0.0:
+        return (1.0, 0.0, 0.0, 0.0)
+    return (z / norm, 0.0, -x / norm, w / norm)
+
+
+def hinge_lines(component: dict[str, Any], name: str, parent: str, node_var: str, index: int) -> list[str]:
+    """Parent `node_var` through a pivot chain standing on the component's hinge axis.
+
+    parent -> frame -> hinge -> mount -> node. `frame` stands at axisStart with local Y along the
+    axis, `hinge` carries only the fold angle, and `mount` undoes `frame`. The node therefore keeps
+    its authored parent-frame transform, and at angle 0 the chain is the identity.
+    """
+    component_id = str(component.get("id") or f"component-{index}")
+    hinge = component["hinge"]
+    frame_var = local_var("hingeFrame", component_id, index)
+    hinge_var = local_var("hinge", component_id, index)
+    mount_var = local_var("hingeMount", component_id, index)
+    return [
+        f"  // Hinge: rotate hinges[{json.dumps(component_id)}].rotation.y to fold; +Y runs axisStart -> axisEnd.",
+        f"  const {frame_var} = new THREE.Group();",
+        f"  {frame_var}.name = {json.dumps(name + '__hingeFrame')};",
+        f"  {frame_var}.position.set({vector(hinge['axisStart'], [0, 0, 0])});",
+        f"  {frame_var}.quaternion.set({', '.join(map(str, hinge_frame_quaternion(hinge)))});",
+        f"  const {hinge_var} = new THREE.Group();",
+        f"  {hinge_var}.name = {json.dumps(name + '__hinge')};",
+        f"  {hinge_var}.rotation.y = {math.radians(hinge.get('restAngleDeg', 0))};",
+        f"  {hinge_var}.userData.hinge = {json.dumps(hinge)};",
+        f"  const {mount_var} = new THREE.Group();",
+        f"  {mount_var}.name = {json.dumps(name + '__hingeMount')};",
+        f"  {mount_var}.quaternion.copy({frame_var}.quaternion).invert();",
+        f"  {mount_var}.position.copy({frame_var}.position).negate().applyQuaternion({mount_var}.quaternion);",
+        f"  (nodes[{json.dumps(parent)}] ?? root).add({frame_var});",
+        f"  {frame_var}.add({hinge_var});",
+        f"  {hinge_var}.add({mount_var});",
+        f"  {mount_var}.add({node_var});",
+        f"  hinges[{json.dumps(component_id)}] = {hinge_var};",
+    ]
+
+
 class GeometryNotImplementedError(Exception):
     """A component's primitive is a valid VALID_PRIMITIVES member but geometry_for()
     has no codegen branch for it yet. Never silently substitute a box for this case —
@@ -2316,6 +2366,8 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
     }
     all_components = [item for item in spec.get("componentTree", []) if isinstance(item, dict)]
     components = filter_components_for_pass(spec, all_components, pass_id)
+    # Over every component, not this pass's, so the runtime type is the same at every pass.
+    has_hinges = any(component.get("hinge") is not None for component in all_components)
 
     lines: list[str] = [
         "import * as THREE from 'three';",
@@ -2341,6 +2393,7 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
         "  sockets: Record<string, THREE.Object3D>;",
         "  colliders: Record<string, unknown>;",
         "  destructionGroups: Record<string, THREE.Object3D[]>;",
+        *(["  hinges: Record<string, THREE.Object3D>;"] if has_hinges else []),
         "};",
         "",
         "type SculptMaterialSpec = Record<string, any>;",
@@ -3491,6 +3544,7 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
             "  const sockets: Record<string, THREE.Object3D> = {};",
             "  const colliders: Record<string, unknown> = {};",
             "  const destructionGroups: Record<string, THREE.Object3D[]> = {};",
+            *(["  const hinges: Record<string, THREE.Object3D> = {};"] if has_hinges else []),
         ]
     )
 
@@ -3654,7 +3708,11 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
                 "  }",
                 f"  {node_var}.userData.sculptComponent = {json.dumps(component, ensure_ascii=False)};",
                 f"  {node_var}.userData.actionProfile = {json.dumps(action_profile, ensure_ascii=False)};",
-                f"  (nodes[{json.dumps(str(parent))}] ?? root).add({node_var});",
+                *(
+                    hinge_lines(component, name, str(parent), node_var, index)
+                    if component.get("hinge") is not None
+                    else [f"  (nodes[{json.dumps(str(parent))}] ?? root).add({node_var});"]
+                ),
                 f"  nodes[{json.dumps(component_id)}] = {node_var};",
                 *geometry_lines,
                 # Attachment geometry (the endpoint branch above) already derives its exact
@@ -3906,10 +3964,12 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
     lines.extend(
         [
             "",
-            "  root.userData.sculptRuntime = { nodes, meshes, sockets, colliders, destructionGroups } satisfies ProceduralModelRuntime;",
+            "  root.userData.sculptRuntime = { nodes, meshes, sockets, colliders, destructionGroups"
+            f"{', hinges' if has_hinges else ''} }} satisfies ProceduralModelRuntime;",
             f"  root.userData.lookDevTargets = {json_literal(look_dev_targets)};",
             "  root.userData.actionReadiness = {",
-            "    note: 'Use root.userData.sculptRuntime.nodes for transforms, sockets for attachments, colliders for physics proxies, and destructionGroups for breakable sets.',",
+            "    note: 'Use root.userData.sculptRuntime.nodes for transforms, sockets for attachments, colliders for physics proxies, and destructionGroups for breakable sets."
+            f"{' Fold a hinged part with hinges[id].rotation.y, in radians.' if has_hinges else ''}',",
             "  };",
             "  return root;",
             "}",

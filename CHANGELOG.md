@@ -54,6 +54,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   generic authoring behavior above is from #210; the detail guide's missing-augmentation workaround
   applies only to release 2.0.1.
 
+### Added
+
+- A component can declare `hinge: {axisStart, axisEnd, restAngleDeg}`, an axis line in its parent's
+  frame, so lids, doors, covers and carton panels turn about an edge instead of their own centre
+  (#118). The factory exposes the fold as `sculptRuntime.hinges[id].rotation.y`, in radians;
+  children of a hinged part swing with it, so hinges chain. The authored transform is the angle-0
+  pose. Specs without a hinge generate the same source as before. Validation refuses a hinge
+  without a usable axis, and one that would have to move a skinned mesh.
+  Contract: `grimoire/readiness/joint_attachment.md`.
+
 ### Earlier changes
 
 - Make named host-model likeness review and candidate comparison available without installing or
