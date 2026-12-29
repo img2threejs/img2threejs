@@ -635,6 +635,17 @@ test('wind leaves destruction at least the rocks it can throw in every tier', as
   }
 });
 
+test('wind keeps to the debris that is left, whatever took the rest', async () => {
+  const { anchor, wind } = await stage('mobile');
+  try {
+    for (const debris of [30, 9, 2, 0]) {
+      wind.draw([cue(anchor, 'gust', { density: 1, grit: 1, size: 3 }), cue(anchor, 'whirl', { density: 1, grit: 1, size: 3 }, .1)], .4, { particles: 2000, debris });
+      const used = wind.stats().debris;
+      assert.ok(used <= debris && (used > 0 || debris < 3), `${used} of ${debris}`);
+    }
+  } finally { wind.dispose(); }
+});
+
 test('only the winds that are drawn share the room', async () => {
   const { anchor, wind } = await stage('mobile');
   const at = count => { wind.draw(Array.from({ length: count }, () => cue(anchor, 'gust', { density: 1, grit: 1, duration: 1.6 })), .37); return wind.stats(); };

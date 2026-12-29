@@ -240,6 +240,13 @@ test('an adapter written for 2.6.0 is called as before; only one that asks gets 
   const { particles, debris } = skill.stats();
   assert.deepEqual([particles, debris], [105, 23]);
   skill.dispose();
+  // Two that ask share one stats object; the second reports no debris and must not inherit the first one's.
+  const shared = debris => () => ({ budgeted: true, stats: out => Object.assign(out, { drawCalls: 1, triangles: 2, particles: 30, lights: 0 }, debris && { debris }) });
+  const pair = make({ quality: 'mobile', preset: PRESETS['thunder-judgment'], modules: { ...modules,
+    ...Object.fromEntries([adapter('destruction', shared(20)), adapter('smoke', shared(0))]) } });
+  pair.seek(1.6, 0);
+  assert.deepEqual([pair.stats().particles, pair.stats().debris], [60, 20], 'both stay');
+  pair.dispose();
 });
 
 test('camera remains additive and restores on seek out, stop and idempotent dispose', async () => {
