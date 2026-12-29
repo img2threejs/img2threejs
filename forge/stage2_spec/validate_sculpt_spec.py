@@ -17,6 +17,7 @@ from chirality import CHARACTER_LEFT_SIGN, check_pair, find_pairs  # noqa: E402
 from feature_acceptance_policy import feature_gate_failures, feature_review_policy
 from hair_profile import REJECTED_HAIR_PRIMITIVES, validate_hair_profile
 from material_physics import check_material_physics, check_open_boundary_sides
+from orchestrate_passes import completed_passes, pass_order as ledger_pass_order, uncredited_claims
 from sdf_primitives import validate_sdf_descriptor
 from vertex_paint import VertexPaintError, normalize_vertex_paint
 from subdivision import (
@@ -2154,46 +2155,6 @@ def validate_build_passes(spec: dict[str, Any], errors: list[str], warnings: lis
     return ids
 
 
-def review_completes_pass(
-    spec: dict[str, Any],
-    entry: dict[str, Any],
-    pass_id: str,
-) -> bool:
-    if entry.get("passId") != pass_id or entry.get("action") != "continue":
-        return False
-    visual = entry.get("visualEvidence")
-    if pass_id in VISUAL_PASS_IDS:
-        if not (
-            isinstance(visual, dict)
-            and visual.get("renderScreenshot")
-            and visual.get("comparisonImage")
-        ):
-            return False
-        score = entry.get("aiVisionScore")
-        threshold = entry.get("visualAcceptanceThreshold", 0.7)
-        if not is_number(score) or not is_number(threshold) or float(score) < float(threshold):
-            return False
-        if feature_gate_failures(spec, entry, pass_id):
-            return False
-    return True
-
-
-def completed_passes_from_history(spec: dict[str, Any], pass_ids: list[str]) -> list[str]:
-    history = spec.get("reviewHistory", [])
-    if not isinstance(history, list):
-        return []
-    completed: list[str] = []
-    for pass_id in pass_ids:
-        if any(
-            isinstance(entry, dict) and review_completes_pass(spec, entry, pass_id)
-            for entry in history
-        ):
-            completed.append(pass_id)
-        else:
-            break
-    return completed
-
-
 def validate_sculpt_pipeline(
     spec: dict[str, Any],
     build_pass_ids: list[str],
@@ -2229,8 +2190,15 @@ def validate_sculpt_pipeline(
     completed = pipeline.get("completedPasses", [])
     validate_string_array(completed, "sculptPipeline.completedPasses", errors)
     if isinstance(completed, list):
-        expected = completed_passes_from_history(spec, pass_order_ids or build_pass_ids)
-        if list(completed) != expected:
+        expected = completed_passes(spec, ledger_pass_order(spec))
+        claims = uncredited_claims(spec, expected)
+        if claims:
+            warnings.append(
+                "quality: sculptPipeline.completedPasses is out of sync with reviewHistory: it claims "
+                f"{', '.join(claims)} but the ledger credits {', '.join(expected) or 'no pass'}; "
+                "run stage3_build/orchestrate_passes.py sync <spec> --in-place"
+            )
+        elif list(completed) != expected:
             warnings.append("sculptPipeline.completedPasses is out of sync with reviewHistory; run stage3_build/orchestrate_passes.py sync")
         for pass_id in completed:
             if pass_id not in (pass_order_ids or build_pass_ids):

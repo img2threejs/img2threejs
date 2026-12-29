@@ -64,7 +64,12 @@ material-pass locality, lighting-pass real lights). Fix per `intake/quality_cont
 ## stage3_build/orchestrate_passes.py
 - `status spec.json` — current unlocked pass + required evidence.
 - `check spec.json --pass-id <pass>` — non-zero unless that pass is unlocked or already done.
-- `sync spec.json --in-place` — recompute `sculptPipeline` from `reviewHistory`.
+- `sync spec.json --in-place` — recompute `sculptPipeline` from `reviewHistory`. Exits 1 when a
+  `continue` review is not credited; it then writes only to remove passes the ledger does not credit.
+
+`sculptPipeline` is a cache. `reviewHistory` is the evidence, and the `STATUS` line is computed from
+it. If `completedPasses` lists a pass that `reviewHistory` does not credit, `--strict-quality` fails
+and the generator refuses to run until `sync`.
 
 Ordered passes: `blockout → structural-pass → form-refinement → material-pass → lighting-pass →
 interaction-pass → optimization-pass`. A pass unlocks only after the prior pass has a review with

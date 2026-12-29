@@ -54,6 +54,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   generic authoring behavior above is from #210; the detail guide's missing-augmentation workaround
   applies only to release 2.0.1.
 
+### Fixed
+
+- `sculptPipeline.completedPasses` can no longer pass for review evidence (#119). It is a cache of
+  `reviewHistory`: when it lists a pass the ledger does not credit, `--strict-quality` now fails and
+  the generator refuses to write; plain validation still passes with a warning. The `STATUS` line of
+  the pipeline scripts is computed from the ledger instead of repeating the stored values.
+  `orchestrate_passes.py sync` removes false claims even when it exits 1 for a ledger disagreement.
+
 ### Earlier changes
 
 - Make named host-model likeness review and candidate comparison available without installing or
