@@ -75,6 +75,17 @@ For quality-first work, capture three deliberate look-dev views before choosing 
 2. `grazing`: a low-angle hard or semi-hard key close-up that exposes smooth-plastic highlights, weak normals, uniform roughness, and texture tiling.
 3. `reference-match`: the source camera and lighting direction as closely as the available evidence allows.
 
+On a dark, rough material (near-black rubber, albedo around `#1A1B1D`, roughness 0.85) the grazing view
+cannot be judged by eye alone. The lit band is dim and the highlight is broad, so normal detail that is
+clear on a lighter part moves this one by one to three levels out of 255.
+
+- Compare high-frequency detail relative to the brightness of the lit band it sits in. Subtract what a
+  flat, relief-free patch of the reference shows: that part is compression noise, not relief.
+- If the reference still shows more relief than the render, stop raising normal strength or tiling. Use
+  displacement on a dense enough mesh, or geometry.
+- Keep the measured roughness. Pinning it to 1.0 to remove a hot band widens the highlight and weakens
+  normal detail by about another third.
+
 A material that only looks convincing in the reference-matched light has not passed. Fix its PBR response first, then tune the reference lighting.
 
 If the mismatch is mostly color/texture/lighting, choose `refine-code` only when the spec already has the above details. Otherwise choose `refine-spec` first.

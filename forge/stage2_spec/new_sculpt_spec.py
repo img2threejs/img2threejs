@@ -1809,6 +1809,7 @@ def make_spec(target_name: str, image: str | None, assessment_payload: dict | No
                 "acceptance": [
                     "Every required material feature group has local overrides or surfaceDetail tied to evidenceRefs.",
                     "A grazing-angle close-up proves that normal/height detail breaks highlights naturally and does not read as smooth plastic.",
+                    "On a dark, rough material a normal map moves the lit band by only a few levels out of 255: compare its detail with the reference relative to that band's own brightness, less the noise of a relief-free reference patch, and build relief the map cannot show with displacement or geometry.",
                     "AI vision comparison score meets selfCorrectLoop.visualAcceptance.threshold.",
                 ],
             },

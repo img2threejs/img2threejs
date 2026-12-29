@@ -54,6 +54,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   generic authoring behavior above is from #210; the detail guide's missing-augmentation workaround
   applies only to release 2.0.1.
 
+### Changed
+
+- New specs state how to judge `surface-pass` on dark, rough materials (#120). There a normal map moves
+  the lit band by only a few levels out of 255, so detail is compared relative to that band's brightness
+  and to a relief-free patch of the reference, and relief the map cannot show needs displacement or
+  geometry. `grimoire/feedback/shading_realism.md` explains the steps. No gate or threshold changed, and
+  existing specs keep their acceptance text.
+
 ### Earlier changes
 
 - Make named host-model likeness review and candidate comparison available without installing or
