@@ -137,18 +137,18 @@ const FAN_TRACK = [
   [0, .02, 1.17, .03, -.39, -.32, .12, .20],
   [.20, .64, 1.49, -.23, -1.43, -.67, .24, .59],
   [.29, .25, 1.55, .23, -.33, .03, .33, 1],
-  [.40, -.65, 1.69, .42, .99, .48, .08, .92],
-  [.60, -.65, 1.70, -.13, 1.37, .70, -.33, .56],
-  [.69, -.28, 1.39, .23, .33, .16, -.46, 1],
-  [.80, .62, 1.36, .39, -1.05, -.27, -.21, .94],
+  [.40, .30, 1.58, .30, .99, .48, .08, .92],
+  [.60, .10, 1.66, -.13, 1.37, .70, -.33, .56],
+  [.69, -.28, 1.45, .23, .33, .16, -.46, 1],
+  [.80, -.42, 1.40, .30, -1.05, -.27, -.21, .94],
   [1.07, .65, .92, .14, -1.14, -.39, .55, .45],
   [1.20, .14, 1.38, .32, -.15, .07, .15, 1],
   [1.34, -.49, 2.02, .01, .91, .48, -.44, .87],
   [1.52, -.29, 1.62, -.28, .64, 1.62, -.38, .66],
   [1.61, -.08, 1.37, -.24, .23, 2.42, -.13, .93],
-  [1.85, .36, 2.04, -.33, -.46, 4.90, .28, 1],
-  [2.13, .09, 1.87, -.21, .32, 6.44, -.26, .87],
-  [2.55, .14, 1.32, -.11, -.36, 6.13, .39, .27],
+  [1.82, -.20, 2.02, -.33, -.16, 4.90, .10, .34],
+  [2.13, -.31, 2.31, -.31, .13, 6.44, -.08, .27],
+  [2.55, .02, 1.36, -.20, -.36, 6.13, .39, .27],
   [2.80, -.17, 1.19, -.51, -.68, 5.64, .69, .17],
   [2.88, -.25, 1.11, -.56, -.73, 5.62, .72, .15],
   [2.95, -.26, 1.04, -.80, .10, 6.43, -.12, 1],
@@ -782,6 +782,26 @@ export function mountWeaponUltimate(T, host, { autoFrame = true, initialQuality 
     camera.updateProjectionMatrix();
     needsDraw = true;
   }
+  // Once a preset has rested for a moment, builds its shaders in the background and draws each cue into
+  // one pixel, a cue per task. Play then finds everything ready; an earlier command simply goes ahead.
+  async function warm(fresh) {
+    const resting = async ms => {
+      await new Promise(done => setTimeout(done, ms));
+      return !disposed && skill === fresh && skill.stats().state === 'stopped';
+    };
+    if (!await resting(250)) return;
+    renderer.compile(scene, camera);
+    do { if (!await resting(16)) return; } while (!renderer.info.programs.every(program => program.isReady()));
+    for (const { at, vfx } of PRESETS[preset].cues) {
+      const longest = Math.max(...Object.values(vfx).map(({ duration = 0 }) => duration));
+      skill.seek(Math.min(at + .3*longest, skill.duration), stamp());
+      renderer.setScissorTest(true); renderer.setScissor(0, 0, 1, 1);
+      renderer.render(scene, camera);
+      renderer.setScissorTest(false);
+      skill.stop(); present();
+      if (!await resting(0)) return;
+    }
+  }
   function configure(next, preserve = false) {
     const previous = preserve ? skill?.stats() : null;
     skill?.dispose();
@@ -813,6 +833,7 @@ export function mountWeaponUltimate(T, host, { autoFrame = true, initialQuality 
     deck.querySelector('.ultimate-note').textContent = note;
     for (const button of presetButtons.children) button.setAttribute('aria-pressed', String(button.dataset.preset === preset));
     present();
+    void warm(skill);
   }
   // A command alone leaves the camera kick off; advancing by no time puts it in the picture.
   function present() {

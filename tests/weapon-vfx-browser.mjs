@@ -95,6 +95,45 @@ test('the 390px touch deck can play, pause, seek and replay every preset, unlock
     });
     assert.deepEqual(restarted, { state: 'playing', position: 0 });
   }
+  // Frames with a cut, the whirl and the gust: every wind shader has to compile and reach the picture.
+  const contributions = time => page.evaluate(time => {
+    const d = window.weaponUltimate, gl = d.renderer.getContext(), ratio = d.renderer.getPixelRatio();
+    d.renderer.setPixelRatio(.4); // enough pixels to judge, few enough for a software renderer
+    const { drawingBufferWidth: w, drawingBufferHeight: h } = gl;
+    const read = () => {
+      d.renderer.render(d.scene, d.camera);
+      const pixels = new Uint8Array(w * h * 4);
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      return pixels;
+    };
+    d.seek(time);
+    const visible = [], full = read(), share = {};
+    d.effects.traverseVisible(node => { if (node.isMesh) visible.push(node); });
+    const wind = node => node.material.uniforms?.pigment, pieces = node => node.geometry.isInstancedBufferGeometry;
+    for (const [part, test] of Object.entries({ effects: () => true, strokes: node => wind(node) && !pieces(node),
+      pieces: node => wind(node) && pieces(node) })) {
+      const hidden = visible.filter(test);
+      for (const node of hidden) node.visible = false;
+      const bare = read();
+      for (const node of hidden) node.visible = true;
+      let changed = 0;
+      for (let i = 0; i < full.length; i += 4) if (Math.abs(full[i] - bare[i]) + Math.abs(full[i + 1] - bare[i + 1]) > 16) changed++;
+      share[part] = changed / (w * h);
+    }
+    d.renderer.setPixelRatio(ratio);
+    return share;
+  }, time);
+  await page.getByRole('button', { name: 'Gale Dance', exact: true }).tap({ force: true });
+  for (const tier of ['mobile', 'desktop']) {
+    await quality.selectOption(tier);
+    for (const [look, time] of [['cut', .38], ['whirl', 2.05], ['gust', 3.35]]) {
+      for (const [part, share] of Object.entries(await contributions(time))) {
+        assert.ok(share > .004, `${tier} ${look}: ${part} change ${(100 * share).toFixed(2)} % of the picture`);
+      }
+    }
+    assert.deepEqual(errors, [], `${tier} wind shaders compile`);
+  }
+  await quality.selectOption('mobile');
   await page.evaluate(() => {
     window.startedVoices = 0;
     const start = AudioBufferSourceNode.prototype.start;

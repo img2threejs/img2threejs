@@ -347,7 +347,7 @@ applications that choose to import them.
 
 **Latest GitHub release · [v2.6.0](https://github.com/img2threejs/img2threejs/releases/tag/v2.6.0)** · 2026-12-29
 
-- **Weapon VFX library** — Thirteen effects and seven ready-made ultimates share one clock, with seek, replay, generated sound and budgets for mobile, desktop and cinematic. It is [opt-in](docs/weapon-vfx.md).
+- **Weapon VFX library** — Twelve effects and six ready-made ultimates share one clock, with seek, replay, generated sound and budgets for mobile, desktop and cinematic. It is [opt-in](docs/weapon-vfx.md).
 - **VFX director** — An [offline workflow](docs/vfx-director.md) helps your agent plan an attack beat by beat, check desktop and mobile captures and keep only reviewed revisions.
 
 To use source newer than this release, [pin its full commit SHA](docs/INSTALL.md#install-a-pinned-release).

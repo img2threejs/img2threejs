@@ -17,8 +17,9 @@ function picture(parent) {
   const meshes = [];
   parent.updateMatrixWorld(true);
   parent.traverseVisible(node => { if (node.isMesh) meshes.push(node); });
-  return meshes.map(({ geometry: g, matrixWorld }) => ({
+  return meshes.map(({ geometry: g, material, matrixWorld }) => ({
     matrix: matrixWorld.toArray(), draw: g.drawRange.count, instances: g.instanceCount,
+    uniforms: Object.fromEntries(Object.entries(material.uniforms).map(([key, { value }]) => [key, value.toArray?.() ?? value])),
     attributes: Object.fromEntries(Object.entries(g.attributes).map(([key, attr]) => [key,
       [...(attr.isInstancedBufferAttribute ? attr.array.slice(0, g.instanceCount * attr.itemSize)
         : g.instanceCount === undefined && g.index ? attr.array.slice(0, (g.index.getX(g.drawRange.count - 1) + 1) * attr.itemSize) : attr.array)]])),
@@ -37,6 +38,33 @@ function extent(parent) {
   });
   assert.ok(points.length > 0);
   return new THREE.Box3().setFromPoints(points);
+}
+
+// Every carried piece of the visible winds. Its kind and seed identify it from one frame to the next.
+const KINDS = { '-1': 'fleck', 0: 'dust', 1: 'petal', 2: 'leaf', 3: 'stone' };
+function pieces(parent) {
+  const all = [];
+  parent.updateMatrixWorld(true);
+  parent.traverseVisible(node => {
+    const g = node.geometry;
+    if (!g?.isInstancedBufferGeometry) return;
+    const { centerSize: c, pieceShape: k } = g.attributes;
+    if (!k) return;
+    for (let i = 0; i < g.instanceCount; i++) {
+      const at = new THREE.Vector3().fromBufferAttribute(c, i);
+      all.push({ id: `${node.id} ${k.getX(i)} ${k.getZ(i)}`, kind: KINDS[k.getX(i)], alpha: k.getY(i), half: c.getW(i),
+        x: at.x, y: at.y, z: at.z, axis: Math.hypot(at.x, at.z), world: at.clone().applyMatrix4(node.matrixWorld) });
+    }
+  });
+  return all;
+}
+const mean = (rows, read) => rows.reduce((sum, row) => sum + read(row), 0) / rows.length;
+const loose = row => row.kind === 'petal' || row.kind === 'stone';
+
+// Pieces a viewer could still see in one frame and that are missing in the next.
+function lost(before, after) {
+  const left = new Set(after.map(({ id }) => id));
+  return before.filter(({ id, kind, alpha }) => alpha > (kind === 'dust' ? .12 : .2) && !left.has(id));
 }
 
 test('blade leaves its sampled launch point, advances, widens and retires before a later cut', async () => {
@@ -245,6 +273,28 @@ test('Gale Dance keeps its wind on original weapon and ground anchors without a 
   } finally { skill.dispose(); }
 });
 
+test('a copy of Gale Dance behaves like its name: the same optional trails, the same refused overrides', () => {
+  const copy = JSON.parse(JSON.stringify(PRESETS['gale-dance']));
+  const make = (preset, options = {}) => {
+    const parent = new THREE.Group(), weapon = new THREE.Group(), ground = new THREE.Group();
+    parent.add(weapon, ground);
+    return createWeaponSkill(THREE, { parent, weapon, anchors: { ground }, preset, ...options });
+  };
+  const seen = ['gale-dance', copy].map(preset => {
+    const skill = make(preset);
+    try { return [.2, .35, 2, 3.1].map(t => { skill.seek(t, 0); return skill.stats(); }); }
+    finally { skill.dispose(); }
+  });
+  assert.deepEqual(seen[0], seen[1]);
+  for (const preset of ['gale-dance', copy]) {
+    assert.throws(() => make(preset, { effects: { 'weapon-trail': { nonsense: 1 } } }), /weapon-trail: unknown parameter nonsense/);
+    assert.throws(() => make(preset, { effects: { 'gale-release': { 'weapon-trail': { duration: -1 } } } }), /weapon-trail\.duration/);
+  }
+  const strict = { ...copy, cues: copy.cues.map(({ optional, ...row }) => row) };
+  assert.throws(() => make(strict), /Missing anchors\.sampleBlade/);
+  assert.throws(() => make({ ...copy, cues: [{ ...copy.cues[0], optional: ['fire'] }] }), /can only list its own effects/);
+});
+
 test('wind public registries and gale-dance expose the same factory and a quiet gap before the largest hit', () => {
   assert.equal(typeof WEAPON_VFX_MODULES.wind, 'function');
   assert.equal(CATALOGUE.modules.find(meta => meta.id === 'wind'), META.wind);
@@ -259,4 +309,257 @@ test('wind public registries and gale-dance expose the same factory and a quiet 
   for (const effect of ['weapon-trail', 'destruction', 'particles', 'smoke', 'shockwave', 'camera-fx', 'sound']) {
     assert.ok(cues.some(c => c.vfx[effect]), effect);
   }
+});
+
+test('heading turns the travel, roll stands the crescent up, and floor is where pieces settle', async () => {
+  const { parent, anchor, wind } = await stage();
+  const middle = params => {
+    wind.draw([cue(anchor, 'blade', { speed: 8, ...params })], .5);
+    return extent(parent).getCenter(new THREE.Vector3());
+  };
+  try {
+    const ahead = middle({ heading: 0 }), across = middle({ heading: 90 }), back = middle({ heading: 180 });
+    assert.ok(ahead.z > 1 && Math.abs(ahead.x) < .5, ahead.toArray());
+    assert.ok(across.x > 1 && Math.abs(across.z) < .5, across.toArray());
+    assert.ok(back.z < -1, back.toArray());
+    const span = roll => {
+      wind.draw([cue(anchor, 'blade', { roll, grit: 0 })], .2);
+      const lip = parent.children.find(node => node.visible && node.isGroup && node !== anchor).children[0].geometry.attributes.position;
+      const box = new THREE.Box3().setFromArray(lip.array.slice(0, 21 * 2 * 3));
+      return box.getSize(new THREE.Vector3());
+    };
+    const flat = span(0), upright = span(90);
+    assert.ok(flat.x > 2 * flat.y && upright.y > 2 * upright.x, 'the leading edge turns with roll');
+    for (const look of ['blade', 'whirl', 'gust']) for (const floor of [-.8, .7]) {
+      wind.draw([cue(anchor, look, { floor })], .85);
+      const low = Math.min(...pieces(parent).map(({ y }) => y));
+      assert.ok(low >= floor && low < floor + .15, `${look} settles on ${floor}, not ${low}`);
+    }
+  } finally { wind.dispose(); }
+});
+
+test('size scales every carried piece, and the newest winds win a full pool', async () => {
+  const { parent, anchor, wind } = await stage('desktop', { maxActive: 1 });
+  try {
+    const halves = size => {
+      wind.draw([cue(anchor, 'gust', { size, density: 1, grit: 1 })], .3);
+      return new Map(pieces(parent).map(row => [row.id, row]));
+    };
+    const one = halves(1), half = halves(.5);
+    for (const kind of ['dust', 'fleck', 'petal', 'stone']) {
+      const rows = [...half.values()].filter(row => row.kind === kind && one.has(row.id) && one.get(row.id).half < .09);
+      if (kind !== 'dust') assert.ok(rows.length > 3, kind);
+      for (const row of rows) assert.ok(Math.abs(one.get(row.id).half / row.half - 2) < 1e-3, kind);
+    }
+    const dust = map => mean([...map.values()].filter(({ kind }) => kind === 'dust'), row => row.half);
+    assert.ok(Math.abs(dust(one) / dust(half) - 2) < .05, 'dust');
+    const away = new THREE.Group();
+    away.position.x = 40; parent.add(away);
+    wind.draw([cue(anchor, 'whirl'), cue(away, 'whirl', {}, .1)], .4);
+    assert.ok(pieces(parent).every(({ world }) => world.x > 20), 'the older wind gives way');
+  } finally { wind.dispose(); }
+});
+
+test('the whirl is a hollow funnel of evenly spaced strands that builds, peaks and unwinds', async () => {
+  for (const quality of Object.keys(QUALITY)) {
+    const { parent, anchor, wind } = await stage(quality);
+    const params = { duration: 1.12, radius: 2.6, height: 5, speed: 9.7, density: 1 };
+    const at = t => { wind.draw([cue(anchor, 'whirl', params)], t); return pieces(parent); };
+    try {
+      const peak = at(.5), air = peak.filter(({ kind, y }) => (kind === 'dust' || kind === 'fleck') && y > .4);
+      const wall = [];
+      for (let from = .5; from < 4.5; from += .5) {
+        const band = air.filter(({ y }) => y >= from && y < from + .5).map(({ axis }) => axis).sort((a, b) => a - b);
+        assert.ok(band.length > 8, `${quality}: the wall is filled at ${from}`);
+        const edge = band[Math.floor(band.length * .75)];
+        wall.push(edge);
+        assert.ok(band.filter(r => r > .78 * edge).length / band.length > .6, `${quality}: most air is on the wall at ${from}`);
+      }
+      assert.ok(wall.at(-1) > 2.4 * wall[0], `${quality}: narrow foot, wide mouth ${wall}`);
+      const heavy = peak.filter(row => loose(row) && row.y > 1);
+      assert.ok(heavy.length > 5 && mean(heavy, row => row.axis) > 1, `${quality}: petals and stones orbit the wall`);
+
+      // Strands: stored back half first, then front half, each twelve to sixteen long spirals.
+      const brush = parent.children.find(node => node.visible && node.isGroup && node !== anchor).children[0].geometry;
+      const { position, ink } = brush.attributes, rows = { mobile: 21, desktop: 29, cinematic: 37 }[quality];
+      const ribbons = brush.drawRange.count / 6 / (rows - 1), strands = ribbons / 2;
+      assert.ok(Number.isInteger(strands) && strands >= 12 && strands <= 16, `${quality}: ${strands} strands`);
+      const crossing = [];
+      for (let k = 0; k < strands; k++) {
+        const path = Array.from({ length: rows }, (_, s) => new THREE.Vector3().fromBufferAttribute(position, (k * rows + s) * 2));
+        assert.ok(path.every((point, s) => !s || point.y > path[s - 1].y), 'a strand only climbs');
+        assert.ok(path[0].y < .7 && path.at(-1).y > 3.8, 'a strand runs from the foot to the mouth');
+        let turned = 0;
+        for (let s = 1; s < rows; s++) {
+          const step = Math.atan2(path[s].z, path[s].x) - Math.atan2(path[s - 1].z, path[s - 1].x);
+          turned += Math.atan2(Math.sin(step), Math.cos(step));
+        }
+        assert.ok(turned > .7 * 2 * Math.PI, 'a strand winds around the axis');
+        assert.ok(ink.getZ(k * rows * 2) < .01 && ink.getZ((k * rows + rows - 1) * 2) < .01, 'its ends fade out');
+        const above = path.findIndex(({ y }) => y > 2), a = path[above - 1], b = path[above];
+        crossing.push(a.clone().lerp(b, (2 - a.y) / (b.y - a.y)));
+      }
+      const axis = { x: mean(crossing, ({ x }) => x), z: mean(crossing, ({ z }) => z) }; // the funnel leans
+      const bearings = crossing.map(({ x, z }) => (Math.atan2(z - axis.z, x - axis.x) + 2 * Math.PI) % (2 * Math.PI)).sort((a, b) => a - b);
+      const even = 2 * Math.PI / strands;
+      bearings.forEach((angle, k) => {
+        const gap = (bearings[(k + 1) % strands] - angle + 2 * Math.PI) % (2 * Math.PI);
+        assert.ok(Math.abs(gap - even) < .2 * even, `${quality}: gap ${gap} against ${even}`);
+      });
+
+      const early = at(.03), late = at(1.02);
+      assert.ok(Math.max(...early.map(({ y }) => y)) < .6 * Math.max(...peak.map(({ y }) => y)), 'it builds from the floor');
+      const spread = rows => mean(rows.filter(loose), row => row.axis), height = rows => mean(rows.filter(loose), row => row.y);
+      assert.ok(spread(late) > 1.35 * spread(peak), `${quality}: it opens, ${spread(peak)} to ${spread(late)}`);
+      assert.ok(height(late) < .6 * height(peak), `${quality}: its load falls, ${height(peak)} to ${height(late)}`);
+    } finally { wind.dispose(); }
+  }
+});
+
+test('no visible piece or stroke is cut off, at the end of a cue or in the middle of one', async () => {
+  for (const quality of ['mobile', 'desktop']) for (const look of ['blade', 'whirl', 'gust']) {
+    const { parent, anchor, wind } = await stage(quality);
+    const cues = [cue(anchor, look, { density: 1, grit: 1, opacity: 1 })];
+    try {
+      let before = [];
+      for (let frame = 0; frame <= 61; frame++) {
+        wind.draw(cues, frame / 60);
+        const after = pieces(parent);
+        assert.deepEqual(lost(before, after).map(({ kind, alpha }) => [kind, alpha]), [], `${quality} ${look} frame ${frame}`);
+        before = after;
+      }
+      assert.equal(before.length, 0);
+      wind.draw(cues, .9999);
+      parent.traverseVisible(node => {
+        const g = node.geometry;
+        if (!g?.attributes.ink) return;
+        for (let i = 0; i < g.drawRange.count; i++) assert.ok(g.attributes.ink.getZ(g.index.getX(i)) < .02, `${look} stroke`);
+      });
+    } finally { wind.dispose(); }
+  }
+});
+
+test('Gale Dance never drops a visible piece of wind between two frames', () => {
+  for (const quality of ['mobile', 'desktop']) {
+    const parent = new THREE.Group(), weapon = new THREE.Group(), ground = new THREE.Group();
+    parent.add(weapon, ground);
+    const skill = createWeaponSkill(THREE, { parent, weapon, anchors: { ground }, preset: 'gale-dance', quality, seed: 76 });
+    try {
+      let before = [];
+      for (let frame = 0; frame <= skill.duration * 60; frame++) {
+        skill.seek(Math.min(frame / 60, skill.duration), 0);
+        const after = pieces(parent).map(row => ({ ...row, id: row.id.split(' ').slice(1).join(' ') })); // slots shift as cues end
+        assert.equal(lost(before, after).length, 0, `${quality} at ${(frame / 60).toFixed(2)} s`);
+        before = after;
+      }
+    } finally { skill.dispose(); }
+  }
+});
+
+test('overlapping winds thin every layer alike, inside their share and whatever room is left', async () => {
+  for (const count of [2, 3]) {
+    const { parent, anchor, wind } = await stage('mobile');
+    const alone = await stage('mobile');
+    const winds = Array.from({ length: count }, (_, i) => cue(anchor, ['gust', 'whirl', 'blade'][i], { density: 1, grit: 1, duration: 1.4 }, .3 + .12 * i));
+    const tally = parent => {
+      const seen = {};
+      for (const { kind } of pieces(parent)) seen[kind] = (seen[kind] ?? 0) + 1;
+      return seen;
+    };
+    try {
+      const t = .85, free = {};
+      for (const row of winds) {
+        alone.wind.draw([{ ...row, anchor: alone.anchor }], t);
+        for (const [kind, n] of Object.entries(tally(alone.parent))) free[kind] = (free[kind] ?? 0) + n;
+      }
+      wind.draw(winds, t);
+      const crowded = tally(parent), shares = Object.keys(free).map(kind => crowded[kind] / free[kind]);
+      assert.ok(wind.stats().particles <= .45 * QUALITY.mobile.particles, `${wind.stats().particles} particles`);
+      assert.ok(Math.min(...shares) > .6 / count, `every layer remains: ${JSON.stringify([free, crowded])}`);
+      assert.ok(Math.max(...shares) < 1.45 * Math.min(...shares), `and by a like share: ${JSON.stringify([free, crowded])}`);
+      let before = [];
+      for (let frame = 0; frame <= 125; frame++) {
+        wind.draw(winds, frame / 60);
+        const after = pieces(parent).map(row => ({ ...row, id: row.id.split(' ').slice(1).join(' ') }));
+        assert.equal(lost(before, after).length, 0, `${count} winds, frame ${frame}`);
+        before = after;
+      }
+      wind.draw(winds, t, { particles: 120, debris: 3 });
+      const { particles, debris } = wind.stats();
+      assert.ok(particles > 60 && particles <= 120 && debris <= 3, `a small remainder is respected: ${particles}, ${debris}`);
+      assert.deepEqual(Object.keys(tally(parent)).sort(), Object.keys(free).sort(), 'no layer is missing in a small remainder');
+      wind.draw(winds, t, { particles: 0, debris: 0 });
+      assert.equal(wind.stats().particles, 0);
+    } finally { wind.dispose(); alone.wind.dispose(); }
+  }
+});
+
+test('up to three winds on mobile and four on desktop push no layer of an older preset off the screen', () => {
+  for (const [name, preset] of Object.entries(PRESETS)) {
+    if (name === 'gale-dance') continue;
+    for (const [quality, count] of [['mobile', 1], ['mobile', 2], ['mobile', 3], ['desktop', 4]]) {
+      const contact = preset.cues.find(({ hitStop }) => hitStop)?.at ?? 1.4;
+      const winds = Array.from({ length: count }, (_, i) => ({ id: `wind-${i}`, at: contact + .12 * i, anchor: 'ground',
+        vfx: { wind: { look: ['gust', 'whirl', 'gust', 'blade'][i], density: 1, grit: 1, duration: 1.4 } } }));
+      const cleared = [];
+      let drawing = false;
+      const modules = Object.fromEntries(Object.entries(WEAPON_VFX_MODULES).map(([id, create]) => [id, (...args) => {
+        const instance = create(...args), { clear } = instance;
+        instance.clear = () => { if (drawing) cleared.push(id); clear(); };
+        return instance;
+      }]));
+      const parent = new THREE.Group(), weapon = new THREE.Group(), ground = new THREE.Group();
+      parent.add(weapon, ground);
+      const skill = createWeaponSkill(THREE, { parent, weapon, modules, quality, seed: 5,
+        spiritModel: new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial()),
+        anchors: { ground, sampleBlade(t, base, tip) { base.set(t, 1, 0); tip.set(t, 2, 0); } },
+        preset: { ...preset, cues: [...preset.cues, ...winds] } });
+      try {
+        drawing = true;
+        for (let t = contact - .1; t < contact + 1.9; t += .05) {
+          skill.seek(t, 0);
+          const { particles, debris } = skill.stats();
+          assert.ok(particles <= QUALITY[quality].particles && debris <= QUALITY[quality].debris);
+        }
+        assert.deepEqual([...new Set(cleared)], [], `${name} with ${count} on ${quality}`);
+      } finally { drawing = false; skill.dispose(); }
+    }
+  }
+});
+
+test('only the used part of each buffer is sent to the GPU', async () => {
+  const { parent, anchor, wind } = await stage();
+  try {
+    wind.draw([cue(anchor, 'gust', { density: .4 })], .2);
+    let checked = 0;
+    parent.traverseVisible(({ geometry: g }) => {
+      if (!g) return;
+      for (const [name, attr] of Object.entries(g.attributes)) {
+        if (g.isInstancedBufferGeometry && !attr.isInstancedBufferAttribute) continue;
+        const used = g.isInstancedBufferGeometry ? g.instanceCount : g.index.getX(g.drawRange.count - 1) + 1;
+        assert.deepEqual(attr.updateRanges, [{ start: 0, count: used * attr.itemSize }], name);
+        assert.ok(used * attr.itemSize < .6 * attr.array.length, name);
+        checked++;
+      }
+    });
+    assert.equal(checked, 7);
+  } finally { wind.dispose(); }
+});
+
+test('a launched blade keeps its origin with only an authored pose, in playback and after a seek', () => {
+  const parent = new THREE.Group(), weapon = new THREE.Group();
+  parent.add(weapon);
+  const skill = createWeaponSkill(THREE, { parent, weapon, anchors: { samplePose(t) { weapon.position.x = 12 * t; } },
+    preset: { duration: 2, cues: [{ id: 'cut', at: .5, anchor: 'weapon', vfx: { wind: { look: 'blade', duration: 1 } } }] } });
+  const origin = () => parent.children.find(node => node !== weapon && node.isGroup && node.visible).position.x;
+  try {
+    skill.seek(.9, 0);
+    assert.ok(Math.abs(origin() - 6) < 1e-6, `launched at 6, drawn at ${origin()}`);
+    assert.equal(weapon.position.x, 12 * .9, 'the current pose is put back');
+    skill.stop(); skill.play(0);
+    for (let t = 0; t < .9; t += .05) skill.advance(t);
+    skill.advance(.9);
+    assert.ok(Math.abs(origin() - 6) < 1e-6);
+    assert.ok(Math.abs(weapon.position.x - 12 * .9) < 1e-6);
+  } finally { skill.dispose(); }
 });

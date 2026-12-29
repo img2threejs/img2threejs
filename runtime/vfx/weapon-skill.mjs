@@ -24,11 +24,12 @@ function readPreset(preset) {
   if (!(Number.isFinite(preset?.duration) && preset.duration > 0)) throw new RangeError('A custom preset needs a positive duration in seconds');
   if (!Array.isArray(preset.cues)) throw new TypeError('A custom preset needs an array of cues');
   const ids = new Set();
-  for (const { id, at, hitStop = 0, vfx } of preset.cues) {
+  for (const { id, at, hitStop = 0, vfx, optional = [] } of preset.cues) {
     if (typeof id !== 'string' || !id || ids.has(id)) throw new RangeError(`Preset cue ids must be unique, nonempty strings: ${id}`);
     ids.add(id);
     if (![at, hitStop].every(x => Number.isFinite(x) && x >= 0) || at > preset.duration) throw new RangeError(`Preset cue ${id} has an invalid at or hitStop`);
     if (!vfx || typeof vfx !== 'object') throw new TypeError(`Preset cue ${id} needs a vfx object`);
+    if (!Array.isArray(optional) || optional.some(name => !Object.hasOwn(vfx, name))) throw new RangeError(`Preset cue ${id} can only list its own effects as optional`);
   }
   return preset;
 }
@@ -46,10 +47,8 @@ function effectParams(meta, params, intensity) {
   return Object.freeze(scaled);
 }
 
-function compile(preset, { modules, metadata, weapon, anchors, effects, intensity, audio, camera, spiritModel }) {
+function compile(preset, { modules, metadata, weapon, anchors, effects, intensity, audio, camera, spiritModel, sampleLaunch }) {
   const factories = new Map();
-  // Gale Dance also runs on its original two mounts; the new fan sweep needs history.
-  const omitGaleTrail = preset === PRESETS['gale-dance'] && anchors.sampleBlade === undefined;
   const cueIds = new Set(preset.cues.map(cue => cue.id));
   const effectIds = new Set(preset.cues.flatMap(cue => Object.keys(cue.vfx)));
   for (const [id, override] of Object.entries(effects)) {
@@ -65,19 +64,22 @@ function compile(preset, { modules, metadata, weapon, anchors, effects, intensit
   let bladeBase;
   const sampleWind = anchors.sampleWind ?? (typeof anchors.sampleBlade === 'function'
     ? (at, _anchor, out) => anchors.sampleBlade(at, bladeBase, out) : undefined);
-  const cues = preset.cues.map(({ id, at, anchor, vfx, hitStop }) => {
+  const cues = preset.cues.map(({ id, at, anchor, vfx, hitStop, optional = [] }) => {
     const params = {};
     for (const [name, defaults] of Object.entries(vfx)) {
       const global = effects[name], local = effects[id] === false ? false : effects[id]?.[name];
       if (global === false || local === false || (name === 'sound' && !audio) || (name === 'camera-fx' && !camera)
-        || (name === 'spirit' && metadata && !spiritModel) || (name === 'weapon-trail' && omitGaleTrail)) continue;
+        || (name === 'spirit' && metadata && !spiritModel)) continue;
       const create = Object.hasOwn(modules, name) ? modules[name] : undefined;
       if (typeof create !== 'function') throw new Error(`Missing weapon VFX module: ${name} (cue ${id})`);
       const meta = create.META ?? modules.META?.[name] ?? metadata?.[name];
       if (meta?.id !== name || meta.params?.duration?.type !== 'number') {
         throw new Error(`Missing or invalid META for weapon VFX module: ${name} (cue ${id})`);
       }
-      params[name] = effectParams(meta, { ...defaults, ...global, ...local }, intensity);
+      const checked = effectParams(meta, { ...defaults, ...global, ...local }, intensity);
+      // A sweep needs weapon history. An optional one is left out, once its values are known to be valid.
+      if (name === 'weapon-trail' && anchors.sampleBlade === undefined && optional.includes(name)) continue;
+      params[name] = checked;
       duration = Math.max(duration, at + params[name].duration);
       factories.set(name, create);
     }
@@ -91,6 +93,8 @@ function compile(preset, { modules, metadata, weapon, anchors, effects, intensit
       if (anchors.sampleWind !== undefined && typeof anchors.sampleWind !== 'function') throw new TypeError('anchors.sampleWind must be a function');
       cue.sampleWind = anchors.sampleWind || (cue.anchor === (anchors.weapon ?? weapon) ? sampleWind : undefined);
       if (cue.sampleWind && !anchors.sampleWind) bladeBase ??= cue.anchor.position?.clone();
+      // Without a sampler the authored pose still tells where the weapon was at release.
+      if (typeof anchors.samplePose === 'function') cue.sampleWind ??= sampleLaunch;
     }
     if (params['weapon-trail']) {
       if (typeof anchors.sampleBlade !== 'function') throw new Error(`Missing anchors.sampleBlade (cue ${id})`);
@@ -146,8 +150,13 @@ export function createWeaponSkill(THREE, {
   const adaptive = quality === 'adaptive';
   let tier = adaptive ? qualityHint : quality;
   let budget = qualityOf(tier);
+  let shown = 0;
   const { cues, duration, factories } = compile(readPreset(preset), {
-    modules, metadata, weapon, anchors, effects, intensity, audio, camera, spiritModel,
+    modules, metadata, weapon, anchors, effects, intensity, audio, camera, spiritModel, sampleLaunch(at, anchor, out) {
+      anchors.samplePose(at, cues);
+      anchor.getWorldPosition(out);
+      anchors.samplePose(shown, cues);
+    },
   });
   const timing = hitStops(cues);
   const createSound = factories.get('sound');
@@ -200,12 +209,13 @@ export function createWeaponSkill(THREE, {
     draw(timeline, position) {
       // The camera adapter takes its kick off before the caller writes an authored pose.
       for (const instance of visuals) instance.lift?.();
-      anchors.samplePose?.(position, timeline);
+      anchors.samplePose?.(shown = position, timeline);
       drawCalls = triangles = particles = lights = debris = 0;
       for (const instance of visuals) {
         remaining.particles = budget.particles - particles;
         remaining.debris = budget.debris - debris;
         instance.draw(timeline, position, remaining);
+        layerStats.debris = 0; // a module that reports none must not inherit the previous one's
         const stats = instance.stats(layerStats), pieces = stats.debris ?? 0;
         if (particles + stats.particles > budget.particles || lights + stats.lights > budget.lights || debris + pieces > budget.debris) {
           instance.clear();

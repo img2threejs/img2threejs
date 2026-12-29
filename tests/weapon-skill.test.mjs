@@ -194,6 +194,24 @@ test('seven presets validate against META and their authored story beats are dis
   skill.dispose();
 });
 
+test('a module that reports no debris is not charged with the debris of the one before it', async () => {
+  const { make, modules, PRESETS } = await fixture();
+  const report = (id, stats) => {
+    const base = modules[id], create = (...args) => ({ ...base(...args), stats });
+    create.META = base.META;
+    return [id, create];
+  };
+  const quiet = (out = {}) => Object.assign(out, { drawCalls: 1, triangles: 2, particles: 30, lights: 0 });
+  const skill = make({ quality: 'mobile', preset: PRESETS['thunder-judgment'], modules: { ...modules, ...Object.fromEntries([
+    report('destruction', (out = {}) => Object.assign(quiet(out), { debris: 20 })),
+    report('shockwave', quiet), report('particles', quiet), report('smoke', quiet),
+  ]) } });
+  skill.seek(1.6, 0);
+  const { particles, debris } = skill.stats();
+  assert.deepEqual([particles, debris], [120, 20], 'all four layers stay');
+  skill.dispose();
+});
+
 test('camera remains additive and restores on seek out, stop and idempotent dispose', async () => {
   const { make, camera, created, drawn } = await fixture();
   const skill = make();

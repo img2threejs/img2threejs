@@ -1,6 +1,6 @@
 # Wind
 
-Three cues share an action-time flow for bright air, grounded dust and tumbling debris. `blade` launches a thick crescent with a bright lip, shadowed inner edge and a score on the floor; `whirl` raises a skirt into a hollow funnel with independently turning layers; `gust` drives a fan-shaped wall over the floor and leaves dust and pieces in its wake. Translucent petals or leaves bend and tumble as the load lifts and falls.
+Three cues share an action-time flow for bright air, grounded dust and tumbling debris. `blade` launches a thick crescent with a bright lip, shadowed inner edge and a score on the floor; `whirl` raises a hollow funnel with a narrow foot and a wide mouth: long strands wind up its wall at one pitch, dust and debris ride the same wall, and the far side is darker than the near one. It builds from the floor, peaks, then opens and lets its load fall. `gust` bursts out at contact, drives a fan-shaped wall over the floor and leaves billows of dust and pieces in its wake. Dust is dark underneath and lit on the side that faces the impact. Translucent petals or leaves bend and tumble as the load lifts and falls.
 
 ```js
 import { createWind } from '../../runtime/vfx/wind.mjs';
@@ -17,7 +17,7 @@ wind.draw(cues, 0.58);
 | `look` | `blade` (`blade`, `whirl`, `gust`) | Travelling crescent, rising funnel or directional floor push. |
 | `carried` | `petals` (`petals`, `leaves`) | Rounded, notched silhouettes or narrow pointed silhouettes. |
 | `duration` | 1.05 s (0.15–5) | Lifetime ceiling, including the breakdown and fade. |
-| `radius` | 1.35 (0.2–6) | Base lateral extent in effect-parent units. |
+| `radius` | 1.35 (0.2–6) | Base lateral extent in effect-parent units; for the whirl, the radius of the mouth. |
 | `height` | 2.65 (0.12–7) | Whirl height; the gust uses a fraction for the height of the rolling front. The blade is shaped by `radius` and `roll`. |
 | `speed` | 6.8 (0.2–22) | Forward travel for blade/gust, angular flow for whirl. |
 | `heading` | 0° (−360–360) | Turns +Z toward +X around the effect parent's up axis. The whirl mainly uses it to rotate the seeded pattern. |
@@ -34,12 +34,14 @@ wind.draw(cues, 0.58);
 
 | Tier | Ribbons + dust + fine streamers + petals/leaves + stone / cue (capacity) | Debris across all cues | Draws / lights per cue |
 | --- | --- | --- | --- |
-| Mobile | 28 + 108 + 570 + 178 + 21 | ≤30 | ≤2 / 0 |
+| Mobile | 28 + 108 + 560 + 178 + 21 | ≤30 | ≤2 / 0 |
 | Desktop | 56 + 272 + 3150 + 510 + 78 | ≤150 | ≤2 / 0 |
 | Cinematic | 76 + 410 + 5150 + 760 + 136 | ≤500 | ≤2 / 0 |
 
-The factory takes `{ quality, seed, maxActive }` (`maxActive` defaults to 4, range 1–8). Newest live cues win when the pool is full. Streaks, dust and pieces are charged as particles; carried pieces with a half-length of at least 0.104 effect units also count as debris. The composer admits only as much as remains after higher-priority layers; when no debris capacity remains, big pieces are skipped without dropping the fine air and dust. No textures, post pass or lights are needed.
+The factory takes `{ quality, seed, maxActive }` (`maxActive` defaults to 4, range 1–8). Newest live cues win when the pool is full. Streaks, dust and pieces are charged as particles; carried pieces with a half-length of at least 0.104 effect units also count as debris. A whirl stores its 6 to 16 strands twice, for the far and the near side, so they count twice.
 
-For a moving weapon, pass `anchors.sampleWind(at, anchor, out)` to `createWeaponSkill`, or `cue.sampleWind` to the standalone adapter. Write the blade's launch socket in **world** space at its cue time without changing the live pose. A composed blade mounted at `weapon` also accepts the historical tip from `anchors.sampleBlade` if no `sampleWind` is given. With neither sampler, wind uses the anchor's current world position: use a static launch anchor rather than a child that keeps moving after release. Headings, size and floor stay in the uniformly scaled effect parent's space. Position and cue index define the picture; draw in either direction and clear or dispose without modifying a borrowed anchor.
+All winds together use at most 45 % of the tier's particles, which leaves every bundled preset room for its other layers. One wind fits in that share. When several overlap, each keeps the same part of its dust, streamers, petals and stones; pieces that have to go fade out in the 0.15 s before the next wind starts. When no debris capacity remains, a big piece is drawn just below the size that counts instead of being left out. No piece outlives its cue, so nothing vanishes when a cue ends. No textures, post pass or lights are needed.
 
-Keep the funnel hollow. Contrast the bright turning layers with warm dust and leave gaps so the back half and the weapon stay visible. Use separate blade cues with independent roll, radius and timing rather than stretching one blade over several cuts.
+For a moving weapon, pass `anchors.sampleWind(at, anchor, out)` to `createWeaponSkill`, or `cue.sampleWind` to the standalone adapter. Write the blade's launch socket in **world** space at its cue time without changing the live pose. A composed blade mounted at `weapon` also accepts the historical tip from `anchors.sampleBlade` if no `sampleWind` is given. With neither sampler, `createWeaponSkill` calls `anchors.samplePose` for the release time, reads the anchor and puts the current pose back; the pose must then depend on time alone. Without `samplePose` either, or in the standalone adapter, wind uses the anchor's current world position: use a static launch anchor rather than a child that keeps moving after release. Headings, size and floor stay in the uniformly scaled effect parent's space. Position and cue index define the picture; draw in either direction and clear or dispose without modifying a borrowed anchor.
+
+Leave the funnel hollow and keep the weapon small or folded inside it, so the wall stays readable. Give the whirl more height than mouth radius. Use separate blade cues with independent roll, radius and timing rather than stretching one blade over several cuts.

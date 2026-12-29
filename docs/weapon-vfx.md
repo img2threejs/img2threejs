@@ -8,7 +8,7 @@ sound plays without an explicit unlock. Individual factory imports such as
 `WEAPON_VFX_MODULES` and `createWeaponSkill`.
 
 The minimum supported Three.js is r160. The six hammer presets were drawn on r160, r164, r165, r170,
-r186 and r188 with Chromium/WebGL 2. The demo uses the pinned 0.188.0 dev dependency.
+r186 and r188 with Chromium/WebGL 2, and Gale Dance on r160, r164, r170, r186 and r188. The demo uses the pinned 0.188.0 dev dependency.
 r158 and older lack a buffer method the library needs.
 From r188, hemisphere and ambient lights also reflect on standard and physical materials, so metal in
 your scene may look brighter; lower that light if needed. The effects' own shaders are unchanged.
@@ -97,8 +97,9 @@ authored `duration`, `preset`, `gain` and `pitch`.
 The trail needs a deterministic `sampleBlade` whenever it is enabled: sample both real endpoints at
 the requested time without moving the current render pose. For wind blades launched from a moving
 weapon, `sampleWind` evaluates the specified socket at the cue's release time, not the current time.
-The ordinary weapon mount can use the tip from `sampleBlade` instead. Use a world-static launch
-anchor if neither is available. `samplePose` runs before FX and on clear.
+The ordinary weapon mount can use the tip from `sampleBlade` instead. With neither, the skill calls
+`samplePose` for the release time and then puts the current pose back. Use a world-static launch
+anchor if none of the three is available. `samplePose` runs before FX and on clear.
 `anchors[cueId]` can override a cue's default mount. Without a camera, audio context, or spirit
 model, the corresponding optional adapter is omitted. The camera kick is added to your pose for the
 frame being drawn. Call `restoreCamera()` after rendering: controls that read the kicked camera
@@ -173,7 +174,9 @@ two slow samples, and frames in between slowly do the same. It stays in the curr
    own code and pass the object itself: `preset: { duration, cues }`.
    Place charge, commitment, contact, consequence and recovery at separate action times. Attach
    bounded `hitStop` to contact only where a hold serves the action. Give each cue a stable `id` and
-   named `anchor`; `ground` must be world-static. Keep the loudest cue distinct.
+   named `anchor`; `ground` must be world-static. Keep the loudest cue distinct. List a
+   `weapon-trail` in the cue's `optional: ['weapon-trail']` if the action also works without it:
+   it is then left out when the host has no `sampleBlade`. Its values and overrides are still checked.
 2. Fill `vfx` with module IDs and only parameters in their `META.params`. `effects[moduleId]`
    overrides a layer, and `effects[cueId][moduleId]` overrides one cue; either can be `false`.
    `effects[cueId]: false` silences a whole cue and keeps its hit-stop, so the timing stays.
