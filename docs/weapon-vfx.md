@@ -118,7 +118,9 @@ together, or the first of two similar ones. The other then burns without lightin
 that changes to a fire on another anchor fades out first, moves while dark and fades in again. A lamp
 that passes to a new fire on the same anchor stays lit and crosses from the old light to the new one,
 so a second strike on one spot does not darken the floor. A fire that had to wait until another burnt
-out fades in only then.
+out fades in only then. Known limit: with three or more overlapping fires on one anchor, a fire that
+a newer one hid and that returns when another burns out can light the floor from two lamps for about
+half a second, so the floor is briefly too bright. The bundled presets do not do this.
 `stats().lamps` counts them; `stats().lights` counts the lit ones.
 
 `unlockSound()` must follow a user gesture. It then prepares the preset's sounds in short background
