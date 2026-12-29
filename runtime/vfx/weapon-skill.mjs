@@ -48,6 +48,8 @@ function effectParams(meta, params, intensity) {
 
 function compile(preset, { modules, metadata, weapon, anchors, effects, intensity, audio, camera, spiritModel }) {
   const factories = new Map();
+  // Gale Dance also runs on its original two mounts; the new fan sweep needs history.
+  const omitGaleTrail = preset === PRESETS['gale-dance'] && anchors.sampleBlade === undefined;
   const cueIds = new Set(preset.cues.map(cue => cue.id));
   const effectIds = new Set(preset.cues.flatMap(cue => Object.keys(cue.vfx)));
   for (const [id, override] of Object.entries(effects)) {
@@ -68,7 +70,7 @@ function compile(preset, { modules, metadata, weapon, anchors, effects, intensit
     for (const [name, defaults] of Object.entries(vfx)) {
       const global = effects[name], local = effects[id] === false ? false : effects[id]?.[name];
       if (global === false || local === false || (name === 'sound' && !audio) || (name === 'camera-fx' && !camera)
-        || (name === 'spirit' && metadata && !spiritModel)) continue;
+        || (name === 'spirit' && metadata && !spiritModel) || (name === 'weapon-trail' && omitGaleTrail)) continue;
       const create = Object.hasOwn(modules, name) ? modules[name] : undefined;
       if (typeof create !== 'function') throw new Error(`Missing weapon VFX module: ${name} (cue ${id})`);
       const meta = create.META ?? modules.META?.[name] ?? metadata?.[name];

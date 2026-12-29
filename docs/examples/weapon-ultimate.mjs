@@ -8,7 +8,7 @@ const SHOTS = {
   'frost-shatter': ['Frost Shatter', 'Still air, then a brittle fracture.', 1.57, .55],
   'void-collapse': ['Void Collapse', 'A long pull into a single implosion.', 1.96, .85],
   'solar-eruption': ['Solar Eruption', 'A warning pulse before the main blast.', 1.37, .48],
-  'gale-dance': ['Gale Dance', 'Three cuts, a coil of wind, then a full opening.', 2.82, .34],
+  'gale-dance': ['Gale Dance', 'Three cuts, a rising funnel, then an arena-wide sweep.', 2.95, 2.76],
 };
 export const ULTIMATE_BEATS = Object.fromEntries(Object.entries(SHOTS).map(([name, [, , hit, anticipation]]) =>
   [name, { anticipation, commitment: name === 'soul-reaper' ? 1.15 : hit - .033, contact: hit, 'contact-050': hit + .05,
@@ -16,6 +16,7 @@ export const ULTIMATE_BEATS = Object.fromEntries(Object.entries(SHOTS).map(([nam
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const smooth = x => x * x * (3 - 2 * x);
+const ease = (a,b,t) => smooth(clamp((t-a)/(b-a),0,1));
 const mix = (a, b, x) => a + (b - a) * x;
 const REST = [.24, 2.83, .04, .62, -.27, .06];
 const HOME_DISTANCE = 9.3;
@@ -130,27 +131,31 @@ export function createPoseSampler(T) {
       singularity: well, 'draw-atmosphere': well }) };
 }
 
-// [action seconds, pivot XYZ, roll/yaw/pitch, opening]. Angles are unwrapped through the spin.
+const GALE_CUTS = [.29,.69,1.20];
+// [action seconds, pivot XYZ, bank/yaw/pitch, spread]. Angles are unwrapped through the spin.
 const FAN_TRACK = [
-  [0, .10, 1.13, .04, -.32, -.30, .10, .10],
-  [.19, .51, 1.57, .01, -.97, -.49, .14, .70],
-  [.25, .38, 1.65, .09, -.54, -.35, .26, .97],
-  [.39, -.47, 1.78, .07, .82, .34, .07, .75],
-  [.62, -.56, 1.58, .03, .98, .37, -.14, .48],
-  [.65, -.45, 1.54, .12, .57, .39, -.30, .97],
-  [.84, .51, 1.47, .05, -.85, -.27, -.07, .81],
-  [.99, .34, 1.13, .14, -.61, -.40, .33, .44],
-  [1.05, .23, 1.40, .19, -.24, -.27, .19, 1],
-  [1.29, -.16, 1.98, -.01, .64, .66, -.34, .80],
-  [1.53, -.11, 1.83, -.13, .21, 1.98, -.18, .64],
-  [1.84, .30, 1.65, -.25, -.37, 4.25, .21, .86],
-  [2.16, .02, 1.71, .0, .24, 6.01, -.08, .73],
-  [2.51, .17, 1.37, .07, -.28, 6.19, .32, .26],
-  [2.73, .08, 1.32, .18, -.26, 6.20, .39, .11],
-  [2.82, .14, 1.53, .25, .21, 6.16, .19, 1],
-  [3.01, .27, 1.50, .39, .45, 6.65, -.27, 1],
-  [3.46, .15, 1.49, .27, -.19, 6.04, -.12, .82],
-  [4.41, .10, 1.13, .04, -.32, 5.98, .10, .10],
+  [0, .02, 1.17, .03, -.39, -.32, .12, .20],
+  [.20, .64, 1.49, -.23, -1.43, -.67, .24, .59],
+  [.29, .25, 1.55, .23, -.33, .03, .33, 1],
+  [.40, -.65, 1.69, .42, .99, .48, .08, .92],
+  [.60, -.65, 1.70, -.13, 1.37, .70, -.33, .56],
+  [.69, -.28, 1.39, .23, .33, .16, -.46, 1],
+  [.80, .62, 1.36, .39, -1.05, -.27, -.21, .94],
+  [1.07, .65, .92, .14, -1.14, -.39, .55, .45],
+  [1.20, .14, 1.38, .32, -.15, .07, .15, 1],
+  [1.34, -.49, 2.02, .01, .91, .48, -.44, .87],
+  [1.52, -.29, 1.62, -.28, .64, 1.62, -.38, .66],
+  [1.61, -.08, 1.37, -.24, .23, 2.42, -.13, .93],
+  [1.85, .36, 2.04, -.33, -.46, 4.90, .28, 1],
+  [2.13, .09, 1.87, -.21, .32, 6.44, -.26, .87],
+  [2.55, .14, 1.32, -.11, -.36, 6.13, .39, .27],
+  [2.80, -.17, 1.19, -.51, -.68, 5.64, .69, .17],
+  [2.88, -.25, 1.11, -.56, -.73, 5.62, .72, .15],
+  [2.95, -.26, 1.04, -.80, .10, 6.43, -.12, 1],
+  [3.11, -.38, 1.13, -.70, .67, 6.72, -.48, 1],
+  [3.30, -.15, 1.28, -.52, .25, 6.38, -.17, .95],
+  [3.76, .07, 1.40, .02, -.15, 6.17, -.11, .78],
+  [4.49, .02, 1.17, .03, -.39, 5.96, .12, .20],
 ];
 
 function buildFan(T, world) {
@@ -158,25 +163,40 @@ function buildFan(T, world) {
   root.name = 'Nine-rib folding fan';
   root.visible = false;
   world.add(root);
-  const wood = new T.MeshStandardMaterial({ color: 0x614030, metalness: .19, roughness: .45 });
-  const guard = new T.MeshStandardMaterial({ color: 0xc99a5b, metalness: .62, roughness: .38 });
-  const hinge = new T.Mesh(new T.CylinderGeometry(.125, .125, .12, 16), guard);
+  const wood = new T.MeshStandardMaterial({ color: 0x302224, metalness: .34, roughness: .39 });
+  const guard = new T.MeshStandardMaterial({ color: 0xe0ad6c, metalness: .67, roughness: .31 });
+  const hinge = new T.Mesh(new T.CylinderGeometry(.125, .125, .16, 20), guard);
   hinge.rotation.x = Math.PI/2;
   root.add(hinge);
-  const ribGeo = new T.BoxGeometry(.045, 1.61, .035);
+  for (const face of [-1, 1]) {
+    const pin = new T.Mesh(new T.SphereGeometry(.076, 12, 6), wood);
+    pin.scale.z = .38; pin.position.z = face*.087; root.add(pin);
+  }
+  const ribGeo = new T.BoxGeometry(.060, 1.61, .068);
   const ribs = Array.from({ length: 9 }, (_, i) => {
-    const hinge = new T.Group();
+    const joint = new T.Group();
     const rib = new T.Mesh(ribGeo, i === 0 || i === 8 ? guard : wood);
     rib.position.y = .81;
-    hinge.position.z = (i%3 - 1) * .026;
-    hinge.add(rib); root.add(hinge);
-    return hinge;
+    joint.position.z = (i%3 - 1) * .026;
+    joint.add(rib); root.add(joint);
+    return joint;
   });
   const paper = new T.BufferGeometry();
-  const p = new T.BufferAttribute(new Float32Array(8*12*3), 3).setUsage(T.DynamicDrawUsage);
-  paper.setAttribute('position', p);
+  const steps = 32, bands = [.45, .59, .62, 1.36, 1.43, 1.54, 1.57, 1.62];
+  const tint = [0x263a3b, 0xa48054, 0x377778, 0xd6c499, 0x8dbaae, 0xcea772, 0x2d5253].map(c => new T.Color(c));
+  const p = new T.BufferAttribute(new Float32Array(steps*(bands.length-1)*18), 3).setUsage(T.DynamicDrawUsage);
+  const color = new T.BufferAttribute(new Float32Array(p.array.length), 3);
+  const silk = new T.Color();
+  for (let band = 0; band < bands.length-1; band++) for (let i = 0; i < steps; i++) {
+    const panel = Math.floor(i/4), shade = i%4 < 2 ? 1.08 : .80;
+    for (let j = 0; j < 6; j++) {
+      silk.copy(tint[band]).multiplyScalar(shade * (.90 + .13*Math.sin(panel*2.28+j*.29)));
+      color.setXYZ((band*steps+i)*6+j,silk.r,silk.g,silk.b);
+    }
+  }
+  paper.setAttribute('position', p); paper.setAttribute('color', color);
   const leaf = new T.Mesh(paper, new T.MeshStandardMaterial({
-    color: 0xc6e3d4, roughness: .82, metalness: .02, side: T.DoubleSide, flatShading: true,
+    vertexColors: true, roughness: .50, metalness: .18, side: T.DoubleSide, flatShading: true,
   }));
   leaf.frustumCulled = false;
   root.add(leaf);
@@ -190,11 +210,12 @@ function buildFan(T, world) {
     rotation.set(mix(a[6],b[6],u),mix(a[5],b[5],u),mix(a[4],b[4],u),'ZXY');
     return mix(a[7],b[7],u);
   }
-  function point(i, slot, opening) {
-    const angle = (slot-4) * opening * .31;
-    const outer = i % 2, r = outer ? 1.62 : .50;
-    const fold = slot%1 ? (.035+.104*(1-opening)) : (slot%3 - 1)*.021;
-    p.setXYZ(i, -r*Math.sin(angle), r*Math.cos(angle), fold-.023);
+  function point(i, slot, r, opening) {
+    const angle = (slot-4)*opening*.31;
+    const pleat = Math.sin(Math.PI*(slot%1))**1.17;
+    const fold = pleat*(.085+.14*(1-opening))*r/1.62;
+    const scallop = (r > 1.3 ? .017*pleat : 0);
+    p.setXYZ(i,-(r+scallop)*Math.sin(angle),(r+scallop)*Math.cos(angle),fold-.032);
   }
   const angles = new T.Euler(), release = new T.Quaternion(), local = new T.Vector3();
   return {
@@ -202,18 +223,25 @@ function buildFan(T, world) {
     pose(t) {
       const opening = track(t, root.position, root.rotation);
       for (let i = 0; i < ribs.length; i++) ribs[i].rotation.z = (i-4) * opening * .31;
-      for (let i = 0; i < 16; i++) {
-        const a = i*.5, b = a+.5, offset = i*6;
-        point(offset, a, opening); point(offset+1, a, opening); point(offset+2, b, opening);
-        point(offset+3, a, opening); point(offset+4, b, opening); point(offset+5, b, opening);
+      for (let band = 0; band < bands.length-1; band++) for (let i = 0; i < steps; i++) {
+        const a = i*.25, b = a+.25, o = (band*steps+i)*6, r = bands[band], outer = bands[band+1];
+        point(o,a,r,opening); point(o+1,a,outer,opening); point(o+2,b,r,opening);
+        point(o+3,a,outer,opening); point(o+4,b,outer,opening); point(o+5,b,r,opening);
       }
       p.needsUpdate = true;
     },
     launch(t, _anchor, out) {
       track(t, out, angles);
       release.setFromEuler(angles);
-      out.add(local.set(0, 1.22, .22).applyQuaternion(release));
+      out.add(local.set(0, .59, .20).applyQuaternion(release));
       world.localToWorld(out);
+    },
+    blade(t, base, tip) {
+      track(t,base,angles);
+      release.setFromEuler(angles);
+      tip.copy(base).add(local.set(0,1.63,.03).applyQuaternion(release));
+      base.add(local.set(0,.27,.03).applyQuaternion(release));
+      world.localToWorld(base); world.localToWorld(tip);
     },
   };
 }
@@ -605,9 +633,16 @@ export function mountWeaponUltimate(T, host, { autoFrame = true, initialQuality 
   const souls = buildSouls(T, scene), crown = buildStormCrown(T, scene);
   const engraving = new T.Object3D(), sampler = createPoseSampler(T);
   const windGround = new T.Object3D(), whirlGround = new T.Object3D();
-  windGround.position.set(-.51, .024, -1.78);
-  whirlGround.position.set(-.33, .024, -.70);
-  scene.add(windGround, whirlGround);
+  windGround.position.set(-.66, .024, -1.69);
+  whirlGround.position.set(-.27, .024, -.32);
+  const galeLamp = new T.PointLight(0xb2f6d6,0,7,2);
+  galeLamp.visible = false;
+  const dustSockets = {};
+  for (const [id,x,z] of [['gale-dust-1',-.36,.33],['gale-dust-2',.63,.49],['gale-dust-3',-.23,.89]]) {
+    const socket = new T.Object3D();
+    socket.position.set(x,.024,z); scene.add(socket); dustSockets[id] = socket;
+  }
+  scene.add(windGround, whirlGround, galeLamp);
   engraving.position.set(0, 0, .24); hammer.add(engraving);
   // The energy layout runs up +Y along a handle; this handle hangs down -Y.
   const haft = new T.Object3D();
@@ -622,14 +657,24 @@ export function mountWeaponUltimate(T, host, { autoFrame = true, initialQuality 
     if (preset === 'gale-dance') {
       fan.pose(t);
       const narrow = width < 580;
-      const r = distance * (narrow ? .86 : .80);
-      const x = narrow ? -.04 : -.14, y = narrow ? 1.75 : 1.82, z = -.32;
-      const ce = Math.cos(elevation), ca = Math.cos(azimuth), sa = Math.sin(azimuth);
-      camera.position.set(x + sa*ce*r, y + Math.sin(elevation)*r, z + ca*ce*r);
-      camera.lookAt(x, y, z);
+      const funnel = ease(1.43,1.81,t)*(1-ease(2.20,2.67,t));
+      const load = ease(2.57,2.90,t)*(1-ease(2.96,3.16,t));
+      const sweep = ease(2.97,3.18,t)*(1-ease(3.44,4.22,t));
+      const cut = ease(.24,.43,t)*(1-ease(1.39,1.63,t));
+      const r = distance*((narrow ? .91 : .77) + (narrow ? .115 : .07)*cut + .14*funnel + .10*sweep - .086*load);
+      const x = -.17 + .22*sweep, y = 1.73 + .16*cut + .87*funnel + (narrow ? -.18 : .30)*sweep - .27*load, z = -.36 + .55*sweep;
+      const e = elevation + .087*sweep - .048*funnel;
+      const ce = Math.cos(e), ca = Math.cos(azimuth), sa = Math.sin(azimuth);
+      camera.position.set(x+sa*ce*r,y+Math.sin(e)*r,z+ca*ce*r);
+      camera.lookAt(x,y,z);
+      const flare = t < 2.95 ? 0 : Math.exp(-6.6*(t-2.95));
+      let spark = 0;
+      for (const hit of GALE_CUTS) if (t >= hit) spark += Math.exp(-9.2*(t-hit));
+      galeLamp.position.set(fan.root.position.x-.33,fan.root.position.y+.48,fan.root.position.z+.78);
+      galeLamp.intensity = 2.2+6*spark+8*funnel+9*load+21*flare;
       sky.clock.value = t;
-      sky.tint.value.set('#64b4b3');
-      sky.glow.value = .055;
+      sky.tint.value.set('#69c8b4');
+      sky.glow.value = .055+.13*funnel+.13*load+.46*flare;
       return;
     }
     sampler.pose(preset, t, hammer.position, hammer.quaternion);
@@ -745,7 +790,9 @@ export function mountWeaponUltimate(T, host, { autoFrame = true, initialQuality 
     if (gale) fan ??= buildFan(T, world);
     hammer.visible = !gale;
     if (fan) fan.root.visible = gale;
-    const activeAnchors = gale ? { ground: windGround, 'gale-whirl': whirlGround, samplePose: pose, sampleWind: fan.launch } : anchors;
+    galeLamp.visible = gale;
+    const activeAnchors = gale ? { ground: windGround, 'gale-whirl': whirlGround, ...dustSockets, samplePose: pose,
+      sampleWind: fan.launch, sampleBlade: fan.blade } : anchors;
     const spiritModel = preset === 'thunder-judgment' ? crown : preset === 'soul-reaper' ? souls : bird;
     skill = createWeaponSkill(T, { parent: effects, weapon: gale ? fan.root : hammer, anchors: activeAnchors, camera, spiritModel,
       preset, quality: quality.value, qualityHint: width < 580 ? 'mobile' : 'desktop', reducedMotion: reduce.checked,

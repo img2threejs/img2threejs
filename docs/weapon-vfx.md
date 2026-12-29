@@ -149,7 +149,7 @@ from the next gesture.
 | `frost-shatter` | Translucent, cracked ice crystals with rimed feet grow around the weapon, then a brittle break, fast shards and lingering ground mist. |
 | `void-collapse` | A round black hole with a photon ring, tilted disc and bent background draws dust and stone in along smooth spirals, sinks into the strike point and collapses into the hammer's impact, with a residual afterimage. |
 | `solar-eruption` | Small flare, first ejection, then a wide ground-level eruption and warm cinders. |
-| `gale-dance` | Three separate [wind](vfx/wind.md) blades, then a rising whirl, a quiet gap, and a wide floor gust on the loudest beat. Uses the ordinary weapon and ground anchors. |
+| `gale-dance` | Three scored [wind](vfx/wind.md) cuts, a rising funnel, then a quiet wind-up and an arena-wide dust front. Uses the ordinary weapon and ground anchors; pass `sampleBlade` to trace the fan through its sweeps. |
 
 ## Shared budgets
 

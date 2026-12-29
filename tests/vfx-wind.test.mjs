@@ -56,7 +56,8 @@ test('blade leaves its sampled launch point, advances, widens and retires before
     wind.draw([first, second], .44);
     assert.equal(wind.stats().drawCalls, 0);
     wind.draw([first, second], .55);
-    assert.ok(extent(parent).min.x > 10);
+    const launched = extent(parent);
+    assert.ok(launched.min.x > 8 && launched.max.x > 12, 'the longer wake and advancing edge belong to the second launch');
   } finally { wind.dispose(); }
 });
 
@@ -102,11 +103,37 @@ test('wind rejects unknown look/kind/parameters, non-finite values, and invalid 
   }
   try {
     for (const [params, name] of [[{ look: 'cloud' }, 'look'], [{ carried: 'paper' }, 'carried'], [{ density: -1 }, 'density'],
-      [{ size: Infinity }, 'size'], [{ color: '#fff' }, 'color'], [{ direction: 'east' }, 'direction']]) {
+      [{ size: Infinity }, 'size'], [{ color: '#fff' }, 'color'], [{ direction: 'east' }, 'direction'],
+      [{ body: .19 }, 'body'], [{ body: 2.1 }, 'body'], [{ grit: -.1 }, 'grit'], [{ grit: 1.1 }, 'grit'], [{ dustColor: '#bad' }, 'dustColor']]) {
       assert.throws(() => wind.draw([cue(anchor, 'gust', params)], .2), new RegExp(`wind[.:] .*${name}|wind\\.${name}`));
     }
     wind.draw([cue(anchor, 'gust', { density: 0 })], .2);
     assert.equal(wind.stats().particles, 0);
+  } finally { wind.dispose(); }
+});
+
+test('wind body thickens the travelling sheet, and zero grit removes chips without removing petals', async () => {
+  const { parent, anchor, wind } = await stage();
+  const render = params => {
+    wind.draw([cue(anchor, 'blade', params)], .17);
+    const [brush, cargo] = picture(parent);
+    const colors = [];
+    parent.traverseVisible(node => {
+      if (node.isMesh) colors.push(node.material.uniforms.dustTint.value.getHexString());
+    });
+    return { width: brush.attributes.ink[5], path: brush.attributes.position, colors,
+      kinds: cargo.attributes.pieceShape.filter((_, i) => i % 4 === 0) };
+  };
+  try {
+    const thin = render({ body: .5, grit: 1 });
+    const full = render({ body: 1.5, grit: 1, dustColor: '#8d7663' });
+    assert.ok(Math.abs(full.width / thin.width - 3) < 1e-4);
+    assert.deepEqual(full.path, thin.path, 'body changes depth, not the travel path');
+    assert.ok(full.kinds.includes(3), 'stone chips are visible at full grit');
+    const clean = render({ body: 1.5, grit: 0 });
+    assert.deepEqual(clean.kinds, full.kinds.filter(kind => kind !== 3));
+    assert.deepEqual(full.colors, ['8d7663', '8d7663']);
+    assert.deepEqual(clean.colors, thin.colors, 'the separate dust tint resets on the next cue');
   } finally { wind.dispose(); }
 });
 
@@ -207,6 +234,17 @@ test('clear and repeated disposal hide wind and free every owned geometry and ma
   } finally { wind.dispose(); borrowed.geometry.dispose(); borrowed.material.dispose(); }
 });
 
+test('Gale Dance keeps its wind on original weapon and ground anchors without a historical trail sampler', () => {
+  const parent = new THREE.Group(), weapon = new THREE.Group(), ground = new THREE.Group();
+  parent.add(weapon, ground);
+  const skill = createWeaponSkill(THREE, { parent, weapon, anchors: { ground }, preset: 'gale-dance' });
+  try {
+    skill.seek(.31,0);
+    const cut = extent(parent);
+    assert.ok(cut.max.x - cut.min.x > 2);
+  } finally { skill.dispose(); }
+});
+
 test('wind public registries and gale-dance expose the same factory and a quiet gap before the largest hit', () => {
   assert.equal(typeof WEAPON_VFX_MODULES.wind, 'function');
   assert.equal(CATALOGUE.modules.find(meta => meta.id === 'wind'), META.wind);
@@ -217,4 +255,8 @@ test('wind public registries and gale-dance expose the same factory and a quiet 
   assert.ok(gust.at - (whirl.at + whirl.vfx.sound.duration) >= .16);
   assert.ok(cues.every(c => c === gust || !c.vfx.sound || c.vfx.sound.gain < gust.vfx.sound.gain));
   assert.equal(gust.anchor, 'ground');
+  for (const cue of cues.filter(c => c.vfx.wind)) assert.ok(cue.hitStop > 0, cue.id);
+  for (const effect of ['weapon-trail', 'destruction', 'particles', 'smoke', 'shockwave', 'camera-fx', 'sound']) {
+    assert.ok(cues.some(c => c.vfx[effect]), effect);
+  }
 });
