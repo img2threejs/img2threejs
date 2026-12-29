@@ -61,8 +61,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   quality requires on such a part replaced the curve with a straight cylinder between its endpoints
   (#111, and the tube case left in #91). The part is placed by its own `transform`, like every other
   authored shape, so output changes for specs with this combination. Strict quality now reports a
-  path that cannot be built, and one left at the parent's origin away from `attachment.localStart`.
-  Parts without an authored path are unchanged.
+  path that cannot be built (too few points, coincident points, a section with no area, tube radius 0;
+  the part stays a straight cylinder), a path that `dimensions` resize because `transform.scale` is not
+  set (use `[1, 1, 1]` for finished units), and a path placed away from `attachment.localStart`.
+  `geometryDescriptor.subdivide` on such a part is now a validation error, as it already was on an
+  unattached curve; before, it subdivided the cylinder. Remove `subdivide` there. Parts without an
+  authored path are unchanged.
 
 ### Earlier changes
 

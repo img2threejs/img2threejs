@@ -300,8 +300,12 @@ A procedural object is usually failing when:
 `geometryDescriptor.curveSweep.spine`, or an attached `tube` with `geometryDescriptor.tubePath.points`,
 is built along that path and placed by its own `transform`: put `transform.position` at the joint and
 write the path from there. `attachment.localStart`/`localEnd` stay the contact contract and no longer
-move or shape it. Without an authored path, the same primitives are straight members between the two
-endpoints.
+move or shape it. Set `transform.scale` to `[1,1,1]` when the path is in finished spec units: without a
+scale, `dimensions` multiply the path and its section, as on any authored shape. `subdivide` is not
+available on such a part. Without an authored path, or with one that has no extent (coincident points,
+a section on one line, radius 0), the same primitives are straight members between the two endpoints.
+Strict quality reports an unusable path, a path resized by `dimensions`, and a path placed away from
+`attachment.localStart`.
 
 **Blockout must contain every silhouette-defining macro part.** A bike blockout with the frame but no wheels does not read as a bike, and coarse silhouette-IoU won't catch the omission. Put wheels/blade/major masses in at `level: macro`.
 

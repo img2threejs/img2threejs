@@ -36,7 +36,13 @@ from subdivision import (
     TORUS_RADIAL_SEGMENTS,
     TORUS_TUBULAR_SEGMENTS,
 )
-from validate_sculpt_spec import ATTACHMENT_PRIMITIVES, VALID_PRIMITIVES, authored_attachment_path, validate_spec
+from validate_sculpt_spec import (
+    ATTACHMENT_PRIMITIVES,
+    VALID_PRIMITIVES,
+    authored_attachment_path,
+    scale_triple,
+    validate_spec,
+)
 from vertex_paint import VertexPaintError, normalize_vertex_paint
 from visual_hull import MAX_VISUAL_HULL_TRIANGLES
 
@@ -267,34 +273,6 @@ def vector(values: Any, fallback: list[float]) -> str:
     ):
         return ", ".join(str(float(item)) for item in values)
     return ", ".join(str(item) for item in fallback)
-
-
-def scale_triple(component: dict[str, Any], transform: dict[str, Any]) -> tuple[float, float, float]:
-    """The numeric factors `scale_vector` renders, for callers that must do arithmetic with them.
-
-    This exists because `geometry.scale(...)` bakes the factors into the VERTEX DATA and leaves the
-    pivot at scale 1. Anything that describes a component's surface analytically -- a ring stack to
-    stand proud of, say -- therefore has to apply the same factors itself, because no matrix in the
-    scene graph carries them. Reading the surface from the unit form instead put the skull's radius
-    at 0.5 where the geometry actually sits at 0.2.
-    """
-    if "scale" in transform:
-        values = transform.get("scale")
-        if isinstance(values, list) and len(values) == 3 and all(
-            isinstance(item, (int, float)) for item in values
-        ):
-            return (float(values[0]), float(values[1]), float(values[2]))
-        return (1.0, 1.0, 1.0)
-    dimensions = component.get("dimensions")
-    if isinstance(dimensions, dict):
-        radius = dimensions.get("radius")
-        fallback = radius * 2 if isinstance(radius, (int, float)) else 1
-        width = dimensions.get("width", fallback)
-        height = dimensions.get("height", dimensions.get("length", 1))
-        depth = dimensions.get("depth", fallback)
-        if all(isinstance(item, (int, float)) for item in (width, height, depth)):
-            return (float(width), float(height), float(depth))
-    return (1.0, 1.0, 1.0)
 
 
 def scale_vector(component: dict[str, Any], transform: dict[str, Any]) -> str:
@@ -3534,13 +3512,13 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
         is_implicit = component.get("topologyClass") == "implicit" and isinstance(sdf, dict)
         is_visual_hull = isinstance(visual_hull, dict)
         # Whether the attachment's two endpoints ARE this part's shape. True for a straight member
-        # (cylinder, cone, capsule, or a tube / curve-sweep with no path of its own). False once a
-        # tube or curve-sweep authors its centreline: strict quality demands an attachment on every
-        # such child, so honouring the endpoints there made an authored curve impossible to build.
+        # (cylinder, cone, capsule, or a tube / curve-sweep with no path of its own). False once an
+        # attached tube or curve-sweep authors its centreline: strict quality demands an attachment on
+        # every such child, so honouring the endpoints there made an authored curve impossible to build.
         derives_from_endpoints = (
             primitive in ATTACHMENT_PRIMITIVES
             and not is_implicit
-            and authored_attachment_path(primitive, geometry_descriptor) is None
+            and (attachment is None or authored_attachment_path(primitive, geometry_descriptor) is None)
         )
         iterations = subdivision_iterations(component)
         effective_primitive = resolve_instanced_cluster_base(primitive, geometry_descriptor, VALID_PRIMITIVES)
