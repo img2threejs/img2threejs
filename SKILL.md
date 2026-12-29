@@ -25,8 +25,8 @@ Textured requirements (fail closed, never a fake model):
 - user attestation for the named host model before image review (`forge/route.py attest-host-model`);
   host answers are `model:<id>`, never Jev. Explicit Jev needs separate disclosure and paid consent.
 
-Use the host's image reader, browser MCP, project preview or supplied screenshot for visual checks.
-Follow this router in order; read each named `grimoire/` or `docs/` contract at its stage.
+Verify visually with the host's image reader, browser MCP, preview or supplied screenshot.
+Read each routed contract at its stage.
 
 ## Canonical shared checkout
 
@@ -47,19 +47,17 @@ Installed Blender may aid local shaping and inspection, never the factory or a g
 
 ## When To Use
 
-For object images: textured GLB on the default textured route; on `procedural-*`, Three.js
-models, reconstruction/animation/destruction plans, sculpt specs, code or material studies.
-Examples: action-ready props, game objects, botanical/mechanical parts and stylized models.
+Object images: textured GLB on the textured route; on `procedural-*`, Three.js models, sculpt
+specs, action-ready props, reconstruction, animation, destruction and material studies.
 
 ## Route decisions (mandatory for every routed workflow)
 
-Read [`grimoire/intake/routing.md`](grimoire/intake/routing.md) before routing or reporting results.
-This release decides routes and creates pending children with approved harness pins. Integrated
-build strategy, review, repair and completion are unavailable for everyone, including Jev:
-`decision.py`, `terminal.py`, `cs2_evidence.py` and `route.py --complete-child` return `routing-only`
-(exit 3). Use `forge/next.py --state <child-state>` for read-only status; do not request login.
-Executable outage fallback is disabled; reject both fallback flags and do not use the OMP adapter.
-Never report a decided route or pending child as a deliverable; never downgrade 3D to 2D.
+Read [routing](grimoire/intake/routing.md) before routing or reporting. Routing creates pending
+children with approved harness pins; no integrated build, review, repair or completion, including
+Jev. `decision.py`, `terminal.py`, `cs2_evidence.py` and `route.py --complete-child` return
+`routing-only` (exit 3). Read status with `forge/next.py --state <child-state>`; no login.
+Reject both outage fallback flags and the OMP adapter. Neither a route decision nor a pending
+child is a deliverable; never downgrade 3D to 2D.
 
 ## Profile preflight (once per run, before `forge/next.py`)
 
@@ -408,6 +406,13 @@ Before any visual review or `continue` decision, MUST read the full gate-by-gate
   `grimoire/readiness/action_rigging.md`, `grimoire/readiness/joint_attachment.md`,
   `grimoire/feedback/shading_realism.md`, `grimoire/intake/quality_contract.md`,
   `grimoire/intake/validation_rubric.md`.
+
+## Optional weapon VFX director
+
+For explicit cinematic action on a procedural weapon, use the
+[weapon VFX director](docs/vfx-director.md): resolve sockets, validate the catalogue and
+tier budgets, inspect desktop/390 px captures separately, and retain the best passing correction.
+See the [weapon ultimate prompt](docs/standard-prompts/weapon-ultimate.md).
 
 ## Self-Correction
 

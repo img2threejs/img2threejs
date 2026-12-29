@@ -22,7 +22,9 @@ export function mountActionRuntime(THREE, host, { width = 720, height = 480 } = 
   const camera = new THREE.PerspectiveCamera(38, width / height, 0.1, 60);
   const key = new THREE.DirectionalLight(0xc4ecff, 3);
   key.position.set(2, 4, 4);
-  scene.add(key, new THREE.HemisphereLight(0xe3f1ff, 0x5d3b2f, 1.2));
+  // Keep the teal prop's contrast when the fill contributes specular light (r188+).
+  const fill = parseInt(THREE.REVISION, 10) >= 188 ? 0.66 : 1.2;
+  scene.add(key, new THREE.HemisphereLight(0xe3f1ff, 0x5d3b2f, fill));
   const original = new THREE.TorusKnotGeometry(0.79, 0.25, 192, 24);
   const material = new THREE.MeshStandardMaterial({ color: 0x57b5c7, metalness: 0.37, roughness: 0.32 });
   const prop = new THREE.Mesh(original, material);

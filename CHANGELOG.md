@@ -213,6 +213,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - These are internal foundation APIs. Automatic profile selection, plugin adapters, pass hooks,
   scene composition and live Jev qualification are not implied by these modules or their tests.
 
+### Weapon VFX
+
+- Add the optional [weapon VFX library](docs/weapon-vfx.md): twelve independent effects, six authored
+  presets, shared mobile-to-cinematic budgets, exact seek/replay, and gesture-enabled sound.
+- Add a procedural warhammer viewer with touch orbit, reduced camera motion, quality selection and
+  playback controls. The offline [VFX director](docs/vfx-director.md) briefs sockets, validates cue
+  plans and requires capture-bound desktop/mobile review before retaining a revision.
+
 ## [2.5.1] — 2026-12-28
 
 ### Added
