@@ -271,10 +271,10 @@ Flags: `grimoire/scripts.md`. Never let a script *score* visuals — that is the
    before picking a `primitive`; don't replace continuous organic forms with boxes.
 4. When material fidelity matters and a source image exists, analyze each material's **finish** then
    extract reference PBR evidence, both per crop (verify the crop is on the intended part):
-   - `forge/stage1_intake/analyze_texture.py <crop> --spec spec.json --material-id <id> --in-place`
-     classifies the finish, extracts the gradient palette and writes doc-grounded
-     MeshPhysicalMaterial scalars. Three.js recipes and PBR rules:
-     `grimoire/build/threejs_texture_reference.md`. Rule of thumb: **solid albedo for flat paint,
+   - `forge/stage1_intake/analyze_texture.py <crop> --spec spec.json --material-id <id> --family <family> --in-place`
+     (refuses fabric, leather, wood, skin: keep authored values) classifies the finish, extracts the
+     gradient palette and writes MeshPhysicalMaterial scalars. Recipes:
+     `grimoire/build/threejs_texture_reference.md`. **Solid albedo for flat paint,
      real reference crop for patterned finishes**.
    - `forge/stage1_intake/extract_pbr_evidence.py <crop> --out-dir <dir> --material-id <id> --target-threshold 0.7`.
      Confidence < 0.7 is a stop/refine-input signal, not a pass. It is inference, not inverse rendering.

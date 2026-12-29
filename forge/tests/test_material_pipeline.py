@@ -117,6 +117,18 @@ class MaterialPipelineTest(unittest.TestCase):
         gate = run_material_gate(spec, analysis=analysis, comparisons=[comparison], view_plan=plan)
         self.assertTrue(gate["passed"], gate)
 
+    def test_a_fabric_region_is_not_given_a_metal_finish(self) -> None:
+        manifest = self.tmp / "fabric.json"
+        manifest.write_text(json.dumps({"regions": [{
+            "componentId": "jacket", "regionId": "body", "sourceImage": str(self.reference),
+            "bbox": {"x": 64, "y": 64, "width": 128, "height": 128}, "family": "fabric",
+        }]}), encoding="utf-8")
+        report = analyze_manifest(manifest, self.tmp / "fabric-analysis")["regions"][0]["textureAnalysis"]
+        self.assertIsNone(report["finishClass"])
+        self.assertIsNone(report["recipe"])
+        self.assertIn("fabric", report["finishRefusal"])
+        self.assertEqual(len(report["palette"]), 5)
+
     def test_low_confidence_analysis_cannot_enter_without_override(self) -> None:
         analysis = {
             "status": "probe",

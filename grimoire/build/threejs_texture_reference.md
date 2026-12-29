@@ -46,3 +46,9 @@ the emitted `makeProceduralTextureSet` / material presets in `generate_threejs_f
 - directional (horizontal) high-freq streaks → `brushed-steel`.
 - specular-highlight fraction (very bright pixels) → metalness proxy.
 Output: `{finishClass, palette:[stops], mottle, gradientAxis, metalnessHint}` → material recipe.
+
+These classes describe metal, coating, plastic, rubber, gemstone and glass. Fabric, leather, wood,
+skin, hair, fur, stone and ceramic have none, and the nearest match is wrong for them: pass
+`--family`, or declare `materialFamily` on the spec material, and the command refuses with exit 2 and
+leaves the spec alone. Take their starting values from `docs/materials/material-reference.json`. When
+a recipe is applied, every value it replaces is kept in `finishAnalysis.replaced`.

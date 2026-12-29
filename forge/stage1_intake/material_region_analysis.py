@@ -27,7 +27,7 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "forge" / "stage1_intake"))
-from analyze_texture import analyze  # noqa: E402
+from analyze_texture import analyze, finish_refusal  # noqa: E402
 from extract_pbr_evidence import extract, load_image, write_png_rgb  # noqa: E402
 
 sys.path.insert(0, str(ROOT / "forge"))
@@ -120,6 +120,10 @@ def analyze_manifest(
         crop_path = out_dir / f"{index:02d}-{region_id.replace('/', '-').replace(' ', '-')}.png"
         crop_info = crop_region(source, region.get("bbox"), crop_path)
         texture_report = analyze(crop_path)
+        family = region.get("family")
+        refusal = finish_refusal(family.strip().lower() if isinstance(family, str) and family.strip() else None)
+        if refusal:
+            texture_report.update(finishClass=None, recipe=None, finishRefusal=refusal)
         pbr_dir = out_dir / f"pbr-{index:02d}-{region_id.replace('/', '-').replace(' ', '-')}"
         args = Namespace(
             image=crop_path,
