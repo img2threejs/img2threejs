@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
+import { openBrowser } from './vfx-page.mjs';
 
 const three = dirname(createRequire(import.meta.url).resolve('three'));
 const entry = '/docs/examples/weapon-ultimate.html';
@@ -179,5 +180,75 @@ test('the 390px touch deck can play, pause, seek and replay every preset, unlock
   assert.ok(windupInside < .98, `windup should leave framing room, NDC ${windupInside}`);
   await page.evaluate(() => window.weaponUltimate.dispose());
   assert.equal(await stage.count(), 0);
+  assert.deepEqual(errors, []);
+});
+
+test('Gale Dance draws the same picture whichever frame a fresh instance drew first, on both tiers', { timeout: 120_000 }, async t => {
+  const browser = await openBrowser();
+  t.after(() => browser.close());
+  const { page, errors } = await browser.page(entry, { viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
+  for (const tier of ['mobile', 'desktop']) {
+    const differing = await page.evaluate(tier => {
+      const d = window.weaponUltimate, gl = d.renderer.getContext(), select = document.querySelector('select');
+      select.value = tier;
+      select.dispatchEvent(new Event('change'));
+      d.renderer.setPixelRatio(.4); // enough pixels to judge, few enough for a software renderer
+      const times = [.71, 1.26, 2.05, 3.10, 3.35], visit = order => {
+        d.setPreset('gale-dance');
+        const seen = new Map(order.map(time => {
+          d.seek(time);
+          const pixels = new Uint8Array(gl.drawingBufferWidth * gl.drawingBufferHeight * 4);
+          gl.readPixels(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+          return [time, pixels];
+        }));
+        return times.map(time => seen.get(time));
+      };
+      const forward = visit(times), found = [];
+      if (d.stats().quality !== tier || forward.some(pixels => new Set(pixels).size < 40)) return ['no picture'];
+      for (const order of [[...times].reverse(), [2.05, 3.35, .71, 3.10, 1.26]]) visit(order).forEach((pixels, i) => {
+        let changed = 0;
+        for (let k = 0; k < pixels.length; k += 4) if ([0, 1, 2].some(c => pixels[k + c] !== forward[i][k + c])) changed++;
+        if (changed) found.push(`${times[i]} s, visited in the order ${order}: ${changed} pixels`);
+      });
+      return found;
+    }, tier);
+    assert.deepEqual(differing, [], `${tier}: the picture depends on what was drawn before`);
+  }
+  assert.deepEqual(errors, []);
+});
+
+test('the demo says when its effects are ready, and an automatic drop in quality then builds no shader', { timeout: 120_000 }, async t => {
+  const browser = await openBrowser();
+  t.after(() => browser.close());
+  const { page, errors } = await browser.page(entry, { viewport: { width: 640, height: 420 }, reducedMotion: 'reduce' });
+  const early = await page.evaluate(() => {
+    window.weaponUltimate.renderer.setPixelRatio(.4);
+    window.weaponUltimate.setPreset('gale-dance');
+    return { ready: window.weaponUltimate.ready, text: document.querySelector('.ultimate-ready').textContent, quality: window.weaponUltimate.stats().quality };
+  });
+  assert.equal(early.ready, false);
+  assert.match(early.text, /^Preparing effects.*may stutter/);
+  assert.equal(early.quality, 'desktop');
+  await page.waitForFunction(() => window.weaponUltimate.ready, null, { timeout: 90_000 });
+  assert.equal(await page.locator('.ultimate-ready').textContent(), 'Effects ready');
+  assert.deepEqual(await page.evaluate(() => [window.weaponUltimate.stats().state, window.weaponUltimate.stats().quality]), ['stopped', 'desktop']);
+  await page.evaluate(() => {
+    const gl = window.weaponUltimate.renderer.getContext(), link = gl.linkProgram.bind(gl);
+    window.links = 0;
+    gl.linkProgram = program => { window.links++; link(program); };
+    // Frames that take too long, whatever the machine, until the skill lowers its quality.
+    const slow = () => {
+      if (window.weaponUltimate.stats().quality !== 'desktop') return;
+      for (const from = performance.now(); performance.now() - from < 45;);
+      requestAnimationFrame(slow);
+    };
+    slow();
+  });
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
+  await page.waitForFunction(() => window.weaponUltimate.stats().quality === 'mobile', null, { timeout: 20_000 });
+  assert.equal(await page.evaluate(() => {
+    for (const time of [.38, 1.26, 2.05, 3.1, 3.35]) window.weaponUltimate.seek(time);
+    return window.links;
+  }), 0);
   assert.deepEqual(errors, []);
 });

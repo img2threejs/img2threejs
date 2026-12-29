@@ -563,3 +563,161 @@ test('a launched blade keeps its origin with only an authored pose, in playback 
     assert.ok(Math.abs(weapon.position.x - 12 * .9) < 1e-6);
   } finally { skill.dispose(); }
 });
+
+// The same pieces in two frames, whichever slot draws them: none is lost, no petal or stone changes size by a fifth.
+const follow = parent => pieces(parent).map(row => ({ ...row, id: row.id.split(' ').slice(1).join(' ') }));
+function assertSteady(before, after, where) {
+  assert.deepEqual(lost(before, after).map(({ kind, alpha }) => [kind, alpha]), [], `${where}: pieces lost`);
+  const now = new Map(after.map(row => [row.id, row]));
+  for (const row of before) {
+    const { id, kind, alpha, half } = row, next = now.get(id);
+    if (!next || !loose(row) || Math.min(alpha, next.alpha) < .2) continue;
+    assert.ok(Math.max(half / next.half, next.half / half) < 1.2, `${where}: a ${kind} goes from ${half} to ${next.half}`);
+  }
+}
+
+test('identical dense gusts lose no visible stone and no big piece changes size at once, also when the pool overflows', async () => {
+  for (const [quality, count, size] of [['mobile', 2, 1], ['mobile', 3, 1], ['desktop', 2, 1], ['desktop', 3, 1],
+    ['mobile', 2, 3], ['mobile', 4, 3], ['mobile', 5, 1], ['desktop', 5, 1]]) {
+    const { parent, anchor, wind } = await stage(quality, { seed: 1 }), where = `${count} ${quality} gusts of size ${size}`;
+    const cues = Array.from({ length: count }, (_, i) => cue(anchor, 'gust', { density: 1, grit: 1, size, duration: 1.6 }, .12 * i));
+    try {
+      let before = [], most = 0;
+      for (let frame = 0; frame <= (1.6 + .12 * count) * 60; frame++) {
+        wind.draw(cues, frame / 60);
+        const after = follow(parent), { particles, debris } = wind.stats();
+        assertSteady(before, after, `${where}, frame ${frame}`);
+        assert.ok(particles <= .45 * QUALITY[quality].particles && debris <= QUALITY[quality].debris, where);
+        most = Math.max(most, debris);
+        before = after;
+      }
+      assert.ok(most > 0, where);
+    } finally { wind.dispose(); }
+  }
+});
+
+test('big pieces keep their size while destruction throws its rocks, at a shared contact and in mid-wind', () => {
+  const gale = PRESETS['gale-dance'];
+  const wreck = { duration: 3, cues: [{ id: 'wind', at: 0, anchor: 'ground', vfx: { wind: { look: 'gust', size: 3, duration: 2 } } },
+    { id: 'break', at: .6, anchor: 'ground', vfx: { destruction: { duration: 1.2 } } }] };
+  for (const [preset, quality, seed] of [[gale, 'mobile', 76], [gale, 'mobile', 2], [gale, 'desktop', 76], [wreck, 'mobile', 3], [wreck, 'desktop', 3]]) {
+    const parent = new THREE.Group(), weapon = new THREE.Group(), ground = new THREE.Group();
+    parent.add(weapon, ground);
+    const skill = createWeaponSkill(THREE, { parent, weapon, anchors: { ground }, preset, quality, seed });
+    try {
+      let before = [];
+      for (let frame = 0; frame <= preset.duration * 60; frame++) {
+        skill.seek(Math.min(frame / 60, preset.duration), 0);
+        const after = follow(parent);
+        assertSteady(before, after, `${preset === gale ? 'Gale Dance' : 'mid-wind'} ${quality} seed ${seed} at ${(frame / 60).toFixed(3)} s`);
+        assert.ok(skill.stats().debris <= QUALITY[quality].debris);
+        before = after;
+      }
+    } finally { skill.dispose(); }
+  }
+});
+
+test('wind leaves destruction at least the rocks it can throw in every tier', async () => {
+  const { createDestruction } = await import('../runtime/vfx/destruction.mjs');
+  for (const quality of Object.keys(QUALITY)) {
+    const parent = new THREE.Group(), anchor = new THREE.Group(), rubble = createDestruction(THREE, parent, { quality, seed: 3 });
+    const { parent: air, wind, anchor: ground } = await stage(quality);
+    const cues = [{ at: 0, anchor, vfx: { destruction: { pieces: 140, duration: 2 }, wind: { look: 'gust', size: 3, density: 1, grit: 1, duration: 2 } } }];
+    try {
+      let rocks = 0, chips = 0;
+      for (let t = .05; t < 2; t += .05) {
+        rubble.draw(cues, t); rocks = Math.max(rocks, rubble.stats().debris);
+        wind.draw([{ ...cues[0], anchor: ground }], t); chips = Math.max(chips, wind.stats().debris);
+      }
+      assert.ok(rocks > 0 && chips > 0 && rocks + chips <= QUALITY[quality].debris, `${quality}: ${rocks} rocks and ${chips} chips`);
+      assert.ok(air.children.length > 1);
+    } finally { rubble.dispose(); wind.dispose(); }
+  }
+});
+
+test('only the winds that are drawn share the room', async () => {
+  const { anchor, wind } = await stage('mobile');
+  const at = count => { wind.draw(Array.from({ length: count }, () => cue(anchor, 'gust', { density: 1, grit: 1, duration: 1.6 })), .37); return wind.stats(); };
+  try {
+    const four = at(4), many = at(33);
+    assert.ok(four.particles > 700, `${four.particles}`);
+    assert.ok(Math.abs(many.particles - four.particles) < 30 && many.drawCalls === four.drawCalls, JSON.stringify([four, many]));
+  } finally { wind.dispose(); }
+});
+
+test('a gust opens in the middle on desktop after contact and keeps its billows at the sides', async () => {
+  const dust = async (quality, t) => {
+    const { parent, anchor, wind } = await stage(quality, { seed: 76 });
+    try {
+      wind.draw([cue(anchor, 'gust', { density: 1, duration: 1.6, radius: 5 })], t);
+      const rows = pieces(parent).filter(({ kind }) => kind === 'dust'), reach = Math.max(...rows.map(({ x }) => Math.abs(x)));
+      const strength = part => mean(rows.filter(({ x }) => part(Math.abs(x) / reach)), ({ alpha }) => alpha);
+      return strength(x => x < .15) / strength(x => x > .6);
+    } finally { wind.dispose(); }
+  };
+  assert.ok(await dust('desktop', .1) > .7, 'the contact is whole');
+  assert.ok(await dust('desktop', .7) < .45, 'then the middle is thin');
+  assert.ok(await dust('mobile', .7) > .7, 'the smaller mobile dust stays');
+});
+
+test('every wind geometry has a fixed sort center before its first frame', async () => {
+  const { parent, anchor, wind } = await stage('mobile');
+  const spheres = () => {
+    const all = [];
+    parent.traverse(({ geometry }) => { if (geometry) all.push(geometry.boundingSphere); });
+    return all;
+  };
+  try {
+    const first = spheres();
+    assert.equal(first.length, 8);
+    for (const sphere of first) assert.deepEqual([...sphere.center, sphere.radius], [0, 0, 0, Infinity]);
+    wind.draw([cue(anchor, 'blade'), cue(anchor, 'gust')], .4);
+    assert.ok(spheres().every((sphere, i) => sphere === first[i]));
+  } finally { wind.dispose(); }
+});
+
+// GLSL ES leaves smoothstep undefined unless its first edge is the lower one, and pow undefined for a negative base.
+// Edges are compared for many values of the names in them; a base has to be nonnegative by its own form.
+function undefinedMath(source) {
+  const found = [], text = source.replace(/\/\/.*/g, '');
+  for (const { 0: call, 1: name, index } of text.matchAll(/\b(smoothstep|pow)\(/g)) {
+    const args = [''];
+    let depth = 1, i = index + call.length;
+    for (; depth; i++) {
+      const c = text[i];
+      depth += c === '(' ? 1 : c === ')' ? -1 : 0;
+      if (c === ',' && depth === 1) args.push(''); else if (depth) args[args.length - 1] += c;
+    }
+    const [a, b] = args.map(arg => arg.trim());
+    if (name === 'pow') {
+      const known = /^(?:max\(0\.,|abs\(|noise\(|[\d.]+$)/;
+      const made = new RegExp(`float (?:[^;]*, )?${a.replace(/\W/g, '\\$&')} = ([^;]*);`).exec(text)?.[1];
+      if (!known.test(a) && !(made && known.test(made))) found.push(text.slice(index, i));
+      continue;
+    }
+    const names = [...new Set(`${a} ${b}`.match(/(?<![\w.])[a-z]\w*/gi) ?? [])].filter(word => word !== 'max' && word !== 'min');
+    const edges = new Function('max', 'min', ...names, `return [${a}, ${b}];`);
+    for (let k = 0; k < 40; k++) {
+      const [low, high] = edges(Math.max, Math.min, ...names.map((_, n) => (k * (.618 + .137 * n)) % 1));
+      if (!(low < high)) { found.push(text.slice(index, i)); break; }
+    }
+  }
+  return found;
+}
+
+test('no wind shader reverses the edges of smoothstep or raises a possibly negative number to a power', async () => {
+  for (const bad of ['float far = smoothstep(.12,-.30,wall);', 'smoothstep(edge+.2, edge, x)', 'float lip = exp(-46.*pow(x-edge,2.));',
+    'pow(1.-abs(wall), 2.)', 'float grain = x; float y = pow(grain, 3.);']) assert.equal(undefinedMath(bad).length, 1, bad);
+  const { parent, wind } = await stage('desktop');
+  try {
+    let checked = 0;
+    parent.traverse(({ material }) => {
+      if (!material) return;
+      for (const source of [material.vertexShader, material.fragmentShader]) {
+        assert.deepEqual(undefinedMath(source), []);
+        checked += (source.match(/\b(?:smoothstep|pow)\(/g) ?? []).length;
+      }
+    });
+    assert.ok(checked > 60, `${checked} calls`);
+  } finally { wind.dispose(); }
+});

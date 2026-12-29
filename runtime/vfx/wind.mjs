@@ -28,8 +28,11 @@ const STRANDS = { mobile: 13, desktop: 16, cinematic: 16 };
 const SHARE = .45;
 // Seconds in which crowded winds thin out before another starts, and fill in after it ends.
 const EASE = .15;
-// Half-length from which a carried piece is charged as debris.
-const BIG = .104;
+// Half-length from which a carried piece is charged as debris, and the one drawn when there is no debris room.
+const BIG = .104, SMALL = .103;
+// The most rocks one destruction cue throws. They appear over its first moments, so wind leaves room from the start.
+const ROCKS = { mobile: 24, desktop: 70, cinematic: 140 };
+const KEEP = [3, 2, 0, 1]; // layers in the order in which crowded winds share out their pieces
 const TAU = 2 * Math.PI, DEG = Math.PI / 180;
 const clamp = x => Math.min(1, Math.max(0, x));
 const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t*t*(3 - 2*t); };
@@ -91,7 +94,7 @@ const ribbonFragment = `
       float edge = .56 + .20*n + .03*teeth;
       float inner = -.63 + .28*n + .21*teeth;
       float surface = smoothstep(inner-.09, inner+.08, x) * (1. - smoothstep(edge, edge+.19, x));
-      float lip = exp(-84. * pow(x-edge+.07, 2.));
+      float rise = x-edge+.07, lip = exp(-84. * rise*rise);
       float grain = noise(vec2(f*15.+time*9., x*19.+3.*n));
       float fibres = pow(grain, 3.) * surface;
       float shadow = smoothstep(inner-.21,inner+.03,x) * (1.-smoothstep(inner+.02,inner+.28,x));
@@ -105,19 +108,19 @@ const ribbonFragment = `
       a = (1.-smoothstep(.24,1.,d)) * (.25+.75*teeth) * (.28+.65*core);
       rgb = mix(tint * (.62 + 1.2*fibre), vec3(1.54,1.61,1.56), core * (.37+.33*fibre));
     } else if (brush.w > 3.5) {
-      float limb = pow(1.-abs(wall), 2.);
+      float limb = (1.-abs(wall)) * (1.-abs(wall));
       float fibre = noise(vec2(f*7. - time*3.4 + phase*23., x*5.2));
       float fine = noise(vec2(f*17. - time*7. + phase*61., x*13.));
       float edge = .60 + .16*(fibre-.5);
       float sheet = smoothstep(-1.,.42,x + .5*(fibre-.5)) * (1.-smoothstep(edge+.04,edge+.24,x));
-      float lip = exp(-46.*pow(x-edge,2.)) * (.35+.65*fine);
+      float lip = exp(-46.*(x-edge)*(x-edge)) * (.35+.65*fine);
       a = sheet*(.20+.55*fibre*fine+.30*limb) + lip*(.60+.35*limb);
       rgb = mix(mix(dustTint*.42,tint*.60,smoothstep(.10,.62,f)), tint*1.15, fibre*fine);
       rgb = mix(rgb, vec3(1.32,1.46,1.42), lip*(.35+.5*fine));
       if (wall < 0.) { rgb *= vec3(.17,.21,.24); a *= .80; }
     } else {
       float r = abs(x + .24*(n-.5));
-      float edge = exp(-140.*pow(r-.53,2.));
+      float edge = exp(-140.*(r-.53)*(r-.53));
       float hollow = 1. - smoothstep(.18,.67,r);
       rgb = mix(vec3(.023,.033,.032), mix(tint,dustTint,.45)*1.4, edge*.92);
       a = (edge*.55 + hollow*.68) * (.32+.68*n);
@@ -243,7 +246,7 @@ const piecesFragment = `
       rgb += tint * .20*smoothstep(.32,.73,edge)*max(0.,shine);
     }
     // The far side of a funnel is dimmer; dust thins out where the eye looks straight through the near wall.
-    float far = smoothstep(.12,-.30,wall);
+    float far = 1.-smoothstep(-.30,.12,wall);
     rgb *= mix(1.,.30,far);
     if (look.x < .5) alpha *= mix(1.,.62,far) * (1.-.50*smoothstep(.35,.95,wall));
     if (alpha < .009) discard;
@@ -288,6 +291,7 @@ export function createWind(THREE, parent, { quality = 'desktop', seed = 1, maxAc
   const [lanes, segments, ...limits] = TIERS[quality];
   const share = Math.floor(tier.particles*SHARE);
   const plump = quality === 'mobile' ? 1.26 : 1; // fewer puffs must still close a lump
+  const parting = quality === 'mobile' ? 0 : .80; // how far a gust's dust opens in the middle, in front of the weapon
   const capacity = limits.reduce((a,b)=>a+b), rows = segments+1;
   const indices = new Uint16Array(lanes*segments*6);
   for (let i = 0, j = 0; i < lanes; i++) for (let s = 0; s < segments; s++, j += 6) {
@@ -321,10 +325,14 @@ export function createWind(THREE, parent, { quality = 'desktop', seed = 1, maxAc
       defines:quality === 'mobile' ? { WIND_MOBILE:1 } : {},
       vertexShader:piecesVertex, fragmentShader:piecesFragment, uniforms }));
     brush.frustumCulled = cargo.frustumCulled = false;
+    // The renderer sorts by this center. Left alone, it would measure the first frame drawn and keep that.
+    ribbon.boundingSphere = new THREE.Sphere(new THREE.Vector3(),Infinity);
+    sheet.boundingSphere = ribbon.boundingSphere.clone();
     // Dust and cargo sit inside the translucent air, not painted over the white leading edge.
     cargo.renderOrder = 4; brush.renderOrder = 5;
     root.add(brush,cargo); root.visible = false; parent.add(root);
     return { root,brush,cargo,ribbon,sheet,positions,tangents,ink,stroke,uniforms,center,shape,spin,
+      strokeData:[positions,tangents,ink,stroke],pieceData:[center,shape,spin],
       random:new Float32Array((lanes+capacity)*6),key:-1 };
   });
   const samples = Array.from({length:rows},()=>new THREE.Vector3()), widths = new Float32Array(rows);
@@ -341,39 +349,81 @@ export function createWind(THREE, parent, { quality = 'desktop', seed = 1, maxAc
   }
   const strandsOf = p => Math.round(mix(6,STRANDS[quality],p.density));
   const ribbonsOf = p => p.look === 'whirl' ? 2*strandsOf(p) : Math.round(lanes*p.density);
-  const piecesOf = p => p.density*(limits[0]+limits[1]+limits[2]+limits[3]*p.grit);
+  // Whole pieces a wind asks for in each layer, and the order in which a layer gives them up.
+  const askedOf = (p,layer) => Math.round(limits[layer]*p.density*(layer === 3 ? p.grit : 1));
+  const piecesOf = p => askedOf(p,0)+askedOf(p,1)+askedOf(p,2)+askedOf(p,3);
+  const turns = limits.map(n => {
+    const rank = i => (i*.61803398875)%1, turn = new Uint16Array(n);
+    Array.from(turn,(_,i)=>i).sort((a,b)=>rank(a)-rank(b)).forEach((i,place)=>{ turn[i] = place; });
+    return turn;
+  });
+  // How much of the debris room a wind can use, against the others.
+  const heftOf = p => askedOf(p,3) + askedOf(p,2)*(p.size*.075 >= BIG ? 1 : 1/13);
 
-  // The part of their pieces all winds may keep at `time`, or just `before` it, inside `total` particles.
-  function shareAt(cues,time,before,total) {
-    let strokes = 0, demand = 0;
-    for (let i = 0; i < cues.length; i++) {
+  // The winds drawn at `time`, or just `before` it, and what they may keep. `away` is the distance from now in seconds.
+  const moments = [];
+  let momentCount = 0;
+  function survey(cues,time,before,away,total,bigTotal) {
+    const moment = moments[momentCount++] ??= {};
+    let left = maxActive, oldest = cues.length, strokes = 0, demand = 0, heft = 0, from = Infinity, to = -Infinity;
+    for (let i = cues.length-1; i >= 0 && left; i--) {
       const cue = cues[i], input = cue.vfx?.wind;
-      if (before ? cue.at >= time : cue.at > time) break;
-      if (!input || !cue.anchor?.isObject3D) continue;
+      if (!input || (before ? cue.at >= time : cue.at > time)) continue;
       const p = cachedParams(META,input), end = cue.at+p.duration;
-      if ((before ? time > end : time >= end) || !p.density || !p.opacity) continue;
-      strokes += ribbonsOf(p); demand += piecesOf(p);
+      if (before ? time > end : time >= end) continue;
+      left--; oldest = i;
+      if (!cue.anchor?.isObject3D || !p.density || !p.opacity) continue;
+      strokes += ribbonsOf(p); demand += piecesOf(p); heft += heftOf(p);
+      from = Math.min(from,cue.at); to = Math.max(to,end);
     }
-    return clamp((total-strokes)/Math.max(1,demand));
+    let rocks = 0;
+    for (const { at, vfx } of cues) {
+      const wreck = vfx?.destruction;
+      if (wreck && at < to && at+(wreck.duration ?? Infinity) > from) rocks += Math.min(ROCKS[quality],wreck.pieces ?? Infinity);
+    }
+    moment.time = time; moment.before = before; moment.near = away/EASE; moment.oldest = oldest;
+    moment.share = clamp((total-strokes)/Math.max(1,demand));
+    moment.big = Math.max(0,Math.min(tier.debris-rocks,bigTotal))/Math.max(1e-6,heft);
   }
-  // What the winds may keep now, soon and a moment ago: pairs of a share and its distance in seconds.
-  const crowd = [];
-  function surroundings(cues,position,total) {
-    crowd.length = 0;
-    crowd.push(shareAt(cues,position,false,total),0);
+  // Now, and the far side of every start and end nearby: what differs there has to fade out first, or fade in.
+  function surroundings(cues,position,total,bigTotal) {
+    momentCount = 0;
+    survey(cues,position,false,0,total,bigTotal);
     for (let i = 0; i < cues.length; i++) {
       const cue = cues[i], input = cue.vfx?.wind;
       if (cue.at >= position+EASE) break;
       if (!input) continue;
-      const end = cue.at+cachedParams(META,input).duration;
-      if (cue.at > position) crowd.push(shareAt(cues,cue.at,false,total),cue.at-position);
-      if (end <= position && end > position-EASE) crowd.push(shareAt(cues,end,true,total),position-end);
+      for (let end = 0; end < 2; end++) {
+        const edge = cue.at + end*cachedParams(META,input).duration;
+        if (Math.abs(edge-position) < EASE) survey(cues,edge,edge <= position,Math.abs(edge-position),total,bigTotal);
+      }
     }
   }
+  // A row per moment in which a wind lives: how near it is, whole pieces by layer, big pieces, big pieces counted so far.
+  const terms = [], ROW = 7;
+  // Fills the rows of one wind. Returns its strength, which ebbs before a newer wind takes its place in the pool.
+  function settle(p,index,start) {
+    let strength = 1;
+    terms.length = 0;
+    for (let k = 0; k < momentCount; k++) {
+      const {time,before,near,oldest,share,big} = moments[k];
+      if (before ? start >= time : start+p.duration <= time) continue;
+      if (index < oldest) { strength = Math.min(strength,near); continue; }
+      const row = terms.length;
+      let left = Math.floor(piecesOf(p)*share+1e-6);
+      terms.push(near,0,0,0,0,Math.floor(heftOf(p)*big+1e-6),0);
+      // Every layer keeps something. The fine streamers are the most, so they come last and take up the rounding.
+      for (const layer of KEEP) {
+        const asked = askedOf(p,layer), least = layer === 1 ? left : Math.max(1,Math.floor(asked*share+1e-6));
+        left -= terms[row+1+layer] = Math.min(left,asked,least);
+      }
+    }
+    return strength;
+  }
 
-  function paint(slot,p,age,room,bigRoom) {
+  function paint(slot,p,age,room,strength) {
     const {root,ribbon,sheet,positions,tangents,ink,stroke,random,center,shape,spin,uniforms} = slot;
-    const {look,radius:r,size,density,opacity,body} = p;
+    const {look,radius:r,size,body} = p, opacity = p.opacity*strength;
     const u = age/p.duration, blade = look === 'blade', whirl = look === 'whirl', gust = !blade && !whirl;
     const sr = Math.sin(p.roll*DEG), cr = Math.cos(p.roll*DEG);
     const floor = p.floor-root.position.y+.018;
@@ -445,7 +495,7 @@ export function createWind(THREE, parent, { quality = 'desktop', seed = 1, maxAc
     ribbon.setDrawRange(0,streaks*segments*6);
     slot.brush.visible = streaks > 0;
     if (streaks) {
-      upload(streaks*rows*2,[positions,tangents,ink,stroke]);
+      upload(streaks*rows*2,slot.strokeData);
       draws++; triangles += streaks*segments*2;
     }
 
@@ -453,24 +503,28 @@ export function createWind(THREE, parent, { quality = 'desktop', seed = 1, maxAc
     const unwind = whirl ? smooth(.58,1,u) : 0, lumps = blade ? 7 : 12;
     for (let layer = 0; layer < limits.length; layer++) {
       const dust = layer === 0, fleck = layer === 1, stone = layer === 3;
-      const wanted = density*(stone ? p.grit : 1);
       for (let i = 0; i < limits[layer] && pieces+streaks < room; i++) {
-        // Crowded winds drop the same share of every layer, and a piece that has to go fades first.
-        const rank = (i*.61803398875)%1;
-        let hold = 1;
-        for (let k = 0; k < crowd.length; k += 2) if (rank >= wanted*crowd[k]) hold = Math.min(hold,crowd[k+1]/EASE);
-        if (hold <= 0) continue;
         const j = (offset+i)*6, a=random[j], b=random[j+1], c=random[j+2], d=random[j+3], e=random[j+4], f=random[j+5];
+        let half = fleck ? Math.min(.095,size*(.006+.027*c*c))
+          : size*(stone ? .073+.112*c*c : .022+.053*c*c)*(i%13 === 0 && !stone ? 1.90 : 1);
+        // Crowded winds drop the same share of every layer, and a piece that has to go fades first. Big pieces are
+        // chosen for the whole cue, in the air or not, so none grows or shrinks because another one comes or goes.
+        const big = !dust && !fleck && half >= BIG;
+        let hold = 1, grown = 1;
+        for (let k = 0; k < terms.length; k += ROW) {
+          if (turns[layer][i] >= terms[k+1+layer]) hold = Math.min(hold,terms[k]);
+          else if (big && terms[k+6]++ >= terms[k+5]) grown = Math.min(grown,terms[k]);
+        }
+        if (hold <= 0) continue;
+        if (grown < 1) half = SMALL*(half/SMALL)**grown;
         // Part of a gust is already in the air at contact.
         const birth = whirl ? b*(fleck ? .50 : .20) : blade ? b*.22 : b*.112-.045;
         // Nothing outlives its cue: the last pieces have faded when the cue retires.
         const life = Math.min(1-birth,(fleck ? whirl ? .30 : blade ? .48 : .30 : .69)+(gust && fleck ? .34 : .49)*e);
         const progress = (u-birth)/life;
         if (progress < 0 || progress >= 1) continue;
-        const alpha = opacity*smooth(0,dust ? .09 : .065,progress)*(1-smooth(dust ? .42 : .63,1,progress))*hold;
+        let alpha = opacity*smooth(0,dust ? .09 : .065,progress)*(1-smooth(dust ? .42 : .63,1,progress))*hold;
         if (alpha < .006) continue;
-        let half = fleck ? Math.min(.095,size*(.006+.027*c*c))
-          : size*(stone ? .073+.112*c*c : .022+.053*c*c)*(i%13 === 0 && !stone ? 1.90 : 1);
         const release = smooth(.25,.96,progress);
         let vx, vy, vz, stretch, shade = 1;
         if (whirl) {
@@ -491,6 +545,8 @@ export function createWind(THREE, parent, { quality = 'desktop', seed = 1, maxAc
           // Dust gathers in separate lumps, back to front, and each lump is painted from its base to its crest.
           const lump = Math.floor(i*lumps/limits[0]), crest = i*lumps/limits[0]-lump, k = (lanes+limits[0]+lump*7)*6;
           const depth = (lump+random[k])/lumps, cross = 2*((lump*.618034+random[3])%1)-1;
+          // Behind the front the middle clears first, so the weapon shows between the billows at the sides.
+          if (gust) alpha *= 1-parting*smooth(.10,.25,u)*(1-smooth(.18,.36,Math.abs(cross)));
           const bulk = size*body*(blade ? .19+.19*random[k+1] : .36+.44*random[k+1])*(.52+.68*smooth(0,.9,progress));
           flow(pos,look,p,age*(blade ? .30+.62*depth : .10+.46*depth),cross*.94,1,0,
             r*(blade ? .30+.5*(1-depth) : .06+.24*(1-depth))*progress,sr,cr);
@@ -524,10 +580,7 @@ export function createWind(THREE, parent, { quality = 'desktop', seed = 1, maxAc
           vx = cross*(.63+.49*f); vz = .52+1.01*b; vy = (c-.29)*(.82-release);
           stretch = 5.4+13*f;
         }
-        if (!dust && !fleck && half >= BIG) {
-          // Without debris room a piece stays, just below the size that counts as debris.
-          if (large < bigRoom) large++; else half = BIG-.001;
-        }
+        if (big && half >= BIG) large++;
         const landed = pos.y < floor+half*.34;
         center.setXYZW(pieces,pos.x,Math.max(floor+half*.34,pos.y),pos.z,half);
         shape.setXYZW(pieces,dust ? 0 : fleck ? -1 : stone ? 3 : p.carried === 'leaves' ? 2 : 1,
@@ -545,7 +598,7 @@ export function createWind(THREE, parent, { quality = 'desktop', seed = 1, maxAc
     sheet.instanceCount = pieces;
     slot.cargo.visible = pieces > 0;
     if (pieces) {
-      upload(pieces,[center,shape,spin]);
+      upload(pieces,slot.pieceData);
       draws++; triangles += pieces*8;
     }
     uniforms.tint.value.set(p.color); uniforms.pigment.value.set(p.carriedColor);
@@ -563,6 +616,7 @@ export function createWind(THREE, parent, { quality = 'desktop', seed = 1, maxAc
   }
   function clear() { hideFrom(0); draws = triangles = particles = debris = 0; }
   return {
+    budgeted: true, // asks createWeaponSkill for the remaining budget and a reused stats object
     draw(cues,position,remaining=tier) {
       if (disposed) return;
       draws = triangles = particles = debris = 0;
@@ -580,7 +634,7 @@ export function createWind(THREE, parent, { quality = 'desktop', seed = 1, maxAc
       if (count) {
         parent.updateWorldMatrix(true,false);
         inverse.copy(parent.matrixWorld).invert();
-        surroundings(cues,position,total);
+        surroundings(cues,position,total,remaining.debris);
       }
       for (let i = Math.max(0,count-maxActive); i < count; i++) {
         const index = liveIndices[i%maxActive], cue = cues[index], p = cachedParams(META,cue.vfx.wind);
@@ -596,8 +650,7 @@ export function createWind(THREE, parent, { quality = 'desktop', seed = 1, maxAc
         else cue.anchor.getWorldPosition(root.position);
         root.position.applyMatrix4(inverse);
         root.rotation.y = p.heading*DEG;
-        const bigRoom = Math.max(0,Math.min(tier.debris,remaining.debris)-debris);
-        if (paint(slot,p,position-cue.at,room,bigRoom)) { root.visible = true; used++; }
+        if (paint(slot,p,position-cue.at,room,settle(p,index,cue.at))) { root.visible = true; used++; }
       }
       hideFrom(used);
     },

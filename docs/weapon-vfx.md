@@ -26,6 +26,13 @@ views. **Reduced motion** uses the device preference by default and suppresses c
 and zoom while keeping the authored weapon motion. The hammer, fan, arena and bird are procedural.
 `Gale Dance` is the only preset that switches the demo to the nine-rib fan.
 
+The line under the title says when a preset is ready. After a preset is chosen, the demo builds its
+shaders in the background; **Play** works before that, but the first run may then stutter. In adaptive
+quality on a wide view it also prepares the mobile tier, so an automatic drop builds no shaders
+during play. The drop still creates that tier's meshes, which can cost one long frame. `weaponUltimate.ready`
+gives the same answer to a script. This preparation belongs to the demo: in your own page, compile and
+draw the skill once before the first play.
+
 ## Connect your weapon
 
 ```js
@@ -177,12 +184,18 @@ two slow samples, and frames in between slowly do the same. It stays in the curr
    named `anchor`; `ground` must be world-static. Keep the loudest cue distinct. List a
    `weapon-trail` in the cue's `optional: ['weapon-trail']` if the action also works without it:
    it is then left out when the host has no `sampleBlade`. Its values and overrides are still checked.
+   `optional` is a reserved field: it has to be a list of effects in the same cue, and today it only
+   has a meaning for `weapon-trail`. Keep your own notes on a cue under another name.
 2. Fill `vfx` with module IDs and only parameters in their `META.params`. `effects[moduleId]`
    overrides a layer, and `effects[cueId][moduleId]` overrides one cue; either can be `false`.
    `effects[cueId]: false` silences a whole cue and keeps its hit-stop, so the timing stays.
    Explicit inputs are validated first; strength, opacity, density, gain, mist, haze, camera
    kick/shake and square-root radius then scale within META bounds. Long cues extend the action.
    A custom registry can attach `META` to each factory or supply `modules.META[id]`.
+   A module is called as `draw(cues, seconds)` and `stats()`. If its instance has `budgeted: true`, it
+   is called as `draw(cues, seconds, remaining)`, with the `particles` and `debris` the layers before it
+   left over, and as `stats(out)`, with an object to fill and return. Both objects are reused: read
+   them at once and do not keep or freeze them.
 3. For a new weapon, follow the offline [director](vfx-director.md) from the checkout:
    export the real catalogue, bind the planned sockets, record the exact beat times on desktop
    and at 390 px, and verify seek/replay and shared budgets. Look at the saved frames and review

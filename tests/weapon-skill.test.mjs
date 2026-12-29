@@ -212,6 +212,36 @@ test('a module that reports no debris is not charged with the debris of the one 
   skill.dispose();
 });
 
+test('an adapter written for 2.6.0 is called as before; only one that asks gets the budget and a reused stats object', async () => {
+  const { make, modules, PRESETS } = await fixture();
+  const calls = {}, seen = [];
+  const adapter = (id, extra) => {
+    const base = modules[id], create = (...args) => ({ ...base(...args), ...extra(calls[id] = []) });
+    create.META = base.META;
+    return [id, create];
+  };
+  const own = (debris, log) => ({
+    draw(...args) { log.push(args.length); },
+    stats(out = {}) { log.push(arguments.length); return Object.freeze(Object.assign(out, { drawCalls: 1, triangles: 2, particles: 25, lights: 0, debris })); },
+  });
+  const skill = make({ quality: 'mobile', preset: PRESETS['thunder-judgment'], modules: { ...modules, ...Object.fromEntries([
+    adapter('destruction', log => own(20, log)), adapter('smoke', log => own(3, log)),
+    adapter('shockwave', log => ({ budgeted: true,
+      draw(cues, position, remaining) { log.push(arguments.length); seen.push({ ...remaining }); },
+      stats(out) { log.push(out); return Object.assign(out, { drawCalls: 1, triangles: 2, particles: 30, lights: 0 }); } })),
+    adapter('particles', log => own(0, log)),
+  ]) } });
+  skill.seek(1.6, 0); skill.seek(1.7, 0);
+  for (const id of ['destruction', 'particles', 'smoke']) assert.deepEqual(calls[id], [2, 0, 2, 0], `${id}: draw(timeline, t) and stats()`);
+  const [first, out, , again] = calls.shockwave;
+  assert.equal(first, 3);
+  assert.equal(out, again, 'the same object every frame');
+  assert.deepEqual(seen, [{ particles: 1975, debris: 10 }, { particles: 1975, debris: 10 }]);
+  const { particles, debris } = skill.stats();
+  assert.deepEqual([particles, debris], [105, 23]);
+  skill.dispose();
+});
+
 test('camera remains additive and restores on seek out, stop and idempotent dispose', async () => {
   const { make, camera, created, drawn } = await fixture();
   const skill = make();
