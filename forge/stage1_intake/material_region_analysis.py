@@ -120,8 +120,7 @@ def analyze_manifest(
         crop_path = out_dir / f"{index:02d}-{region_id.replace('/', '-').replace(' ', '-')}.png"
         crop_info = crop_region(source, region.get("bbox"), crop_path)
         texture_report = analyze(crop_path)
-        family = region.get("family")
-        refusal = finish_refusal(family.strip().lower() if isinstance(family, str) and family.strip() else None)
+        refusal = finish_refusal(region.get("family"))
         if refusal:
             texture_report.update(finishClass=None, recipe=None, finishRefusal=refusal)
         pbr_dir = out_dir / f"pbr-{index:02d}-{region_id.replace('/', '-').replace(' ', '-')}"
