@@ -165,9 +165,13 @@ const smooth = (a, b, x) => {
   const t = Math.max(0, Math.min(1, (x-a)/(b-a)));
   return t*t*(3-2*t);
 };
-// Strength over a fire's life, without its breathing.
+// Strength over a fire's life, without its breathing, and the share of that life it takes to catch.
 const burnAt = (mode, t) => mode==='burst' ? smooth(0,.026,t)*(1-smooth(.17,.69,t)) : smooth(0,.15,t)*(1-smooth(.4,1,t));
-// A lamp fades out, rests dark for longer than a frame, and only then lights another fire. In seconds.
+const catches = { burst: .026, plume: .15 };
+const breatheAt = (age, key) => 0.91 + 0.09*Math.sin(age*16 + key);
+const riseAt = (mode, t) => mode==='burst' ? .49+.51*smooth(0,.15,t) : .29+.71*smooth(0,.29,t);
+// To light a fire elsewhere, a lamp fades out, rests dark for longer than a frame, moves and fades in. In seconds.
+// Between fires on one anchor it stays lit and crosses from the old light to the new one instead.
 const FADE = .24, REST = .04;
 
 export function createFire(THREE, parent, { quality = 'desktop', seed = 1, maxActive, cues, maxLights } = {}) {
@@ -208,7 +212,7 @@ export function createFire(THREE, parent, { quality = 'desktop', seed = 1, maxAc
     return { root, flame, sparks };
   });
   // Lamps join the scene once, as soon as a timeline that uses firelight is known, and only then.
-  const lamps = [], glowing = [];
+  const lamps = [], home = new THREE.Vector3();
   const burns = cue => cue.vfx?.fire?.light > 0;
   let decided = false;
   function addLamps(cues, wanted) {
@@ -225,15 +229,21 @@ export function createFire(THREE, parent, { quality = 'desktop', seed = 1, maxAc
     return Math.max(...lit.map(({ at }) => lit.filter(other => other.at <= at && at < end(other)).length));
   }
   if (cues) addLamps(cues, Math.min(count, together(cues)));
+  // One random stream per cue: the first number is its flame's key, the rest its embers.
+  function keyOf(index) {
+    const random = createRandom(seed ^ Math.imul(index+1,0x9e3779b1));
+    return { key: random()*53, random };
+  }
   // Who has which lamp, and when. Read from the timeline alone, so play, seek and replay agree on every moment.
   let planned, turns = [];
   function plan(cues) {
     planned = cues; turns = [];
+    const { duration: life, radius: wide, height: tall } = META.params;
     const fires = cues.flatMap(({ at, anchor, vfx }, index) => {
       if (!vfx?.fire) return [];
-      const { duration = META.params.duration.default, mode, light = 0 } = vfx.fire;
-      return [{ index, at, anchor, end: at+duration, out: at+duration*(mode==='burst' ? .69 : 1), light,
-        strength: time => light*burnAt(mode, (time-at)/duration) }];
+      const { duration = life.default, radius = wide.default, height = tall.default, mode = 'plume', light = 0 } = vfx.fire;
+      return [{ index, at, anchor, duration, radius, height, mode, light, key: keyOf(index).key,
+        end: at+duration, out: at+duration*(mode==='burst' ? .69 : 1), strength: time => light*burnAt(mode, (time-at)/duration) }];
     });
     const times = [...new Set(fires.flatMap(({ at, out, end }) => [at, out, end]))].sort((a, b) => a - b);
     const latest = lamps.map(() => ({ to: -1 })); // each lamp's latest turn, endless while it still has its fire
@@ -246,38 +256,64 @@ export function createFire(THREE, parent, { quality = 'desktop', seed = 1, maxAc
       const lit = shown.filter(({ light, out }) => light > 0 && from < out).map(fire => [fire, worth(fire)])
         .sort((a, b) => b[1] - a[1]).slice(0, lamps.length).map(([fire]) => fire);
       for (const turn of latest) if (turn.to === Infinity && !lit.includes(turn.fire)) turn.to = from;
-      for (const fire of lit) {
+      // The lamp of a fire that stops here goes to the next one on its anchor first, the others to the longest dark.
+      for (const inherit of [true, false]) for (const fire of lit) {
         if (holds(fire)) continue;
-        const lamp = latest.reduce((best, { to }, k) => to < latest[best].to ? k : best, 0);
-        // A fire that a newer one hides on the same spot keeps its light until its flame goes.
-        const last = latest[lamp];
-        if (from - last.to < REST) last.yields = shown.includes(last.fire) || last.fire.anchor !== fire.anchor;
-        turns.push(latest[lamp] = { fire, lamp, from, to: Infinity });
+        const before = latest.find(turn => turn.to === from && turn.fire.anchor === fire.anchor);
+        if (inherit && !before) continue;
+        const last = before ?? latest.reduce((best, turn) => turn.to < best.to ? turn : best), lamp = latest.indexOf(last);
+        if (before) before.inherited = true;
+        else if (from - last.to < REST && last.fire.anchor !== fire.anchor) last.yields = true;
+        turns.push(latest[lamp] = { fire, lamp, from, to: Infinity, before });
       }
     });
-    for (const turn of turns) turn.yields ??= turn.to < turn.fire.out;
+    // Each turn's light goes from `fade` to `dark`. A fire that burns out with its lamp needs neither.
+    for (const { fire, from, to, before, inherited } of turns) {
+      if (!before) continue;
+      const crossed = from + (from > fire.at ? FADE : Math.max(FADE, catches[fire.mode]*fire.duration));
+      before.dark = inherited ? crossed : Math.min(crossed, to);
+      before.fade = Math.min(from, before.dark-FADE);
+    }
+    for (const turn of turns) if (!turn.inherited && (turn.yields || turn.to < turn.fire.out)) {
+      turn.dark = turn.to-REST; turn.fade = turn.dark-FADE;
+    }
   }
-  const held = ({ fire, from, to, yields }, position) => (from > fire.at ? smooth(from, from+FADE, position) : 1)
-    * (yields ? 1 - smooth(to-REST-FADE, to-REST, position) : 1);
+  const left = ({ fade, dark }, position) => dark === undefined ? 1 : 1 - smooth(fade, dark, position);
+  // What a turn shines with: [power, x, y, z, reach], from its own fire and what is left of the one it took over from.
+  function glowOf({ fire, from, before }, position) {
+    const { at, duration, radius, height, mode, light, key } = fire, age = position-at, t = age/duration;
+    const own = [light * burnAt(mode,t) * breatheAt(age,key) * (from > at ? smooth(from, from+FADE, position) : 1),
+      -radius*.38, .56+height*.13*riseAt(mode,t), radius*.29, Math.min(18, 5+2*radius)];
+    if (!before || position >= before.dark) return own;
+    const old = glowOf(before, position);
+    // Never brighter than the brighter of the two, so a strong strike is itself from its first bright frame.
+    const power = Math.min(own[0] + old[0]*left(before,position), Math.max(own[0], old[0]));
+    const share = power > 0 ? (power-own[0])/power : 0;
+    return own.map((value, i) => i ? value + (old[i]-value)*share : power);
+  }
   let active = 0, particles = 0, particleDraws = 0, lights = 0, disposed = false;
   function hideFrom(i) {
     for (let j=i; j<active; j++) pool[j].root.visible = false;
     active = i;
   }
-  function shine() {
-    const unit = glowing.length ? worldScale(parent) : 1;
+  function shine(position) {
+    lights = 0;
     lamps.forEach((lamp, i) => {
-      const glow = glowing.find(({ lamp }) => lamp === i);
-      if (!glow) return restLight(lamp);
-      const { power, p, rise, root } = glow;
+      const line = turns.filter(turn => turn.lamp === i && position < turn.to), [turn] = line;
+      if (!turn || position < turn.from) return restLight(lamp);
+      const [glow, x, y, z, reach] = glowOf(turn, position);
+      // Later turns count too: a short one may need the light to start fading before it begins.
+      const power = line.reduce((sum, turn) => sum*left(turn,position), glow);
+      if (power <= .16) return restLight(lamp);
+      const unit = worldScale(parent);
       lamp.intensity = power*unit*unit;
-      lamp.position.set(-p.radius*.38, .56+p.height*.13*rise, p.radius*.29).add(root.position);
-      lamp.distance = unit*Math.min(18, 5+2*p.radius);
+      parent.worldToLocal(turn.fire.anchor.getWorldPosition(home));
+      lamp.position.set(x, y, z).add(home);
+      lamp.distance = unit*reach;
+      lights++;
     });
-    lights = glowing.length;
-    glowing.length = 0;
   }
-  function clear() { hideFrom(0); particles = particleDraws = glowing.length = 0; shine(); }
+  function clear() { hideFrom(0); particles = particleDraws = 0; shine(); }
   function paintEmbers(sparks, p, t, random) {
     const g = sparks.geometry;
     const { position, heat } = g.attributes;
@@ -323,27 +359,24 @@ export function createFire(THREE, parent, { quality = 'desktop', seed = 1, maxAc
         if (age <= 0) continue;
         const { root, flame, sparks } = pool[visible++];
         const t = age / p.duration;
-        const random = createRandom(seed ^ Math.imul(index+1,0x9e3779b1));
+        const { key, random } = keyOf(index);
         const u = flame.material.uniforms;
-        u.phase.value=t; u.elapsed.value=age; u.key.value=random()*53; u.turbulence.value=p.turbulence;
+        u.phase.value=t; u.elapsed.value=age; u.key.value=key; u.turbulence.value=p.turbulence;
         const burst=p.mode==='burst';
         const burn = burnAt(p.mode,t);
-        const breathe = 0.91 + 0.09*Math.sin(age*16 + u.key.value);
+        const breathe = breatheAt(age,key);
         const width=p.radius*(burst ? .91+.93*smooth(0,.20,t) : .73+.48*burn);
-        const rise=burst ? .49+.51*smooth(0,.15,t) : .29+.71*smooth(0,.29,t);
+        const rise=riseAt(p.mode,t);
         u.burst.value=Number(burst);
         u.clearance.value=p.clearance/width;
         u.gain.value = Math.min(.94, (4.7/layers) * p.intensity * burn * breathe);
         flame.scale.set(width,p.height*rise*(1-.43*smooth(.46,1,t)),width);
         parent.worldToLocal(cue.anchor.getWorldPosition(root.position));
-        const turn = turns.find(({ fire, from, to }) => fire.index === index && from <= position && position < to);
-        const power = turn ? p.light * burn * breathe * held(turn,position) : 0;
-        if (power > .16) glowing.push({ lamp: turn.lamp, power, p, rise, root });
         paintEmbers(sparks,p,t,random);
         root.visible=true;
       }
       hideFrom(visible);
-      shine();
+      shine(position);
     },
     clear,
     dispose() {

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { createWeaponSkill, createCameraFx, createDestruction, META, PRESETS, QUALITY } from '../runtime/vfx/index.mjs';
+import { createWeaponSkill, createCameraFx, createDestruction, createFire, META, PRESETS, QUALITY } from '../runtime/vfx/index.mjs';
 
 function stage({ scale = 1 } = {}) {
   const scene = new THREE.Scene(), parent = new THREE.Group(), weapon = new THREE.Group(), ground = new THREE.Object3D();
@@ -298,6 +298,10 @@ test('no combination of cues puts more effect lights in the scene than the tier 
 
 // Fire lamps only: a lightning lamp is meant to jump.
 const firelight = parent => { const out = []; parent.traverse(o => { if (o.isPointLight && o.color.getHex() === 0xff984a) out.push([o.intensity, ...o.position.toArray()]); }); return out; };
+// The only light that may appear within a frame or two: a burst is authored to reach full strength in the first 2.6%
+// of its duration. That excuses a rise during those frames, on a lamp standing at the burst. It never excuses a cut.
+const blasts = (cues, from, to, x, xOf) => cues.some(cue => { const { mode, duration, radius = 1.04 } = cue.vfx.fire ?? {};
+  return mode === 'burst' && to > cue.at && from < cue.at + .026*duration && Math.abs(x - xOf(cue) + radius*.38) < .01; });
 
 test('a fire lamp never moves or jumps while it is lit, played or sought', () => {
   const fire = (id, at, rest) => ({ id, at, anchor: 'ground', vfx: { fire: { light: 24, duration: 2.5, embers: false, ...rest } } });
@@ -309,6 +313,8 @@ test('a fire lamp never moves or jumps while it is lit, played or sought', () =>
     'a fire that outlasts another': [[bolt, fire('left', .12, { duration: 1 }), fire('right', .6, { duration: 3 })], ['left', 'right']],
     'a stronger fire on the same spot': [[bolt, fire('left', .12), { ...fire('second', 1, { light: 60 }), anchor: 'left' }], ['left']],
     'one fire right after another': [[bolt, fire('left', .12, { duration: 1 }), fire('right', 1.12)], ['left', 'right']],
+    'a third fire on one spot hides the first': [[bolt, fire('a', .12, { duration: 3 }), fire('b', .4, { light: 12 }), fire('c', 1.196)], ['left']],
+    'a third fire back on the first of two sites': [[bolt, fire('left', .12, { duration: 3 }), fire('right', .4, { light: 12 }), { ...fire('again', 1.196), anchor: 'left' }], ['left']],
     'a fire hidden by two newer ones for a while': [[fire('left', .1, { duration: 4 }), fire('right', 1, { duration: 1 }), fire('ground', 1.3, { duration: 1 })], null],
   };
   for (const [name, { cues }] of Object.entries(PRESETS)) {
@@ -320,6 +326,8 @@ test('a fire lamp never moves or jumps while it is lit, played or sought', () =>
     left.position.x = -3; right.position.x = 3; s.parent.add(left, right); s.scene.updateMatrixWorld(true);
     const skill = createWeaponSkill(THREE, { ...s, quality, seed: 267, preset: { duration: 4.2, cues }, anchors: { ...s.anchors, left, right } });
     const label = `${name} on ${quality} at ${hz} Hz`, seen = [], sides = [];
+    const xOf = ({ id, anchor }) => ({ left: -3, right: 3 })[id] ?? ({ left: -3, right: 3 })[anchor] ?? 0;
+    const step = 5 * 60/hz * (name in PRESETS ? Math.max(...cues.map(cue => cue.vfx.fire.light ?? 0))/24 : 1);
     skill.play(0);
     for (let i = 0; skill.stats().state === 'playing'; i++) {
       skill.advance(i/hz);
@@ -331,8 +339,8 @@ test('a fire lamp never moves or jumps while it is lit, played or sought', () =>
         // The phoenix strike hides the kindling on the same spot; its light shifts within that fire's base.
         if (power > 0 && old > 0) assert.ok(apart([x, ...rest], from) < (name in PRESETS ? .6 : .1), `moved while lit: ${text}`);
         const side = x < 0 ? 'left' : 'right';
-        const flash = name === 'a blast beside a long fire' && side === 'right' && power > old; // an authored blast lights up at once
-        if (order && !flash) assert.ok(Math.abs(power - old) < 5 * 60/hz, `jumped: ${text}`);
+        const flash = power > old && blasts(cues, seen.at(-2)?.[0] ?? 0, position, x, xOf);
+        if (!flash) assert.ok(Math.abs(power - old) < step, `jumped: ${text}`);
         if (power > 1 && sides.at(-1) !== side) sides.push(side);
       });
     }
@@ -343,6 +351,72 @@ test('a fire lamp never moves or jumps while it is lit, played or sought', () =>
     }
     skill.dispose();
   }
+});
+
+test('a second strike on the same spot never darkens the floor', () => {
+  const fire = (id, at, light, duration = 2.5) => ({ id, at, anchor: 'ground', vfx: { fire: { light, duration, embers: false } } });
+  const bolt = { id: 'bolt', at: 0, anchor: 'ground', vfx: { lightning: { leadIn: false, duration: .1 } } };
+  const cases = {
+    'the third fire hides the first': [bolt, fire('a', .12, 24, 3), fire('b', .4, 12), fire('c', 1.196, 24)],
+    'the second fire outshines the first': [bolt, fire('a', .12, 24), fire('c', 1, 60)],
+  };
+  for (const [name, cues] of Object.entries(cases)) for (const hz of [60, 120]) {
+    const s = stage(), skill = createWeaponSkill(THREE, { ...s, quality: 'mobile', seed: 267, preset: { duration: 4, cues } });
+    skill.play(0);
+    for (let i = 0; i < hz*1.7; i++) {
+      const t = skill.advance(i/hz);
+      if (t > .6) assert.ok(firelight(s.parent)[0][0] > 16, `${name} at ${hz} Hz: ${firelight(s.parent)[0][0]} at ${t}`);
+    }
+    skill.dispose();
+  }
+});
+
+test('no timeline cuts, moves or overspends its fire lamps', () => {
+  let state = 485;
+  const random = () => (state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 2**32, pick = list => list[Math.floor(random()*list.length)];
+  const spots = [-3, 0, 3, 6].map(x => { const o = new THREE.Object3D(); o.position.x = x; return o; });
+  let cuts = 0, handed = 0;
+  for (let run = 0; run < 600; run++) {
+    const shared = run % 3; // all on one spot, each on its own, or mixed
+    const cues = Array.from({ length: 1 + run % 4 }, (_, i) => ({ id: `${i}`, at: pick([0, .1, .12, .33, .4, .72, 1, 1.05, 1.196, 1.2, 1.7]),
+      anchor: spots[[0, i, Math.floor(random()*2)][shared]], vfx: { fire: { embers: false, light: pick([0, 1, 12, 24, 24, 60]),
+        duration: pick([.8, 1, 1.5, 2.5, 3]), mode: random() < .15 ? 'burst' : 'plume' } } })).sort((a, b) => a.at - b.at);
+    const [quality, maxLights, maxActive] = pick([['mobile', 1], ['mobile', 1], ['mobile', 2], ['desktop', 2, 3], ['cinematic', 3, 4], ['mobile', 1, 1]]);
+    const parent = new THREE.Group(); parent.add(...spots);
+    const fx = createFire(THREE, parent, { quality, seed: run, cues, maxLights, maxActive });
+    const at = position => { fx.draw(cues, position); return firelight(parent); };
+    const peak = Math.max(...cues.map(cue => cue.vfx.fire.light));
+    for (const hz of [60, 120]) {
+      const seen = [];
+      for (let i = 0; i <= hz*4.8; i++) seen.push([i/hz, at(i/hz)]);
+      for (const [n, [position, lamps]] of seen.entries()) if (n) lamps.forEach(([power, ...place], k) => {
+        const [old, ...from] = seen[n-1][1][k], change = Math.abs(power - old);
+        const text = `run ${run} at ${hz} Hz, lamp ${k} of ${lamps.length} on ${quality} at ${position.toFixed(4)}: ${old} to ${power}\n${
+          JSON.stringify(cues.map(({ at, anchor, vfx }) => [at, anchor.position.x, vfx.fire.mode, vfx.fire.duration, vfx.fire.light]))}`;
+        // Passing between fires on one spot, a lamp shifts within their base. Another spot is three units away.
+        if (power > 0 && old > 0) assert.ok(apart(place, from) < .35, `moved while lit: ${text}`);
+        // The steepest a frame may be: two hand-overs of .24 s at once, a flame's own course and its breathing.
+        const steepest = peak/hz * (2*1.5/.24 + 1.44 + (power > old ? 1.5/(.15*.8) : 1.5/(.52*.8)));
+        if (!(power > old && blasts(cues, seen[n-1][0], position, place[0], cue => cue.anchor.position.x)))
+          assert.ok(change <= steepest + .17, `too fast: ${text}`);
+        // A true cut stays however short the frame is, so halve it towards the larger step. Below .16 a lamp is switched off.
+        if (change < 1) return;
+        let [a, b, p, q] = [seen[n-1][0], position, old, power];
+        while (b - a > 1e-6) {
+          const middle = (a+b)/2, m = at(middle)[k][0];
+          if (Math.abs(m-p) > Math.abs(q-m)) [b, q] = [middle, m]; else [a, p] = [middle, m];
+        }
+        cuts++;
+        assert.ok(Math.abs(q-p) < .17, `cut: ${p} to ${q} at ${b}, ${text}`);
+      });
+      for (const [position, lamps] of seen.reverse()) assert.deepEqual(at(position), lamps, `run ${run}: seek to ${position}`);
+    }
+    handed += Number(cues.length > 2 && fx.lamps > 0);
+    assert.ok(fx.lamps <= maxLights, `run ${run}: ${fx.lamps} lamps`);
+    fx.dispose();
+    assert.equal(firelight(parent).length, 0);
+  }
+  assert.ok(cuts > 10000 && handed > 200, `the sweep exercised ${cuts} steps and ${handed} crowded timelines`);
 });
 
 test('light reaches as far across a scaled scene', () => {

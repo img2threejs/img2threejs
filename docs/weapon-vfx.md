@@ -115,7 +115,10 @@ for every lit material from creation until disposal, dark or not: one for lightn
 each lit fire cue that burns at the same time, and never more than the tier's limit below. When
 fires outnumber lamps, the timeline decides which fire has one: the brighter over the time they burn
 together, or the first of two similar ones. The other then burns without lighting the floor. A lamp
-that changes fire fades out first, moves while dark and fades in again.
+that changes to a fire on another anchor fades out first, moves while dark and fades in again. A lamp
+that passes to a new fire on the same anchor stays lit and crosses from the old light to the new one,
+so a second strike on one spot does not darken the floor. A fire that had to wait until another burnt
+out fades in only then.
 `stats().lamps` counts them; `stats().lights` counts the lit ones.
 
 `unlockSound()` must follow a user gesture. It then prepares the preset's sounds in short background
