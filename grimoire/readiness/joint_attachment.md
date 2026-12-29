@@ -63,7 +63,8 @@ On the character track, a hinge on a part that has a rig bone, or on an ancestor
 refused: skinned meshes follow bones, not component pivots. Rotate the bone instead.
 
 A hinge says nothing about collision. A fold can be clear at both ends and still pass through
-another part in between, so check intermediate angles.
+another part in between, so check intermediate angles. `standProud` is pushed out once, in the pose at
+`restAngleDeg`; if the part folds afterwards, check that it still clears its target.
 
 ## Screenshot Review
 
