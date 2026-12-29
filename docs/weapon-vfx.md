@@ -27,11 +27,17 @@ and zoom while keeping the authored weapon motion. The hammer, fan, arena and bi
 `Gale Dance` is the only preset that switches the demo to the nine-rib fan.
 
 The line under the title says when a preset is ready. After a preset is chosen, the demo builds its
-shaders in the background; **Play** works before that, but the first run may then stutter. In adaptive
-quality on a wide view it also prepares the mobile tier, so an automatic drop builds no shaders
-during play. The drop still creates that tier's meshes, which can cost one long frame. `weaponUltimate.ready`
-gives the same answer to a script. This preparation belongs to the demo: in your own page, compile and
-draw the skill once before the first play.
+shaders in the background, whenever the player is at rest: stopped, paused or at the end. **Play** and the
+seek bar work before that, but the first run may then stutter. While an early run plays, the line says that
+the effects are not ready yet; the preparation continues when the action stops, without changing the
+picture. In adaptive quality on a wide view it also prepares the mobile tier, so an automatic drop builds no
+shaders during play. The drop still creates that tier's meshes, which can cost one long frame.
+`weaponUltimate.ready` gives the same answer to a script. This preparation belongs to the demo: in your own
+page, compile and draw the skill once before the first play.
+
+Known limit: some older transparent effects (lightning, weapon trails, energy, fire and destruction) keep
+the drawing order they got on their first frame. After a different first frame, preparation included, their
+layers can blend slightly differently at the same moment of the action. Wind does not do this.
 
 ## Connect your weapon
 
@@ -194,8 +200,9 @@ two slow samples, and frames in between slowly do the same. It stays in the curr
    A custom registry can attach `META` to each factory or supply `modules.META[id]`.
    A module is called as `draw(cues, seconds)` and `stats()`. If its instance has `budgeted: true`, it
    is called as `draw(cues, seconds, remaining)`, with the `particles` and `debris` the layers before it
-   left over, and as `stats(out)`, with an object to fill and return. Both objects are reused: read
-   them at once and do not keep or freeze them.
+   left over, and as `stats(out)`, with an object to fill and return. Only the value `true` asks for
+   this. Both objects are borrowed and reused: read `remaining` at once, fill `out` and return that same
+   object, and do not keep or freeze either.
 3. For a new weapon, follow the offline [director](vfx-director.md) from the checkout:
    export the real catalogue, bind the planned sockets, record the exact beat times on desktop
    and at 390 px, and verify seek/replay and shared budgets. Look at the saved frames and review

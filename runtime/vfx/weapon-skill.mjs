@@ -212,14 +212,15 @@ export function createWeaponSkill(THREE, {
       anchors.samplePose?.(shown = position, timeline);
       drawCalls = triangles = particles = lights = debris = 0;
       for (const instance of visuals) {
-        // Only a module that asks for them gets the remaining budget and a reused stats object.
-        if (instance.budgeted) {
+        // Only a module that asks for them with exactly `true` gets the remaining budget and a reused stats object.
+        const budgeted = instance.budgeted === true;
+        if (budgeted) {
           remaining.particles = budget.particles - particles;
           remaining.debris = budget.debris - debris;
           layerStats.debris = 0; // a module that reports none must not inherit the previous one's
           instance.draw(timeline, position, remaining);
         } else instance.draw(timeline, position);
-        const stats = instance.budgeted ? instance.stats(layerStats) : instance.stats(), pieces = stats.debris ?? 0;
+        const stats = budgeted ? instance.stats(layerStats) : instance.stats(), pieces = stats.debris ?? 0;
         if (particles + stats.particles > budget.particles || lights + stats.lights > budget.lights || debris + pieces > budget.debris) {
           instance.clear();
           continue;

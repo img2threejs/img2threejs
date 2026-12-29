@@ -249,6 +249,34 @@ test('an adapter written for 2.6.0 is called as before; only one that asks gets 
   pair.dispose();
 });
 
+test('only `budgeted: true` asks for the budget, and it is read once for both calls', async () => {
+  const { make, modules, PRESETS } = await fixture();
+  const adapt = markers => ({ ...modules, ...Object.fromEntries(Object.entries(markers).map(([id, extend]) => {
+    const base = modules[id], create = (...args) => extend(base(...args));
+    create.META = base.META;
+    return [id, create];
+  })) });
+  const figures = { drawCalls: 1, triangles: 2, particles: 25, lights: 0, debris: 5 };
+  // A 2.6.0 adapter may carry a field of that name for its own use and return a frozen object.
+  for (const budgeted of ['legacy', {}, 'true', 1]) {
+    const calls = [], own = instance => ({ ...instance, budgeted,
+      draw(...args) { calls.push(args.length); }, stats(...args) { calls.push(args.length); return Object.freeze({ ...figures }); } });
+    const skill = make({ quality: 'mobile', preset: PRESETS['thunder-judgment'], modules: adapt({ destruction: own, smoke: own }) });
+    skill.seek(1.6, 0); skill.seek(1.7, 0);
+    assert.deepEqual(calls, [2, 0, 2, 0, 2, 0, 2, 0], `budgeted: ${JSON.stringify(budgeted)}`);
+    assert.deepEqual([skill.stats().particles, skill.stats().debris], [50, 10]);
+    skill.dispose();
+  }
+  let reads = 0;
+  const calls = [], skill = make({ quality: 'mobile', preset: PRESETS['thunder-judgment'], modules: adapt({ destruction: instance =>
+    Object.defineProperty({ ...instance, draw(...args) { calls.push(args.length); },
+      stats(...args) { calls.push(args.length); return Object.assign(args[0] ?? {}, figures); } },
+    'budgeted', { get: () => reads++ % 2 === 0 }) }) }); // true for one draw, false for the next
+  skill.seek(1.6, 0); skill.seek(1.7, 0);
+  assert.deepEqual([reads, calls], [2, [3, 1, 2, 0]]);
+  skill.dispose();
+});
+
 test('camera remains additive and restores on seek out, stop and idempotent dispose', async () => {
   const { make, camera, created, drawn } = await fixture();
   const skill = make();

@@ -252,3 +252,102 @@ test('the demo says when its effects are ready, and an automatic drop in quality
   }), 0);
   assert.deepEqual(errors, []);
 });
+
+test('preparation cut short by Play, a seek or a quality change goes on at rest and leaves the picture alone', { timeout: 240_000 }, async t => {
+  const browser = await openBrowser();
+  t.after(() => browser.close());
+  const { page, errors } = await browser.page(entry, { viewport: { width: 640, height: 420 }, reducedMotion: 'reduce' });
+  const line = page.locator('.ultimate-ready');
+  const isReady = () => page.waitForFunction(() => window.weaponUltimate.ready, null, { timeout: 100_000 });
+  await page.evaluate(() => {
+    const d = window.weaponUltimate, gl = d.renderer.getContext(), link = gl.linkProgram.bind(gl), render = d.renderer.render.bind(d.renderer);
+    d.renderer.setPixelRatio(.4);
+    window.links = 0;
+    gl.linkProgram = program => { window.links++; link(program); };
+    // What each task leaves on the canvas while `watch` holds a picture: only that same picture will do.
+    window.read = () => {
+      const pixels = new Uint8Array(gl.drawingBufferWidth * gl.drawingBufferHeight * 4);
+      gl.readPixels(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      return pixels;
+    };
+    window.hidden = 0; // background draws, one pixel each
+    d.renderer.render = (scene, camera) => {
+      render(scene, camera);
+      if (d.renderer.getScissorTest()) window.hidden++;
+      const watch = window.watch;
+      if (!watch || watch.pending) return;
+      watch.pending = true;
+      queueMicrotask(() => {
+        watch.pending = false; watch.tasks++;
+        const { state, position } = d.stats(), pixels = window.read();
+        if (state !== watch.state || position !== watch.position) watch.wrong.push(`${state} at ${position}`);
+        if (pixels.some((value, i) => value !== watch.pixels[i])) watch.wrong.push('another picture');
+      });
+    };
+  });
+  const watchRest = () => page.evaluate(() => {
+    const d = window.weaponUltimate, { state, position } = d.stats();
+    d.renderer.render(d.scene, d.camera);
+    window.watch = { state, position, pixels: window.read(), tasks: 0, wrong: [] };
+    return { state, position, ready: d.ready, colours: new Set(window.watch.pixels).size };
+  });
+  const watched = () => page.evaluate(() => { const { tasks, wrong } = window.watch; window.watch = undefined; return { tasks, wrong }; });
+
+  // Seek first, change the quality, stay paused. The apparition borrows a model that the spare tier also needs.
+  await page.evaluate(() => {
+    window.weaponUltimate.setPreset('thunder-judgment');
+    const seek = document.querySelector('input[type=range]');
+    seek.value = 3.3;
+    seek.dispatchEvent(new Event('input'));
+    document.querySelector('select').dispatchEvent(new Event('change'));
+  });
+  const paused = await watchRest();
+  assert.deepEqual([paused.state, paused.ready], ['paused', false]);
+  assert.ok(Math.abs(paused.position - 3.3) < .01 && paused.colours > 40, 'a paused picture to keep');
+  assert.match(await line.textContent(), /^Preparing effects/);
+  await isReady();
+  assert.equal(await line.textContent(), 'Effects ready');
+  const still = await watched();
+  assert.deepEqual(still.wrong, []);
+  assert.ok(still.tasks > 10, `${still.tasks} background tasks`);
+
+  // Play at once and wait for the end: not ready while it runs, ready some time after.
+  await page.getByLabel('Quality').selectOption('mobile');
+  await page.evaluate(() => {
+    window.weaponUltimate.setPreset('gale-dance');
+    document.querySelector('.ultimate-buttons button').click();
+  });
+  await page.waitForFunction(() => /^Effects not ready yet/.test(document.querySelector('.ultimate-ready').textContent), null, { timeout: 20_000 });
+  assert.deepEqual(await page.evaluate(() => [window.weaponUltimate.stats().state, window.weaponUltimate.ready]), ['playing', false]);
+  await page.waitForFunction(() => window.weaponUltimate.stats().state === 'ended', null, { timeout: 60_000 });
+  const ended = await watchRest();
+  assert.deepEqual([ended.state, ended.ready], ['ended', false]);
+  await isReady();
+  assert.equal(await line.textContent(), 'Effects ready');
+  assert.deepEqual((await watched()).wrong, []);
+  const linksLater = () => page.evaluate(() => {
+    window.links = 0;
+    for (const time of [.38, 1.26, 2.05, 3.1, 3.35]) window.weaponUltimate.seek(time);
+    return window.links;
+  });
+  assert.equal(await linksLater(), 0, 'ready means that nothing is left to build');
+
+  // Play halfway through, drop a tier and pause: the new tier is prepared from its first cue.
+  await page.evaluate(() => { document.querySelector('select').value = 'adaptive'; window.weaponUltimate.setPreset('gale-dance'); window.hidden = 0; });
+  await page.waitForFunction(() => window.hidden > 2, null, { timeout: 60_000 });
+  await page.evaluate(() => new Promise(done => {
+    const [play, pause] = document.querySelectorAll('.ultimate-buttons button');
+    const slow = () => {
+      if (window.weaponUltimate.stats().quality !== 'desktop') { pause.click(); return done(); }
+      for (const from = performance.now(); performance.now() - from < 45;);
+      requestAnimationFrame(slow);
+    };
+    play.click();
+    slow();
+  }));
+  assert.deepEqual(await page.evaluate(() => { const { state, quality } = window.weaponUltimate.stats(); return [state, quality, window.weaponUltimate.ready]; }),
+    ['paused', 'mobile', false]);
+  await isReady();
+  assert.equal(await linksLater(), 0, 'the tier it dropped to is ready too');
+  assert.deepEqual(errors, []);
+});
