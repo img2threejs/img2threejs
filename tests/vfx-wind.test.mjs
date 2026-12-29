@@ -410,7 +410,7 @@ test('the whirl is a hollow funnel of evenly spaced strands that builds, peaks a
       const early = at(.03), late = at(1.02);
       assert.ok(Math.max(...early.map(({ y }) => y)) < .6 * Math.max(...peak.map(({ y }) => y)), 'it builds from the floor');
       const spread = rows => mean(rows.filter(loose), row => row.axis), height = rows => mean(rows.filter(loose), row => row.y);
-      assert.ok(spread(late) > 1.35 * spread(peak), `${quality}: it opens, ${spread(peak)} to ${spread(late)}`);
+      assert.ok(spread(late) > 1.9 * spread(peak), `${quality}: it opens, ${spread(peak)} to ${spread(late)}`);
       assert.ok(height(late) < .6 * height(peak), `${quality}: its load falls, ${height(peak)} to ${height(late)}`);
     } finally { wind.dispose(); }
   }
