@@ -1,11 +1,12 @@
 # img2threejs Roadmap
 
-**Current version · v2.5.1 — Optional action runtime**
+**Current version · v2.6.0 — Weapon VFX library**
 
 Use a single reference photo to plan the visible parts of an object, build editable
 Three.js geometry and inspect the result from several angles. See the
 [v2.5 workflow](#v25--editable-procedural-details). v2.5.1 adds an
-[optional action runtime](#v251--optional-action-runtime).
+[optional action runtime](#v251--optional-action-runtime) and v2.6.0 an optional
+[weapon VFX library](#v260--weapon-vfx-library).
 
 [GitHub release v2.4](https://github.com/img2threejs/img2threejs/releases/tag/v2.4) shipped on 2026-12-14.
 It adds a [textured GLB workflow](docs/TEXTURED.md), host-model review with optional Jev,
@@ -15,8 +16,8 @@ runtime selection and browser mesh exports for geometry checks.
 
 ### Version labels
 
-The current core version is `2.5.1`. The [skill](SKILL.md), [README](README.md) badge and
-new routing records use this version. The latest GitHub release is `v2.5.1`.
+The current core version is `2.6.0`. The [skill](SKILL.md), [README](README.md) badge and
+new routing records use this version. The latest GitHub release is `v2.6.0`.
 The npm installer is versioned separately at `0.2.0`.
 
 To use source newer than that release, [pin a full commit SHA](docs/INSTALL.md#install-a-pinned-release)
@@ -63,6 +64,7 @@ checks for both installation and routing.
 | v2.4 (GitHub release) | Textured GLB build path | 2026-12-14 | Generator-made textured GLB (paid per generation), Blender processing, host-model review that needs explicit permission for the named model, Jev optional, clearer routing and runtime selection, browser mesh exporters for review |
 | v2.5.0 | Editable procedural details | 2026-12-16 | One-photo guide, shape helpers, editable lens and radio studies, multi-angle and close-up checks |
 | v2.5.1 | Optional action runtime | 2026-12-28 | Opt-in projected-size triangle budgets, an action clock with ring and sound adapters, a copyable weapon prompt in the README |
+| v2.6.0 | Weapon VFX library | 2026-12-29 | Opt-in library of 12 effects and six presets, an interactive procedural warhammer, an offline director for planning and visual review, Three.js 0.188.0 |
 
 ### v1.2 — Humanoid character generator
 
@@ -130,8 +132,8 @@ judgment is spent only where a script cannot decide.
 | v2.0.1 | Profile preflight and plugin guidance | Shipped | Profile chosen from the image · available profiles listed · no silent `generic` fallback · plugin install guidance · img2 harness documented |
 | v2.4 (GitHub release) | Textured GLB build path | Shipped | Generator-made textured GLB · Blender processing · host-model review with explicit permission · optional Jev · clearer routing and runtime selection · browser mesh exporters for review |
 | v2.5.0 | Editable procedural details | Shipped | One-photo guide · shape helpers · editable lens and radio studies · multi-angle and close-up checks |
-| **v2.5.1** | Optional action runtime | **Current core** | Opt-in projected-size triangle budgets · action clock with ring and sound adapters · copyable weapon prompt |
-| Unreleased | Weapon VFX library and director | Integrated for review | 12 effects, six presets and a touch-enabled procedural warhammer; offline socket, beat, budget and visual review workflow |
+| v2.5.1 | Optional action runtime | Shipped | Opt-in projected-size triangle budgets · action clock with ring and sound adapters · copyable weapon prompt |
+| **v2.6.0** | Weapon VFX library | **Current core** | 12 effects, six presets and a touch-enabled procedural warhammer · offline socket, beat, budget and visual review workflow |
 | Unscheduled | Character split | Finish the v2.0 split | Extract the in-repo `character` domain into `plugin-character`, so the base names no domain. CS2 and the full character workflow (anatomy + rig) then ship entirely from external plugins. |
 | Unscheduled | Environment Pipeline | Build scenes, not just objects | Buildings · rooms · streets · trees & vegetation · terrain-aware generation · multi-object reconstruction |
 | Unscheduled | Game Pipeline | Game-ready assets | Unity exporter · Unreal exporter · Blender bridge · FBX / OBJ / glTF improvements · LOD generation · collision mesh generation |
@@ -249,7 +251,7 @@ in reconstruction accuracy from a single image.
 
 ### v2.5.1 — Optional action runtime
 
-*Current core version · 2.5.1*
+*Released 2026-12-28 as `v2.5.1`.*
 
 The [action runtime](docs/action-runtime.md) is opt-in. It does not change reconstruction,
 generator defaults or the offline triangle budget.
@@ -259,6 +261,19 @@ generator defaults or the offline triangle budget.
 - **Action cues** — One clock drives a ring that follows a socket and a sound that needs an
   explicit unlock.
 - **Prompt** — The [README](README.md#create-a-weapon-with-an-epic-ultimate) has a copyable weapon prompt.
+
+### v2.6.0 — Weapon VFX library
+
+*Current core version · 2.6.0*
+
+The [weapon VFX library](docs/weapon-vfx.md) is opt-in. It adds authored actions to an existing
+Three.js weapon and does not change reconstruction or generator defaults.
+
+- **Effects** — Twelve modules, from lightning and fire to destruction and generated sound, share one
+  clock and one budget for mobile, desktop and cinematic.
+- **Presets** — Six ultimates can be played, seeked, replayed or used as a starting point.
+- **Director** — An [offline workflow](docs/vfx-director.md) plans the beats, checks captures and keeps
+  a revision only with a separate visual review.
 
 ### Character split (planned)
 

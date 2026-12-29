@@ -213,13 +213,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - These are internal foundation APIs. Automatic profile selection, plugin adapters, pass hooks,
   scene composition and live Jev qualification are not implied by these modules or their tests.
 
-### Weapon VFX
+## [2.6.0] — 2026-12-29
 
-- Add the optional [weapon VFX library](docs/weapon-vfx.md): twelve independent effects, six authored
+### Added
+
+- The optional [weapon VFX library](docs/weapon-vfx.md): twelve independent effects, six authored
   presets, shared mobile-to-cinematic budgets, exact seek/replay, and gesture-enabled sound.
-- Add a procedural warhammer viewer with touch orbit, reduced camera motion, quality selection and
+- A procedural warhammer viewer with touch orbit, reduced camera motion, quality selection and
   playback controls. The offline [VFX director](docs/vfx-director.md) briefs sockets, validates cue
   plans and requires capture-bound desktop/mobile review before retaining a revision.
+
+### Changed
+
+- Test and draw the runtime and its examples with Three.js 0.188.0. The VFX library was also drawn
+  on r160, r164, r165, r170 and r186. The character route stays on 0.186.1.
+- Set the core version to `2.6.0` in the skill, README badge and new routing records.
+
+### Known limits
+
+- With three or more overlapping fires on one anchor in a custom preset, a returning fire can light
+  the floor twice for about half a second. The bundled presets do not do this.
+- Not tested on a physical phone or in Safari. The budgets are resource limits, not frame rates.
 
 ## [2.5.1] — 2026-12-28
 
@@ -852,6 +866,7 @@ and harness improvements to the underlying code generator.
 - Action-ready runtime hierarchy exposing pivots, sockets, and colliders.
 - Token-efficient, code-only output (diffable TypeScript + JSON spec, no binaries).
 
+[2.6.0]: https://github.com/img2threejs/img2threejs/compare/v2.5.1...v2.6.0
 [2.5.1]: https://github.com/img2threejs/img2threejs/compare/v2.5.0...v2.5.1
 [1.5.1]: https://github.com/img2threejs/img2threejs/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/img2threejs/img2threejs/compare/v1.4.3...v1.5.0
