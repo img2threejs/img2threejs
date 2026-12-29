@@ -352,6 +352,10 @@ def main(argv=None) -> int:
         if refusal:
             print(f"material {args.material_id!r} not changed: {refusal}. If it does belong to a "
                   "covered family, name that one with --family", file=sys.stderr)
+            earlier = mats[0].get("finishAnalysis")
+            if isinstance(earlier, dict):
+                print(f"an earlier run wrote its {earlier.get('finishClass')} recipe here; restore the authored values "
+                      f"from finishAnalysis.replaced: {json.dumps(earlier.get('replaced') or {})}", file=sys.stderr)
             return 2
         result = analyze(args.image)
         apply_to_material(mats[0], result)

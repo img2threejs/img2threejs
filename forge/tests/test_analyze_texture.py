@@ -138,6 +138,14 @@ class AnalyzeTextureTest(unittest.TestCase):
                 self.assertIn("no finish class describes", stderr)
                 self.assertEqual(spec.read_bytes(), before)
 
+    def test_a_refusal_after_an_earlier_run_says_where_the_authored_values_are(self):
+        spec = self._spec(name="Main body")
+        self.assertEqual(self._patch(spec)[0], 0)
+        code, stderr, _material = self._patch(spec, "--family", "fabric")
+        self.assertEqual(code, 2)
+        self.assertIn('finishAnalysis.replaced: {"roughness": 0.92', stderr)
+        self.assertNotIn("an earlier run", self._patch(self._spec(), "--family", "fabric")[1])
+
     def test_the_family_flag_decides_over_the_spec(self):
         spec = self._spec()
         self.assertEqual(self._patch(spec, "--family", "fabric")[0], 2)
