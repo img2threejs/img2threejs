@@ -41,7 +41,13 @@ from targets import (  # noqa: E402
     path_escapes,
     resolve_target,
 )
-from workflow_state import WorkflowStateError, load_state, mark_steps, save_state, status_payload  # noqa: E402
+from workflow_state import (  # noqa: E402
+    WorkflowStateError,
+    load_verified_state,
+    mark_steps,
+    save_state,
+    status_payload,
+)
 from console import use_utf8_output  # noqa: E402
 
 DEFAULT_TIMEOUT_SECONDS = 300
@@ -95,7 +101,7 @@ def assert_action_ready(workspace: Path) -> None:
             f"reached action-ready"
         )
     try:
-        state = load_state(state_path)
+        state = load_verified_state(state_path)
     except WorkflowStateError as exc:
         raise EmitTargetError(f"target run refused: {exc}") from exc
     by_id = {entry["id"]: entry for entry in state["checklist"]}
@@ -120,7 +126,7 @@ def record_target_selection(workspace: Path, target: Target, *, artifact_path: P
     `targetSelection` is still recorded so gate participation can still be determined for it.
     """
     state_path = workspace / ".img2threejs" / "state.json"
-    state = load_state(state_path)
+    state = load_verified_state(state_path)
     by_id = {entry["id"]: entry for entry in state["checklist"]}
     if "emission-target" in by_id and by_id["emission-target"]["status"] != "done":
         mark_steps(state, ["emission-target"], status="done", evidence=[str(artifact_path)])

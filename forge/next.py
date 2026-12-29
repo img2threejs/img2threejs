@@ -15,7 +15,7 @@ from orchestrate_passes import current_pass, pass_acceptance, pass_order, comple
 from routing_release import MESSAGES, ROUTED_LIFECYCLE_ENABLED, ROUTING_ONLY, refuse
 from workflow_state import (
     WorkflowStateError,
-    load_state,
+    load_verified_state,
     save_state,
     status_payload,
     sync_from_spec,
@@ -158,7 +158,7 @@ def main(argv: list[str]) -> int:
     spec_path = args.spec
     if args.state:
         try:
-            local_state = load_state(args.state)
+            local_state = load_verified_state(args.state)
         except WorkflowStateError as error:
             print(f"state error: {error}", file=sys.stderr)
             return 2

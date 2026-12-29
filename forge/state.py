@@ -12,6 +12,7 @@ sys.path.insert(0, str(ROOT / "_shared"))
 from console import use_utf8_output  # noqa: E402
 from domains import DomainRegistryError, domain_profile, registered_domains  # noqa: E402
 from routing_release import ROUTING_ONLY, refuse
+import state_integrity  # noqa: E402
 from textured_profile import (  # noqa: E402
     BASE_PROFILES,
     DEFAULT_MAX_GENERATIONS,
@@ -22,9 +23,10 @@ from textured_profile import (  # noqa: E402
 )
 from workflow_state import (  # noqa: E402
     WorkflowStateError,
-    load_state,
+    load_verified_state,
     mark_steps,
     new_state,
+    reseal_state,
     save_state,
     status_payload,
 )
@@ -70,6 +72,12 @@ def build_parser() -> argparse.ArgumentParser:
     mark.add_argument("--status", choices=("done", "skipped", "pending"), default="done")
     mark.add_argument("--evidence", action="append", default=[])
     mark.add_argument("--reason", default="")
+
+    verify = commands.add_parser("verify", help="check that the state file was written only by the state tools")
+    verify.add_argument("--state", type=Path, default=Path(".img2threejs/state.json"))
+    verify.add_argument("--reseal", action="store_true",
+                        help="recover a file reported as tampered: re-derive status/currentStep, "
+                             "record the reseal in history, and write a fresh integrity record")
 
     return parser
 
@@ -127,7 +135,23 @@ def main(argv: list[str]) -> int:
             save_state(args.state, state)
             print_status(state)
             return 0
-        state = load_state(args.state)
+        if args.command == "verify" and args.reseal:
+            # Load without the integrity check (it would refuse a tampered file) and re-seal.
+            state = reseal_state(args.state)
+            print(f"resealed: {args.state} re-derived status/currentStep and has a fresh integrity "
+                  "record; direct edits are reported as tampering again")
+            print_status(state)
+            return 3 if state.get("status") == "stopped" else 0
+        state = load_verified_state(args.state)
+        if args.command == "verify":
+            # load_verified_state already ran state_integrity.verify; a surviving state without the
+            # record predates #175 rather than being re-verified here.
+            if state_integrity.FIELD not in state:
+                print(f"{args.state} predates integrity records; the next forge/state.py write adds one, "
+                      "after which direct edits are reported as tampering")
+            else:
+                print(f"verified: {args.state} was written only by the state tools")
+            return 0
         if args.command == "status":
             print_status(state, as_json=args.json)
         elif args.command == "mark":

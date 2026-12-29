@@ -369,6 +369,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - These are internal foundation APIs. Automatic profile selection, plugin adapters, pass hooks,
   scene composition and live Jev qualification are not implied by these modules or their tests.
 
+### State integrity record (#175)
+
+- `forge/state.py` now stores an on-disk `integrity` record inside `state.json` (a digest over the
+  content plus one history row per write) so an edit made outside the state tools is detected.
+  `status`, `mark`, `next.py` and the stage readers (`run_gates.py`, `emit_target.py`,
+  `textured/generate.py`, `textured/decide.py`, `textured/deliver.py`) refuse a tampered file. A
+  state written before this change has no record and still migrates on its next write. The history
+  keeps the most recent 200 writes.
+- `state.py verify --reseal` recovers a file reported as tampered: it re-derives `status`/`currentStep`
+  from the checklist, records the reseal in `history`, and writes a fresh record. The tamper message
+  names this command, and mixing core versions on one workspace is recovered the same way.
+
 ## [2.6.1] — 2026-12-29
 
 ### Added

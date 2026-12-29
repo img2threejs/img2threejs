@@ -20,7 +20,7 @@ import _chain as chain  # noqa: E402
 
 sys.path.append(os.path.join(os.path.dirname(_HERE), "_shared"))
 from workflow_state import (  # noqa: E402
-    WorkflowStateError, load_state, save_state, status_payload, textured_apply_decision,
+    WorkflowStateError, load_verified_state, save_state, status_payload, textured_apply_decision,
 )
 from console import use_utf8_output  # noqa: E402
 
@@ -108,7 +108,7 @@ def main(argv):
     workspace = C.resolve_workspace(args.workspace)
     state_path = C.workspace_state(workspace, args.state)
     try:
-        state = load_state(state_path)
+        state = load_verified_state(state_path)
         # The selection algorithm is pure; the CLI validates every possible input first.
         validated = {}
         for generation in range(1, state["textured"]["generation"] + 1):

@@ -11,6 +11,7 @@ from typing import Any, Final
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import state_integrity  # noqa: E402
 from domains import DomainRegistryError, base_template_flag, domain_profile  # noqa: E402
 from routing_release import MESSAGES, ROUTED_LIFECYCLE_ENABLED, ROUTING_ONLY  # noqa: E402
 from textured_profile import (  # noqa: E402
@@ -439,21 +440,78 @@ def load_state(path: Path) -> dict[str, Any]:
     return validate_state(state)
 
 
-def save_state(path: Path, state: dict[str, Any]) -> None:
-    validate_state(state)
+# Named in the tamper report so a deliberate edit, or a write by a core too old to know about the
+# integrity record, has a documented way out instead of a dead end (#175 review, points 1 and 2).
+_RESEAL_HINT: Final = ("; if this edit was intentional, or the file was last written by an older "
+                       "core that does not maintain this record, run "
+                       "'python3 forge/state.py verify --reseal --state <path>' to re-derive "
+                       "status/currentStep and write a fresh integrity record")
+
+
+def load_verified_state(path: Path) -> dict[str, Any]:
+    """Load a state file and refuse it when it was edited outside the state tools (#175)."""
+    state = load_state(path)
+    try:
+        state_integrity.verify(state)
+    except state_integrity.StateTamperedError as error:
+        raise WorkflowStateError(f"tampered: {path}: {error}{_RESEAL_HINT}") from error
+    # currentStep and status are derived from the checklist, never trusted from the file. This also
+    # covers a file whose integrity record was deleted.
+    derived = deepcopy(state)
+    recompute(derived)
+    for key in ("status", "currentStep"):
+        if derived[key] != state[key]:
+            raise WorkflowStateError(f"tampered: {path}: {key} is {state[key]!r} but the checklist "
+                                     f"gives {derived[key]!r}{_RESEAL_HINT}")
+    return state
+
+
+def _write_state(path: Path, state: dict[str, Any], record: dict[str, Any]) -> None:
+    """Atomically publish ``state`` with ``record`` as its integrity field, stamping the record
+    back onto the passed dict so a second save of the same object chains from this write."""
     target = path.expanduser().resolve()
     target.parent.mkdir(parents=True, exist_ok=True)
     handle, temporary = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent)
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as stream:
-            json.dump(state, stream, indent=2, ensure_ascii=False)
+            json.dump({**state, state_integrity.FIELD: record}, stream, indent=2, ensure_ascii=False)
             stream.write("\n")
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary, target)
+        state[state_integrity.FIELD] = record  # A second save of this dict chains to this one.
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
+
+
+def save_state(path: Path, state: dict[str, Any]) -> None:
+    """Write ``state`` and stamp the fresh integrity record back onto the passed dict, so a second
+    save of the same object chains from this write rather than re-sealing from seq 0 (#175)."""
+    validate_state(state)
+    try:
+        record = state_integrity.sealed(state)
+    except state_integrity.StateTamperedError as error:
+        raise WorkflowStateError(f"refusing to save {path}: {error}") from error
+    _write_state(path, state, record)
+
+
+def reseal_state(path: Path) -> dict[str, Any]:
+    """Recover a state file reported as tampered (#175 review, point 1).
+
+    The file is loaded without the integrity check (it would refuse), ``status``/``currentStep`` are
+    re-derived from the checklist, the stale record is dropped, and a fresh record carrying a reseal
+    history row is written. Structural corruption is still refused by ``validate_state``.
+    """
+    state = load_state(path)
+    recompute(state)
+    state.pop(state_integrity.FIELD, None)
+    try:
+        record = state_integrity.resealed(state)
+    except state_integrity.StateTamperedError as error:
+        raise WorkflowStateError(f"refusing to reseal {path}: {error}") from error
+    _write_state(path, state, record)
+    return state
 
 
 def _entries(state: dict[str, Any], scope: str) -> list[dict[str, Any]]:

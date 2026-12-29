@@ -24,7 +24,8 @@ from stage0_route.discovery import Discovery, EDGES
 from stage0_route.images import png
 from stage0_route.route import Router
 from stage0_route.storage import RouteError, encode, snapshot
-from workflow_state import recompute
+import state_integrity
+from workflow_state import WorkflowStateError, load_verified_state, recompute
 from workflow_decisions import WorkflowDecisions, WorkflowPolicy
 
 
@@ -519,6 +520,24 @@ class RouteAuthorityTests(unittest.TestCase):
         parent = self.parent.create()
         self.assertEqual(parent["objects"][0]["ownerRoute"], self.candidate["id"])
         self.assertFalse(parent["routeDecision"]["executionAuthorized"])
+
+    def test_created_parent_state_is_sealed_and_tamper_detectable(self):
+        """The parent state route_parent.py writes must carry an integrity record like any other
+        state, so a reader going through load_verified_state detects a hand edit (#175 review,
+        point 3). Without the seal at the _write call site, the file reads as an unrecorded legacy
+        state and a direct edit to it goes unnoticed."""
+        self.parent.create()
+        parent_path = self.workspace / ".img2threejs" / "state.json"
+        self.assertEqual(
+            state_integrity.verify(json.loads(parent_path.read_text(encoding="utf-8"))),
+            state_integrity.VERIFIED)
+        load_verified_state(parent_path)
+
+        edited = json.loads(parent_path.read_text(encoding="utf-8"))
+        edited["runId"] = "forged-run"
+        parent_path.write_text(json.dumps(edited, indent=2), encoding="utf-8")
+        with self.assertRaisesRegex(WorkflowStateError, "tampered"):
+            load_verified_state(parent_path)
 
     def test_forged_unsealed_aggregate_never_becomes_execution_authority(self):
         forged = deepcopy(self.routed["decision"])

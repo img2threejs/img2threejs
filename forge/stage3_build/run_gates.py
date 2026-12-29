@@ -43,7 +43,7 @@ sys.path[:0] = [str(_FORGE_ROOT), str(_FORGE_ROOT / "_shared")]
 
 from domains import DomainRegistryError, domain_profile  # noqa: E402
 from emit_target import EmitTargetError, assert_action_ready, run_bounded  # noqa: E402
-from workflow_state import WorkflowStateError, load_state  # noqa: E402
+from workflow_state import WorkflowStateError, load_verified_state  # noqa: E402
 from console import use_utf8_output  # noqa: E402
 
 KIND_RUN = "img2.gate-run"
@@ -274,7 +274,7 @@ def run_gates_for_workspace(
     assert_action_ready(workspace)
     state_path = workspace / ".img2threejs" / "state.json"
     try:
-        state = load_state(state_path)
+        state = load_verified_state(state_path)
     except WorkflowStateError as exc:
         raise GateExecutionError(str(exc)) from exc
 
