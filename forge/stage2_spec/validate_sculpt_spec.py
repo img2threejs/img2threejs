@@ -1294,7 +1294,8 @@ def validate_authored_attachment_path(component_id: str, component: dict[str, An
     )
     path = place_points(block[points_name], scale, rotation, position)
     centre = [sum(axis) / len(path) for axis in zip(*path)]
-    closed = bool(block.get("closed"))
+    # A ring is as often written by repeating its first point as with `closed`.
+    closed = bool(block.get("closed")) or math.dist(path[0], path[-1]) <= DEGENERATE_EXTENT
     segments = list(zip(path, path[1:] + path[:1] if closed else path[1:]))
     length = sum(math.dist(a, b) for a, b in segments)
     if primitive == "tube":

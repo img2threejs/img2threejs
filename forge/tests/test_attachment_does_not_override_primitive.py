@@ -295,7 +295,9 @@ class AttachmentDoesNotOverridePrimitive(unittest.TestCase):
         ring = [[0.3, 0, 0], [0, 0, 0.3], [-0.3, 0, 0], [0, 0, -0.3]]
         part["geometryDescriptor"] = {"tubePath": {"points": ring, "radius": 0.02, "closed": True}}
         self.assertEqual(self._path_warnings(spec), [])
-        part["geometryDescriptor"]["tubePath"]["closed"] = False
+        part["geometryDescriptor"]["tubePath"] = {"points": [*ring, ring[0]], "radius": 0.02}
+        self.assertEqual(self._path_warnings(spec), [])
+        part["geometryDescriptor"]["tubePath"]["points"] = ring
         self.assertEqual(len(self._path_warnings(spec)), 1)
 
     def test_a_path_beside_other_geometry_is_ignored(self):
