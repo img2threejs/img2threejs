@@ -54,6 +54,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   generic authoring behavior above is from #210; the detail guide's missing-augmentation workaround
   applies only to release 2.0.1.
 
+### Fixed
+
+- Keep files named after an id inside the output directory (#103). A `build_detail_inventory.py`
+  `--components` name such as `../../x` or `/tmp/x` wrote its crop elsewhere on any system; a material
+  `regionId` with backslashes could do so on Windows only. Unsafe characters (path separators, `:`,
+  other characters Windows forbids, control characters) become `-`, and names over 240 bytes are cut
+  instead of failing; both get a short hash of the original id. JSON keeps the original id. Ordinary
+  names, including spaces and non-ASCII text, keep the same files. A zone name containing `/` now makes
+  one file instead of a subdirectory.
+
 ### Earlier changes
 
 - Make named host-model likeness review and candidate comparison available without installing or

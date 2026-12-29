@@ -31,6 +31,7 @@ from analyze_texture import analyze  # noqa: E402
 from extract_pbr_evidence import extract, load_image, write_png_rgb  # noqa: E402
 
 sys.path.insert(0, str(ROOT / "forge"))
+from _shared.artifact_names import safe_file_part  # noqa: E402
 from materials.reference import build_assignment, load_reference  # noqa: E402
 
 
@@ -117,10 +118,11 @@ def analyze_manifest(
             source = (manifest_path.parent / source).resolve()
         if not source.exists():
             raise ValueError(f"region {region_id!r} source image does not exist: {source}")
-        crop_path = out_dir / f"{index:02d}-{region_id.replace('/', '-').replace(' ', '-')}.png"
+        region_name = safe_file_part(region_id.replace("/", "-").replace(" ", "-"))
+        crop_path = out_dir / f"{index:02d}-{region_name}.png"
         crop_info = crop_region(source, region.get("bbox"), crop_path)
         texture_report = analyze(crop_path)
-        pbr_dir = out_dir / f"pbr-{index:02d}-{region_id.replace('/', '-').replace(' ', '-')}"
+        pbr_dir = out_dir / f"pbr-{index:02d}-{region_name}"
         args = Namespace(
             image=crop_path,
             out_dir=pbr_dir,
