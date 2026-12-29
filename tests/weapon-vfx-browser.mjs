@@ -476,11 +476,15 @@ test('a lost WebGL context ends readiness, and its return starts one preparation
   assert.match(await line.textContent(), /^The browser stopped the graphics/);
   await restored();
   await complete();
-  // Lost and back within one step of the running preparation: the old run must not go on beside the new one.
-  await page.evaluate(() => window.weaponUltimate.setPreset('gale-dance'));
-  await page.evaluate(() => { window.weaponUltimate.seek(.38); window.hidden = 0; });
+  // Lost and back while a run waits for the player to rest: it must not wake up and go on beside the new one.
+  await page.evaluate(() => { window.weaponUltimate.setPreset('gale-dance'); window.weaponUltimate.seek(.38); window.hidden = 0; });
   await drawn(2);
-  await page.evaluate(() => window.lose().then(() => window.restore()));
+  await page.evaluate(async () => {
+    window.weaponUltimate.seek(.38);
+    await new Promise(done => setTimeout(done, 40));
+    await window.lose();
+    await window.restore();
+  });
   await complete();
   assert.deepEqual(errors, []);
 });
