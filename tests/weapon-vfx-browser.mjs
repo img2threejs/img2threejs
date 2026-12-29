@@ -12,7 +12,7 @@ const entry = '/docs/examples/weapon-ultimate.html';
 const assets = /^(?:\/docs\/examples\/weapon-ultimate\.(?:html|mjs)|\/runtime\/vfx\/[a-z-]+\.mjs|\/runtime\/scripts\/action-fx\.mjs)$/;
 const browserArgs = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--autoplay-policy=user-gesture-required'];
 const presets = [['Thunder Judgment', 5.45], ['Soul Reaper', 4.86], ['Phoenix Rebirth', 4.45],
-  ['Frost Shatter', 4.68], ['Void Collapse', 5.05], ['Solar Eruption', 4.65]];
+  ['Frost Shatter', 4.68], ['Void Collapse', 5.05], ['Solar Eruption', 4.65], ['Gale Dance', 4.58]];
 
 test('the 390px touch deck can play, pause, seek and replay every preset, unlock audio and dispose', { timeout: 120_000 }, async t => {
   const server = createServer(async (req, res) => {
@@ -60,6 +60,8 @@ test('the 390px touch deck can play, pause, seek and replay every preset, unlock
   for (const [name, duration] of presets) {
     await page.getByRole('button', { name, exact: true }).tap({ force: true });
     assert.equal(Number(await seek.getAttribute('max')), duration, `${name} must select its actual timeline`);
+    const weapon = await page.evaluate(() => window.weaponUltimate.weapon.name);
+    assert.equal(weapon, name === 'Gale Dance' ? 'Nine-rib folding fan' : 'Stormforged warhammer');
     // Advance the host clock by one frame even when first-use shader compilation
     // blocks the software renderer longer than the authored action.
     const transport = await page.evaluate(() => {

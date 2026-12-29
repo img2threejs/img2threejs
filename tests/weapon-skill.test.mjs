@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 const ids = ['lightning', 'fire', 'smoke', 'weapon-trail', 'shockwave', 'destruction',
-  'energy', 'particles', 'atmosphere', 'spirit', 'camera-fx', 'sound'];
-const names = ['thunder-judgment', 'soul-reaper', 'phoenix-rebirth', 'frost-shatter', 'void-collapse', 'solar-eruption'];
+  'energy', 'particles', 'atmosphere', 'spirit', 'camera-fx', 'sound', 'wind'];
+const names = ['thunder-judgment', 'soul-reaper', 'phoenix-rebirth', 'frost-shatter', 'void-collapse', 'solar-eruption', 'gale-dance'];
 
 async function fixture() {
   const { createWeaponSkill } = await import('../runtime/vfx/weapon-skill.mjs');
@@ -163,7 +163,7 @@ test('a missing module names the module and fails before acquiring any effects',
   assert.equal(created.length, 0);
 });
 
-test('six presets validate against META and their authored story beats are distinct', async () => {
+test('seven presets validate against META and their authored story beats are distinct', async () => {
   const { make, PRESETS, drawn, created, ground } = await fixture();
   assert.deepEqual(Object.keys(PRESETS).sort(), [...names].sort());
   const rhythms = new Set();
@@ -177,7 +177,7 @@ test('six presets validate against META and their authored story beats are disti
     assert.ok(cues.every(cue => cue.at >= 0 && cue.at < skill.duration));
     skill.dispose();
   }
-  assert.equal(rhythms.size, 6);
+  assert.equal(rhythms.size, 7);
   const thunder = PRESETS['thunder-judgment'].cues;
   const contact = thunder.find(cue => cue.id === 'contact');
   assert.deepEqual(thunder.map(cue => Math.round((cue.at - contact.at) * 1000)), [-1500, -1500, -800, -260, 0, 50, 150, 500, 1500, 3000]);

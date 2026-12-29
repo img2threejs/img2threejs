@@ -80,7 +80,7 @@ Attach a weapon reference image to an agent with img2threejs installed and paste
 Create a detailed 3D warhammer from this reference. Give it a devastating thunder ultimate with branching lightning, a ground-shattering impact, flying debris, volumetric dust, and cinematic sound effects. Make it feel like a legendary AAA weapon. Keep it interactive and optimized for mobile.
 ```
 
-Use the [weapon VFX library and warhammer demo](docs/weapon-vfx.md) for the action, and the
+Use the [weapon VFX library and weapon demo](docs/weapon-vfx.md) for the action, and the
 [weapon VFX director](docs/vfx-director.md) to plan the beats and review the captures.
 
 ---
@@ -347,7 +347,7 @@ applications that choose to import them.
 
 **Latest GitHub release · [v2.6.0](https://github.com/img2threejs/img2threejs/releases/tag/v2.6.0)** · 2026-12-29
 
-- **Weapon VFX library** — Twelve effects and six ready-made ultimates share one clock, with seek, replay, generated sound and budgets for mobile, desktop and cinematic. It is [opt-in](docs/weapon-vfx.md).
+- **Weapon VFX library** — Thirteen effects and seven ready-made ultimates share one clock, with seek, replay, generated sound and budgets for mobile, desktop and cinematic. It is [opt-in](docs/weapon-vfx.md).
 - **VFX director** — An [offline workflow](docs/vfx-director.md) helps your agent plan an attack beat by beat, check desktop and mobile captures and keep only reviewed revisions.
 
 To use source newer than this release, [pin its full commit SHA](docs/INSTALL.md#install-a-pinned-release).

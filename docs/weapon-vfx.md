@@ -4,17 +4,17 @@ The library adds authored actions to an existing Three.js weapon. It does not cr
 choose mounts or animate an unknown rig. No assets are fetched, no renderer is imported, and no
 sound plays without an explicit unlock. Individual factory imports such as
 `img2threejs/runtime/vfx/lightning.mjs` load only that effect and the shared core. The all-in-one
-`index.mjs` exports the twelve factories, `META` by module ID, `CATALOGUE`, `QUALITY`, `PRESETS`,
+`index.mjs` exports thirteen factories, `META` by module ID, `CATALOGUE`, `QUALITY`, `PRESETS`,
 `WEAPON_VFX_MODULES` and `createWeaponSkill`.
 
-The minimum supported Three.js is r160. All six presets were drawn on r160, r164, r165, r170,
+The minimum supported Three.js is r160. The six hammer presets were drawn on r160, r164, r165, r170,
 r186 and r188 with Chromium/WebGL 2. The demo uses the pinned 0.188.0 dev dependency.
 r158 and older lack a buffer method the library needs.
 From r188, hemisphere and ambient lights also reflect on standard and physical materials, so metal in
 your scene may look brighter; lower that light if needed. The effects' own shaders are unchanged.
 `logarithmicDepthBuffer: true` is not supported: the floor would hide every ground effect.
 
-## Try the warhammer
+## Try the warhammer or folding fan
 
 The demo page needs a source checkout; it cannot find Three.js from inside an installed npm
 package. From the checkout, run `npm install --ignore-scripts --no-package-lock` and
@@ -23,7 +23,8 @@ package. From the checkout, run `npm install --ignore-scripts --no-package-lock`
 Drag to orbit, choose a preset, and use Play, Pause, Replay or the seek bar. Audio is off until
 **Enable sound**; **Mute** is independent of playback. Adaptive quality starts lower on narrower
 views. **Reduced motion** uses the device preference by default and suppresses camera rotation
-and zoom while keeping the authored weapon motion. The hammer, arena and bird are procedural.
+and zoom while keeping the authored weapon motion. The hammer, fan, arena and bird are procedural.
+`Gale Dance` is the only preset that switches the demo to the nine-rib fan.
 
 ## Connect your weapon
 
@@ -39,6 +40,7 @@ const skill = createWeaponSkill(THREE, {
     spirit: apparitionSource,     // optional, defaults to weapon
     samplePose: poseAt,            // apply the authored pose at actionSeconds
     sampleBlade: sampleSocketsAt, // (actionSeconds, baseOut, tipOut) writes world endpoints
+    sampleWind: launchSocketAt,   // optional: (cueSeconds, anchor, out) writes a world launch point
   },
   spiritModel: hiddenBird,         // optional borrowed mesh/group
   camera,
@@ -93,7 +95,10 @@ audio-latency guarantee. The built-in sound module synthesizes original effects 
 authored `duration`, `preset`, `gain` and `pitch`.
 
 The trail needs a deterministic `sampleBlade` whenever it is enabled: sample both real endpoints at
-the requested time without moving the current render pose. `samplePose` runs before FX and on clear.
+the requested time without moving the current render pose. For wind blades launched from a moving
+weapon, `sampleWind` evaluates the specified socket at the cue's release time, not the current time.
+The ordinary weapon mount can use the tip from `sampleBlade` instead. Use a world-static launch
+anchor if neither is available. `samplePose` runs before FX and on clear.
 `anchors[cueId]` can override a cue's default mount. Without a camera, audio context, or spirit
 model, the corresponding optional adapter is omitted. The camera kick is added to your pose for the
 frame being drawn. Call `restoreCamera()` after rendering: controls that read the kicked camera
@@ -144,6 +149,7 @@ from the next gesture.
 | `frost-shatter` | Translucent, cracked ice crystals with rimed feet grow around the weapon, then a brittle break, fast shards and lingering ground mist. |
 | `void-collapse` | A round black hole with a photon ring, tilted disc and bent background draws dust and stone in along smooth spirals, sinks into the strike point and collapses into the hammer's impact, with a residual afterimage. |
 | `solar-eruption` | Small flare, first ejection, then a wide ground-level eruption and warm cinders. |
+| `gale-dance` | Three separate [wind](vfx/wind.md) blades, then a rising whirl, a quiet gap, and a wide floor gust on the loudest beat. Uses the ordinary weapon and ground anchors. |
 
 ## Shared budgets
 

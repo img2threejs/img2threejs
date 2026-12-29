@@ -9,7 +9,7 @@ const SLOW_SAMPLES = 4;
 // A frame callback carries the time its frame began, which can precede the click that started playback.
 const LATE_FRAME = 1;
 // Admit legible contact, motion and consequence before the supporting layers.
-const PRIORITY = ['lightning', 'destruction', 'weapon-trail', 'shockwave', 'spirit',
+const PRIORITY = ['lightning', 'destruction', 'weapon-trail', 'wind', 'shockwave', 'spirit',
   'fire', 'energy', 'particles', 'smoke', 'atmosphere', 'camera-fx'];
 
 function checkTime(value) {
@@ -60,6 +60,9 @@ function compile(preset, { modules, metadata, weapon, anchors, effects, intensit
     } else if (!effectIds.has(id)) throw new RangeError(`Unknown effect or cue override: ${id}`);
   }
   let duration = preset.duration;
+  let bladeBase;
+  const sampleWind = anchors.sampleWind ?? (typeof anchors.sampleBlade === 'function'
+    ? (at, _anchor, out) => anchors.sampleBlade(at, bladeBase, out) : undefined);
   const cues = preset.cues.map(({ id, at, anchor, vfx, hitStop }) => {
     const params = {};
     for (const [name, defaults] of Object.entries(vfx)) {
@@ -82,6 +85,11 @@ function compile(preset, { modules, metadata, weapon, anchors, effects, intensit
       if (!cue.anchor) throw new Error(`Missing weapon VFX anchor: ${anchor} (cue ${id})`);
     }
     if (params.sound) cue.sound = params.sound;
+    if (params.wind?.look === 'blade') {
+      if (anchors.sampleWind !== undefined && typeof anchors.sampleWind !== 'function') throw new TypeError('anchors.sampleWind must be a function');
+      cue.sampleWind = anchors.sampleWind || (cue.anchor === (anchors.weapon ?? weapon) ? sampleWind : undefined);
+      if (cue.sampleWind && !anchors.sampleWind) bladeBase ??= cue.anchor.position?.clone();
+    }
     if (params['weapon-trail']) {
       if (typeof anchors.sampleBlade !== 'function') throw new Error(`Missing anchors.sampleBlade (cue ${id})`);
       cue.sampleBlade = anchors.sampleBlade;
@@ -184,6 +192,8 @@ export function createWeaponSkill(THREE, {
   let baseNow = 0, baseHost = 0, hostPosition = 0, lastNow = 0, slow = 0;
   let drawCalls = 0, triangles = 0, particles = 0, lights = 0, debris = 0;
   const countLamps = () => visuals.reduce((sum, { lamps = 0 }) => sum + lamps, 0);
+  const remaining = { particles: 0, debris: 0 };
+  const layerStats = {};
   const visual = {
     draw(timeline, position) {
       // The camera adapter takes its kick off before the caller writes an authored pose.
@@ -191,8 +201,10 @@ export function createWeaponSkill(THREE, {
       anchors.samplePose?.(position, timeline);
       drawCalls = triangles = particles = lights = debris = 0;
       for (const instance of visuals) {
-        instance.draw(timeline, position);
-        const stats = instance.stats(), pieces = stats.debris ?? 0;
+        remaining.particles = budget.particles - particles;
+        remaining.debris = budget.debris - debris;
+        instance.draw(timeline, position, remaining);
+        const stats = instance.stats(layerStats), pieces = stats.debris ?? 0;
         if (particles + stats.particles > budget.particles || lights + stats.lights > budget.lights || debris + pieces > budget.debris) {
           instance.clear();
           continue;

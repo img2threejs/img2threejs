@@ -189,4 +189,35 @@ export const PRESETS = {
       } } },
     ],
   },
+  'gale-dance': {
+    duration: 4.58,
+    cues: [
+      { id: 'gale-cut-1', at: .25, anchor: 'weapon', vfx: {
+        wind: { look: 'blade', duration: .35, radius: 1.12, speed: 7.2, heading: -40, roll: 35, color: '#9df3e3' },
+        sound: sound('air-rip', .24, .46, 1.64),
+      } },
+      { id: 'gale-cut-2', at: .65, anchor: 'weapon', vfx: {
+        wind: { look: 'blade', duration: .36, radius: 1.25, speed: 8.5, heading: 42, roll: -51, color: '#89d8fa' },
+        sound: sound('air-rip', .28, .55, 1.39),
+      } },
+      { id: 'gale-cut-3', at: 1.05, anchor: 'weapon', vfx: {
+        wind: { look: 'blade', duration: .36, radius: 1.47, speed: 9.8, heading: -22, roll: 64, color: '#c7f8ee' },
+        sound: sound('air-rip', .30, .63, 1.13),
+      } },
+      { id: 'gale-whirl', at: 1.42, anchor: 'ground', vfx: {
+        wind: { look: 'whirl', duration: 1.22, radius: 1.57, height: 3.55, speed: 7.4, density: 1, color: '#8bd4ce' },
+        sound: sound('wind-whirl', 1.10, .70, 1.11),
+      } },
+      { id: 'gale-gust', at: 2.82, anchor: 'ground', hitStop: .025, vfx: {
+        wind: { look: 'gust', duration: 1.38, radius: 2.67, height: 1.20, speed: 12, heading: 40, density: 1,
+          size: 1.48, color: '#b8fcdf', carriedColor: '#ffd0b2' },
+        'camera-fx': { duration: .34, kick: .22, yaw: 20, lift: .10, shake: 1.44, fov: 1.20 },
+        sound: sound('air-rip', .83, 1.55, .73),
+      } },
+      { id: 'gale-wake', at: 2.99, anchor: 'ground', vfx: {
+        wind: { look: 'gust', duration: 1.42, radius: 2.88, height: .56, speed: 7.0, heading: 40, density: .32,
+          opacity: .36, size: .75, color: '#a0bdb5' },
+      } },
+    ],
+  },
 };

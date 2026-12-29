@@ -8,6 +8,7 @@ const SHOTS = {
   'frost-shatter': ['Frost Shatter', 'Still air, then a brittle fracture.', 1.57, .55],
   'void-collapse': ['Void Collapse', 'A long pull into a single implosion.', 1.96, .85],
   'solar-eruption': ['Solar Eruption', 'A warning pulse before the main blast.', 1.37, .48],
+  'gale-dance': ['Gale Dance', 'Three cuts, a coil of wind, then a full opening.', 2.82, .34],
 };
 export const ULTIMATE_BEATS = Object.fromEntries(Object.entries(SHOTS).map(([name, [, , hit, anticipation]]) =>
   [name, { anticipation, commitment: name === 'soul-reaper' ? 1.15 : hit - .033, contact: hit, 'contact-050': hit + .05,
@@ -127,6 +128,94 @@ export function createPoseSampler(T) {
   return { pose, blade, placeMounts, well, mounts: [ground, spirit, backfire, well],
     anchors: weapon => ({ weapon, ground, spirit, 'phoenix-column': backfire, 'solar-column': backfire,
       singularity: well, 'draw-atmosphere': well }) };
+}
+
+// [action seconds, pivot XYZ, roll/yaw/pitch, opening]. Angles are unwrapped through the spin.
+const FAN_TRACK = [
+  [0, .10, 1.13, .04, -.32, -.30, .10, .10],
+  [.19, .51, 1.57, .01, -.97, -.49, .14, .70],
+  [.25, .38, 1.65, .09, -.54, -.35, .26, .97],
+  [.39, -.47, 1.78, .07, .82, .34, .07, .75],
+  [.62, -.56, 1.58, .03, .98, .37, -.14, .48],
+  [.65, -.45, 1.54, .12, .57, .39, -.30, .97],
+  [.84, .51, 1.47, .05, -.85, -.27, -.07, .81],
+  [.99, .34, 1.13, .14, -.61, -.40, .33, .44],
+  [1.05, .23, 1.40, .19, -.24, -.27, .19, 1],
+  [1.29, -.16, 1.98, -.01, .64, .66, -.34, .80],
+  [1.53, -.11, 1.83, -.13, .21, 1.98, -.18, .64],
+  [1.84, .30, 1.65, -.25, -.37, 4.25, .21, .86],
+  [2.16, .02, 1.71, .0, .24, 6.01, -.08, .73],
+  [2.51, .17, 1.37, .07, -.28, 6.19, .32, .26],
+  [2.73, .08, 1.32, .18, -.26, 6.20, .39, .11],
+  [2.82, .14, 1.53, .25, .21, 6.16, .19, 1],
+  [3.01, .27, 1.50, .39, .45, 6.65, -.27, 1],
+  [3.46, .15, 1.49, .27, -.19, 6.04, -.12, .82],
+  [4.41, .10, 1.13, .04, -.32, 5.98, .10, .10],
+];
+
+function buildFan(T, world) {
+  const root = new T.Group();
+  root.name = 'Nine-rib folding fan';
+  root.visible = false;
+  world.add(root);
+  const wood = new T.MeshStandardMaterial({ color: 0x614030, metalness: .19, roughness: .45 });
+  const guard = new T.MeshStandardMaterial({ color: 0xc99a5b, metalness: .62, roughness: .38 });
+  const hinge = new T.Mesh(new T.CylinderGeometry(.125, .125, .12, 16), guard);
+  hinge.rotation.x = Math.PI/2;
+  root.add(hinge);
+  const ribGeo = new T.BoxGeometry(.045, 1.61, .035);
+  const ribs = Array.from({ length: 9 }, (_, i) => {
+    const hinge = new T.Group();
+    const rib = new T.Mesh(ribGeo, i === 0 || i === 8 ? guard : wood);
+    rib.position.y = .81;
+    hinge.position.z = (i%3 - 1) * .026;
+    hinge.add(rib); root.add(hinge);
+    return hinge;
+  });
+  const paper = new T.BufferGeometry();
+  const p = new T.BufferAttribute(new Float32Array(8*12*3), 3).setUsage(T.DynamicDrawUsage);
+  paper.setAttribute('position', p);
+  const leaf = new T.Mesh(paper, new T.MeshStandardMaterial({
+    color: 0xc6e3d4, roughness: .82, metalness: .02, side: T.DoubleSide, flatShading: true,
+  }));
+  leaf.frustumCulled = false;
+  root.add(leaf);
+
+  function track(t, pos, rotation) {
+    let i = 1;
+    while (i < FAN_TRACK.length-1 && t > FAN_TRACK[i][0]) i++;
+    const a = FAN_TRACK[i-1], b = FAN_TRACK[i];
+    const u = smooth(clamp((t-a[0])/(b[0]-a[0]), 0, 1));
+    pos.set(mix(a[1],b[1],u), mix(a[2],b[2],u), mix(a[3],b[3],u));
+    rotation.set(mix(a[6],b[6],u),mix(a[5],b[5],u),mix(a[4],b[4],u),'ZXY');
+    return mix(a[7],b[7],u);
+  }
+  function point(i, slot, opening) {
+    const angle = (slot-4) * opening * .31;
+    const outer = i % 2, r = outer ? 1.62 : .50;
+    const fold = slot%1 ? (.035+.104*(1-opening)) : (slot%3 - 1)*.021;
+    p.setXYZ(i, -r*Math.sin(angle), r*Math.cos(angle), fold-.023);
+  }
+  const angles = new T.Euler(), release = new T.Quaternion(), local = new T.Vector3();
+  return {
+    root,
+    pose(t) {
+      const opening = track(t, root.position, root.rotation);
+      for (let i = 0; i < ribs.length; i++) ribs[i].rotation.z = (i-4) * opening * .31;
+      for (let i = 0; i < 16; i++) {
+        const a = i*.5, b = a+.5, offset = i*6;
+        point(offset, a, opening); point(offset+1, a, opening); point(offset+2, b, opening);
+        point(offset+3, a, opening); point(offset+4, b, opening); point(offset+5, b, opening);
+      }
+      p.needsUpdate = true;
+    },
+    launch(t, _anchor, out) {
+      track(t, out, angles);
+      release.setFromEuler(angles);
+      out.add(local.set(0, 1.22, .22).applyQuaternion(release));
+      world.localToWorld(out);
+    },
+  };
 }
 
 function buildHammer(T, parent) {
@@ -515,6 +604,10 @@ export function mountWeaponUltimate(T, host, { autoFrame = true, initialQuality 
   const { bird, wings } = buildSpirit(T, scene);
   const souls = buildSouls(T, scene), crown = buildStormCrown(T, scene);
   const engraving = new T.Object3D(), sampler = createPoseSampler(T);
+  const windGround = new T.Object3D(), whirlGround = new T.Object3D();
+  windGround.position.set(-.51, .024, -1.78);
+  whirlGround.position.set(-.33, .024, -.70);
+  scene.add(windGround, whirlGround);
   engraving.position.set(0, 0, .24); hammer.add(engraving);
   // The energy layout runs up +Y along a handle; this handle hangs down -Y.
   const haft = new T.Object3D();
@@ -522,10 +615,23 @@ export function mountWeaponUltimate(T, host, { autoFrame = true, initialQuality 
   scene.add(...sampler.mounts);
   const corner = new T.Vector3(), inner = new T.Vector3(), coldRune = rune.emissive.clone(), hotRune = new T.Color(0xff5006), hotPlate = new T.Color(0xff8a1c);
   const az0 = .32, el0 = .24;
-  let azimuth = az0, elevation = el0, distance = HOME_DISTANCE, preset = '', skill, audioContext, muted = false, raf;
+  let azimuth = az0, elevation = el0, distance = HOME_DISTANCE, preset = '', skill, audioContext, muted = false, raf, fan;
   let disposed = false, needsDraw = true, audioReady = false, width = 0, height = 0, last = 0, drag;
   const now = () => performance.now() * .001;
   function pose(t) {
+    if (preset === 'gale-dance') {
+      fan.pose(t);
+      const narrow = width < 580;
+      const r = distance * (narrow ? .86 : .80);
+      const x = narrow ? -.04 : -.14, y = narrow ? 1.75 : 1.82, z = -.32;
+      const ce = Math.cos(elevation), ca = Math.cos(azimuth), sa = Math.sin(azimuth);
+      camera.position.set(x + sa*ce*r, y + Math.sin(elevation)*r, z + ca*ce*r);
+      camera.lookAt(x, y, z);
+      sky.clock.value = t;
+      sky.tint.value.set('#64b4b3');
+      sky.glow.value = .055;
+      return;
+    }
     sampler.pose(preset, t, hammer.position, hammer.quaternion);
     sampler.placeMounts(preset, t);
     const hit = SHOTS[preset][2];
@@ -635,8 +741,13 @@ export function mountWeaponUltimate(T, host, { autoFrame = true, initialQuality 
     const previous = preserve ? skill?.stats() : null;
     skill?.dispose();
     preset = next;
+    const gale = preset === 'gale-dance';
+    if (gale) fan ??= buildFan(T, world);
+    hammer.visible = !gale;
+    if (fan) fan.root.visible = gale;
+    const activeAnchors = gale ? { ground: windGround, 'gale-whirl': whirlGround, samplePose: pose, sampleWind: fan.launch } : anchors;
     const spiritModel = preset === 'thunder-judgment' ? crown : preset === 'soul-reaper' ? souls : bird;
-    skill = createWeaponSkill(T, { parent: effects, weapon: hammer, anchors, camera, spiritModel,
+    skill = createWeaponSkill(T, { parent: effects, weapon: gale ? fan.root : hammer, anchors: activeAnchors, camera, spiritModel,
       preset, quality: quality.value, qualityHint: width < 580 ? 'mobile' : 'desktop', reducedMotion: reduce.checked,
       audio: audioContext && { context: audioContext, spatial: false }, seed: 76 });
     skill.setMuted(muted);
@@ -649,6 +760,9 @@ export function mountWeaponUltimate(T, host, { autoFrame = true, initialQuality 
     seek.max = skill.duration; seek.value = p;
     const [title, note] = SHOTS[preset];
     deck.querySelector('h1').textContent = title;
+    deck.querySelector('header > p:first-child').textContent = gale ? 'Nine-rib folding fan' : 'Stormforged warhammer';
+    stage.setAttribute('aria-label', gale ? 'Interactive folding fan view' : 'Interactive warhammer view');
+    renderer.domElement.setAttribute('aria-label', gale ? 'Drag to orbit the procedural folding fan' : 'Drag to orbit the procedural warhammer');
     deck.querySelector('.ultimate-note').textContent = note;
     for (const button of presetButtons.children) button.setAttribute('aria-pressed', String(button.dataset.preset === preset));
     present();
@@ -745,6 +859,7 @@ export function mountWeaponUltimate(T, host, { autoFrame = true, initialQuality 
 
   return {
     renderer, scene, camera, hammer, effects,
+    get weapon() { return preset === 'gale-dance' ? fan.root : hammer; },
     get preset() { return preset; },
     get duration() { return skill.duration; },
     get timeOnHost() { return skill.hostTime(skill.stats().position); },
