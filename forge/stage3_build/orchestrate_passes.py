@@ -72,7 +72,8 @@ def pass_order(spec: dict[str, Any]) -> list[str]:
 
 
 def pass_acceptance(spec: dict[str, Any], pass_id: str) -> list[str]:
-    for item in spec.get("buildPasses", []):
+    build_passes = spec.get("buildPasses")
+    for item in build_passes if isinstance(build_passes, list) else []:
         if isinstance(item, dict) and item.get("id") == pass_id:
             acceptance = item.get("acceptance", [])
             if isinstance(acceptance, list):
@@ -125,7 +126,7 @@ def uncredited_claims(spec: dict[str, Any], credited: list[str]) -> list[str]:
     pipeline = spec.get("sculptPipeline")
     claimed = pipeline.get("completedPasses") if isinstance(pipeline, dict) else None
     if not isinstance(claimed, list):
-        return []
+        return [f"a malformed value ({type(claimed).__name__})"] if claimed else []
     return [str(pass_id) for pass_id in claimed if pass_id not in credited]
 
 

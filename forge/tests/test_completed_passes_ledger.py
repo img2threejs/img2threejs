@@ -139,6 +139,27 @@ class CompletedPassesLedgerTest(unittest.TestCase):
         self.assertEqual(self.stored()["reviewHistory"], spec["reviewHistory"])
         self.assertEqual(self.strict().returncode, 0)
 
+    def test_sync_replaces_a_claim_that_is_not_a_list(self) -> None:
+        for claim in ("form-refinement", {"form-refinement": True}):
+            with self.subTest(claim=claim):
+                spec = scaffold()
+                spec["reviewHistory"] = [credit(spec, "blockout"), credit(spec, "form-refinement")]
+                spec["sculptPipeline"]["completedPasses"] = claim
+                self.write(spec)
+                self.assertEqual(self.sync().returncode, 1)
+                self.assertEqual(self.stored()["sculptPipeline"]["completedPasses"], ["blockout"])
+                self.assertEqual(self.strict().returncode, 0)
+
+    def test_sync_clears_a_claim_when_build_passes_are_malformed(self) -> None:
+        for value in (None, 7):
+            with self.subTest(buildPasses=value):
+                spec = {**scaffold(), "buildPasses": value}
+                spec["sculptPipeline"]["completedPasses"] = ["blockout"]
+                self.write(spec)
+                result = self.sync()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.stored()["sculptPipeline"]["completedPasses"], [])
+
     def test_status_line_reports_the_ledger_not_the_stored_claim(self) -> None:
         spec = scaffold()
         spec["sculptPipeline"].update(
