@@ -54,6 +54,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   generic authoring behavior above is from #210; the detail guide's missing-augmentation workaround
   applies only to release 2.0.1.
 
+### Fixed
+
+- An attached `curve-sweep` or `tube` that authors its own path (`geometryDescriptor.curveSweep.spine`
+  or `geometryDescriptor.tubePath.points`) is now built along it. Before, the attachment that strict
+  quality requires on such a part replaced the curve with a straight cylinder between its endpoints
+  (#111, and the tube case left in #91). The part is placed by its own `transform`, like every other
+  authored shape, so output changes for specs with this combination. Strict quality now reports a
+  path that cannot be built, and one left at the parent's origin away from `attachment.localStart`.
+  Parts without an authored path are unchanged.
+
 ### Earlier changes
 
 - Make named host-model likeness review and candidate comparison available without installing or

@@ -36,7 +36,7 @@ from subdivision import (
     TORUS_RADIAL_SEGMENTS,
     TORUS_TUBULAR_SEGMENTS,
 )
-from validate_sculpt_spec import ATTACHMENT_PRIMITIVES, VALID_PRIMITIVES, validate_spec
+from validate_sculpt_spec import ATTACHMENT_PRIMITIVES, VALID_PRIMITIVES, authored_attachment_path, validate_spec
 from vertex_paint import VertexPaintError, normalize_vertex_paint
 from visual_hull import MAX_VISUAL_HULL_TRIANGLES
 
@@ -3533,6 +3533,15 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
         visual_hull = descriptor.get("visualHull") if isinstance(descriptor, dict) else None
         is_implicit = component.get("topologyClass") == "implicit" and isinstance(sdf, dict)
         is_visual_hull = isinstance(visual_hull, dict)
+        # Whether the attachment's two endpoints ARE this part's shape. True for a straight member
+        # (cylinder, cone, capsule, or a tube / curve-sweep with no path of its own). False once a
+        # tube or curve-sweep authors its centreline: strict quality demands an attachment on every
+        # such child, so honouring the endpoints there made an authored curve impossible to build.
+        derives_from_endpoints = (
+            primitive in ATTACHMENT_PRIMITIVES
+            and not is_implicit
+            and authored_attachment_path(primitive, geometry_descriptor) is None
+        )
         iterations = subdivision_iterations(component)
         effective_primitive = resolve_instanced_cluster_base(primitive, geometry_descriptor, VALID_PRIMITIVES)
         if is_visual_hull:
@@ -3598,7 +3607,7 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
                 "",
                 *(
                     [f"  const {attachment_var} = {json.dumps(attachment, ensure_ascii=False)};"]
-                    if primitive in ATTACHMENT_PRIMITIVES and not is_implicit
+                    if derives_from_endpoints
                     else []
                 ),
                 # Endpoint-DERIVED GEOMETRY only for primitives that are attachment shapes.
@@ -3612,19 +3621,19 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
                 # wrong shape shipped. That is the same failure mode `GeometryNotImplementedError`
                 # exists to prevent one step earlier.
                 #
-                # So the branch is gated on ATTACHMENT_PRIMITIVES. Every other primitive keeps the
-                # geometry it declared and uses the attachment as what it is: a contract the
-                # anchor gate reads.
+                # So the branch is gated on `derives_from_endpoints`. Every other part keeps the
+                # geometry it declared, is placed by its own transform, and uses the attachment as
+                # what it is: a contract the anchor gate reads.
                 (
                     f"  const {endpoint_var} = makeAttachmentEndpoint({attachment_var});"
-                    # `not is_implicit` as well as the primitive test. An implicit component's
+                    # Never true for an implicit component, whatever its primitive. Its
                     # geometry comes from the SDF and its placement from its own transform, but it
                     # still has to declare SOME `primitive` -- the shipped fixture uses "capsule" --
                     # and that lands it in ATTACHMENT_PRIMITIVES. Taking the endpoint branch then
                     # moved the node to `attachment.localStart`: a head authored at y 0.705 was
                     # emitted at y -0.195, inside the body, and the model rendered with no head at
                     # all.
-                    if primitive in ATTACHMENT_PRIMITIVES and not is_implicit
+                    if derives_from_endpoints
                     # `makeAttachmentEndpoint(null)` rather than a bare `null`, so the
                     # binding keeps its `AttachmentEndpoint | null` type. A literal null narrows to
                     # `never` and every later `endpoint.start` stops compiling.

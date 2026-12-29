@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import sys
 from pathlib import Path
@@ -1135,6 +1136,76 @@ def validate_geometry_descriptor(component_id: str, descriptor: Any, errors: lis
         errors.append(f"component {component_id!r} geometryDescriptor.visualHull cannot combine with subdivide")
 
 
+# Where each attachment primitive that can carry an authored centreline keeps it.
+AUTHORED_PATH_FIELDS = {"curve-sweep": ("curveSweep", "spine"), "tube": ("tubePath", "points")}
+
+
+def authored_attachment_path(primitive: Any, descriptor: Any) -> list[list[float]] | None:
+    """The centreline an attached `curve-sweep` or `tube` authored for itself, if it can be built.
+
+    Without one, an attached part is a straight member and its two endpoints are its whole shape.
+    With one, the curve IS the shape, and rebuilding it as a cylinder between the endpoints throws
+    the authored geometry away. The generator and this validator both decide on this function, so
+    the budget and the placement check describe the geometry that is actually emitted.
+    """
+    if primitive not in AUTHORED_PATH_FIELDS or not isinstance(descriptor, dict):
+        return None
+    block_name, points_name = AUTHORED_PATH_FIELDS[primitive]
+    block = descriptor.get(block_name)
+    points = block.get(points_name) if isinstance(block, dict) else None
+    if not isinstance(points, list) or len(points) < 2 or not all(as_number_list(p, 3) for p in points):
+        return None
+    if primitive == "curve-sweep":
+        # The builder has no default section to sweep, so a bare spine cannot become geometry.
+        section = block.get("crossSection")
+        outline = section.get("points") if isinstance(section, dict) else None
+        if not isinstance(outline, list) or len(outline) < 3 or not all(as_number_list(p, 2) for p in outline):
+            return None
+    return points
+
+
+def validate_authored_attachment_path(component_id: str, component: dict[str, Any], warnings: list[str]) -> None:
+    """Catch the two ways an attached curve can be authored and still ship as the wrong part."""
+    primitive = component.get("primitive")
+    descriptor = component.get("geometryDescriptor")
+    attachment = component.get("attachment")
+    if primitive not in AUTHORED_PATH_FIELDS or not isinstance(descriptor, dict) or not isinstance(attachment, dict):
+        return
+    block_name, points_name = AUTHORED_PATH_FIELDS[primitive]
+    if block_name not in descriptor:
+        return
+    path = authored_attachment_path(primitive, descriptor)
+    if path is None:
+        warnings.append(
+            f"quality: component {component_id!r} geometryDescriptor.{block_name} cannot be built (it needs at least two "
+            f"[x, y, z] {points_name} points{' and a crossSection of at least three [x, y] points' if primitive == 'curve-sweep' else ''}), "
+            "so the part is a straight cylinder between its attachment endpoints"
+        )
+        return
+    # An authored curve is placed by `transform`, like every other authored shape; `localStart` no
+    # longer moves it. Someone who left the position at the parent's origin because the endpoints
+    # used to place the part gets it at that origin, which is only right if the path itself is
+    # written in the parent's frame -- in which case it passes near `localStart`.
+    transform = component.get("transform") if isinstance(component.get("transform"), dict) else {}
+    start = attachment.get("localStart")
+    if not as_number_list(start, 3) or any(
+        any(transform.get(field) or []) for field in ("position", "rotation") if isinstance(transform.get(field), list)
+    ):
+        return
+    length = sum(math.dist(path[index], path[index + 1]) for index in range(len(path) - 1))
+    slack = sum(
+        float(attachment[field])
+        for field in ("embedDepth", "overlap", "gapTolerance")
+        if has_attachment_number(attachment.get(field))
+    )
+    gap = min(math.dist(point, start) for point in path)
+    if gap > slack + 0.1 * length:
+        warnings.append(
+            f"quality: component {component_id!r} authors {block_name}.{points_name} but no transform.position, and "
+            f"the path passes no closer than {gap:.3g} to attachment.localStart; set transform.position to the joint"
+        )
+
+
 def attachment_emits_cylinder(attachment: Any) -> bool:
     if not isinstance(attachment, dict):
         return False
@@ -1185,7 +1256,9 @@ def validate_subdivision_budget(
             "because generated PlaneGeometry has open boundary edges"
         )
         return
-    uses_attachment_cylinder = attachment_emits_cylinder(attachment)
+    uses_attachment_cylinder = (
+        attachment_emits_cylinder(attachment) and authored_attachment_path(primitive, descriptor) is None
+    )
     if emitted_primitive == "torus" and not uses_attachment_cylinder:
         errors.append(
             f"component {component_id!r} geometryDescriptor.subdivide.iterations torus subdivision topology is unsupported "
@@ -1587,6 +1660,7 @@ def validate_components(
             errors,
             warnings,
         )
+        validate_authored_attachment_path(component_id, component, warnings)
         for field in ("deformations", "joints", "seams", "localFeatures"):
             value = component.get(field)
             if value is not None and not isinstance(value, list):

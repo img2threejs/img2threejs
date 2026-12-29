@@ -10,6 +10,16 @@ sys.path.insert(0, str(ROOT / "forge" / "stage2_spec"))
 sys.path.insert(0, str(ROOT / "forge" / "stage3_build"))
 
 import generate_threejs_factory as generator  # noqa: E402
+import validate_sculpt_spec as validator  # noqa: E402
+
+HOOK_SPINE = [[0.0, 0.0, 0.0], [-0.12, 0.06, 0.0], [-0.24, 0.02, 0.0], [-0.30, -0.12, 0.0]]
+AUTHORED_PATHS = {
+    "curve-sweep": {"curveSweep": {
+        "spine": HOOK_SPINE,
+        "crossSection": {"points": [[-0.03, -0.03], [0.03, -0.03], [0.03, 0.03], [-0.03, 0.03]]},
+    }},
+    "tube": {"tubePath": {"points": HOOK_SPINE, "radius": 0.03}},
+}
 
 
 def spec_with(primitive: str, topology: str) -> dict:
@@ -94,8 +104,9 @@ class AttachmentDoesNotOverridePrimitive(unittest.TestCase):
     def test_a_cylinder_with_an_attachment_still_derives_geometry_from_its_endpoints(self):
         """Negative control: the endpoint path is not removed, only scoped.
 
-        A cylinder, cone, capsule, tube or curve-sweep IS an attachment shape, and deriving its
-        radius and length from the measured endpoints is the whole point of the contract.
+        A cylinder, cone or capsule IS an attachment shape, and so is a tube or curve-sweep that
+        authors no path of its own: deriving its radius and length from the measured endpoints is
+        the whole point of the contract.
         """
         source = self._emit("cylinder", "assembled-solid")
         self.assertIn("const endpoint_part_1 = makeAttachmentEndpoint(attachment_part_1);", source)
@@ -109,6 +120,75 @@ class AttachmentDoesNotOverridePrimitive(unittest.TestCase):
                 self.assertIn(
                     "const endpoint_part_1 = makeAttachmentEndpoint(attachment_part_1);", source
                 )
+
+    def _authored(self, primitive: str) -> dict:
+        spec = spec_with(primitive, "continuous-sculpt")
+        spec["componentTree"][1]["geometryDescriptor"] = AUTHORED_PATHS[primitive]
+        return spec
+
+    def test_an_attached_part_that_authors_its_path_keeps_it(self):
+        """Issue #111: a hammer's hooked claw shipped as a straight rod.
+
+        Strict quality requires an attachment on every child curve-sweep and tube, so the endpoint
+        path was not an odd corner -- it was the only thing such a part could ever become.
+        """
+        for primitive, builder in (("curve-sweep", "buildCurveSweepGeometry"), ("tube", "buildTubeGeometry")):
+            with self.subTest(primitive=primitive):
+                source = generator.generate(self._authored(primitive), "blockout")
+                self.assertIn("const endpoint_part_1 = makeAttachmentEndpoint(null);", source)
+                self.assertNotIn("const attachment_part_1 =", source)
+                self.assertRegex(source, r": " + builder + r"\(\{.*-0\.3, -0\.12")
+                # Placed and sized like every other authored shape, not at attachment.localStart.
+                self.assertIn("node_part_1.position.set(0.0, 0.4, 0.6);", source)
+                self.assertIn("mesh_part_1Geometry.scale(0.9, 0.7, 0.8);", source)
+                self.assertIn('"parentSocket": "neck"', source)
+
+    def test_another_primitives_path_does_not_disable_the_endpoints(self):
+        """A leftover curveSweep on a cylinder describes nothing, so the cylinder stays one."""
+        spec = spec_with("cylinder", "assembled-solid")
+        spec["componentTree"][1]["geometryDescriptor"] = AUTHORED_PATHS["curve-sweep"]
+        source = generator.generate(spec, "blockout")
+        self.assertIn("const endpoint_part_1 = makeAttachmentEndpoint(attachment_part_1);", source)
+
+    def _path_warnings(self, spec: dict) -> list[str]:
+        _errors, warnings = validator.validate_spec(spec)
+        return [w for w in warnings if "curveSweep" in w or "tubePath" in w]
+
+    def test_a_path_that_cannot_be_built_is_reported_and_falls_back(self):
+        section = AUTHORED_PATHS["curve-sweep"]["curveSweep"]["crossSection"]
+        for primitive, bad in (("curve-sweep", {"curveSweep": {"spine": [[0, 0, 0]], "crossSection": section}}),
+                               ("curve-sweep", {"curveSweep": {"spine": HOOK_SPINE}}),
+                               ("tube", {"tubePath": {"points": [[0, 0], [1, 1]]}})):
+            with self.subTest(primitive=primitive, descriptor=bad):
+                spec = self._authored(primitive)
+                spec["componentTree"][1]["geometryDescriptor"] = bad
+                self.assertTrue(any("straight cylinder" in w for w in self._path_warnings(spec)))
+                self.assertIn("const endpoint_part_1 = makeAttachmentEndpoint(attachment_part_1);",
+                              generator.generate(spec, "blockout"))
+
+    def test_a_path_left_at_the_parent_origin_is_reported(self):
+        """The endpoints used to place the part, so a spec could leave transform.position at zero."""
+        spec = self._authored("curve-sweep")
+        part = spec["componentTree"][1]
+        self.assertEqual(self._path_warnings(spec), [], "an authored position is the author's answer")
+        part["transform"]["position"] = [0, 0, 0]
+        self.assertTrue(any("set transform.position to the joint" in w for w in self._path_warnings(spec)))
+        # Written in the parent's frame, the same path starts at the joint and zero is correct.
+        start = part["attachment"]["localStart"]
+        part["geometryDescriptor"] = {"curveSweep": {
+            **AUTHORED_PATHS["curve-sweep"]["curveSweep"],
+            "spine": [[a + b for a, b in zip(point, start)] for point in HOOK_SPINE],
+        }}
+        self.assertEqual(self._path_warnings(spec), [])
+
+    def test_subdividing_an_attached_authored_path_is_not_budgeted_as_a_cylinder(self):
+        for primitive in AUTHORED_PATHS:
+            with self.subTest(primitive=primitive):
+                spec = self._authored(primitive)
+                spec["componentTree"][1]["geometryDescriptor"] = {
+                    **AUTHORED_PATHS[primitive], "subdivide": {"iterations": 1}}
+                errors, _warnings = validator.validate_spec(spec)
+                self.assertTrue(any("cannot statically budget" in e and primitive in e for e in errors), errors)
 
     def test_an_implicit_component_is_placed_by_its_transform_not_its_attachment(self):
         """An implicit part must still declare a `primitive`, and the fixture's is `capsule`.
