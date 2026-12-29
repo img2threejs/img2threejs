@@ -18,7 +18,7 @@ runtime selection and browser mesh exports for geometry checks.
 
 The current core version is `2.6.1`. The [skill](SKILL.md), [README](README.md) badge and
 new routing records use this version. The latest GitHub release is `v2.6.1`.
-The npm installer is versioned separately at `0.2.0`.
+The npm installer is versioned separately.
 
 To use source newer than that release, [pin a full commit SHA](docs/INSTALL.md#install-a-pinned-release)
 from the revision you want to use.
@@ -282,7 +282,8 @@ Three.js weapon and does not change reconstruction or generator defaults.
 *Current core version · 2.6.1*
 
 This patch adds to the opt-in [weapon VFX library](docs/weapon-vfx.md), which now has 13 effects and
-seven presets. Modules and presets made for 2.6.0 keep working.
+seven presets. Modules and presets made for 2.6.0 keep working, unless they already use the newly reserved
+fields `optional` or `budgeted`.
 
 - **Wind** — The [wind module](docs/vfx/wind.md) has three looks: a flying wind blade, a tornado and a
   sweeping gust. They carry petals or leaves, dust and stones.

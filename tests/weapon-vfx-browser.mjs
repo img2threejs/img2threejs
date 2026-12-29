@@ -351,3 +351,136 @@ test('preparation cut short by Play, a seek or a quality change goes on at rest 
   assert.equal(await linksLater(), 0, 'the tier it dropped to is ready too');
   assert.deepEqual(errors, []);
 });
+
+test('a run paused around a hit-stop goes on from the same moment, whether the effects were ready or not', { timeout: 240_000 }, async t => {
+  const browser = await openBrowser();
+  t.after(() => browser.close());
+  const { page, errors } = await browser.page(entry, { viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
+  await page.evaluate(() => {
+    const d = window.weaponUltimate, [play, pause] = document.querySelectorAll('.ultimate-buttons button');
+    d.renderer.setPixelRatio(.4);
+    let voices = 0, clock = 0;
+    const start = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (...args) { voices++; return start.apply(this, args); };
+    // Play, exactly 80 ms, Pause.
+    window.part = () => {
+      clock = Math.max(performance.now(), clock) + 5;
+      performance.now = () => clock;
+      try {
+        voices = 0;
+        play.click();
+        clock += 80;
+        pause.click();
+      } finally { delete performance.now; }
+      return { ...window.now(), voices };
+    };
+    window.now = () => ({ state: d.stats().state, position: d.stats().position });
+  });
+  await page.getByRole('button', { name: 'Enable sound' }).click();
+  await page.getByRole('button', { name: 'Sound enabled' }).waitFor({ timeout: 60_000 });
+  const isReady = () => page.waitForFunction(() => window.weaponUltimate.ready, null, { timeout: 100_000 });
+  for (const [preset, hit, hold, inside] of [['soul-reaper', 1.76, .12, 1.76], ['thunder-judgment', 1.5, .07, 1.46]]) {
+    const expected = (from, played) => {
+      const host = from + (from > hit ? hold : 0) + played;
+      return host < hit ? host : Math.max(hit, host - hold);
+    };
+    for (const [where, from] of [['before the hit', hit - .12], ['inside the hold', inside], ['just after it', hit + .01]]) {
+      const runs = {};
+      for (const kind of ['prepared', 'interrupted']) {
+        await page.evaluate(preset => window.weaponUltimate.setPreset(preset), preset);
+        if (kind === 'prepared') await isReady();
+        const first = await page.evaluate(async from => {
+          await new Promise(done => setTimeout(done, 20)); // the sound of a new skill is unlocked in between
+          const { ready } = window.weaponUltimate;
+          window.weaponUltimate.seek(from);
+          return { ready, ...window.part() };
+        }, from);
+        assert.equal(first.ready, kind === 'prepared', `${preset} ${where}: ${kind}`);
+        await isReady();
+        const paused = await page.evaluate(() => window.now()), second = await page.evaluate(() => window.part());
+        assert.deepEqual(paused, { state: first.state, position: first.position }, `${preset} ${where}: ${kind}, still paused`);
+        for (const [{ state, position }, played] of [[first, .08], [second, .16]]) {
+          assert.equal(state, 'paused');
+          assert.ok(Math.abs(position - expected(from, played)) < 1e-6,
+            `${preset} paused ${where}, ${kind}: ${position} s after ${played} s, not ${expected(from, played)}`);
+        }
+        runs[kind] = [first.voices, second.voices];
+      }
+      assert.deepEqual(runs.interrupted, runs.prepared, `${preset} ${where}: the same sounds start`);
+    }
+  }
+  assert.deepEqual(errors, []);
+});
+
+test('a lost WebGL context ends readiness, and its return starts one preparation from the first cue', { timeout: 240_000 }, async t => {
+  const browser = await openBrowser();
+  t.after(() => browser.close());
+  const { page, errors } = await browser.page(entry, { viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
+  const cues = await page.evaluate(async () => {
+    const { PRESETS } = await import('/runtime/vfx/presets.mjs');
+    const d = window.weaponUltimate, gl = d.renderer.getContext(), render = d.renderer.render.bind(d.renderer), link = gl.linkProgram.bind(gl);
+    d.renderer.setPixelRatio(.4);
+    window.hidden = window.links = 0; // background draws, one pixel each, and programs built
+    d.renderer.render = (scene, camera) => { render(scene, camera); if (d.renderer.getScissorTest()) window.hidden++; };
+    gl.linkProgram = program => { window.links++; link(program); };
+    const extension = gl.getExtension('WEBGL_lose_context');
+    const change = (event, command) => new Promise(done => {
+      d.renderer.domElement.addEventListener(event, () => { window.hidden = 0; setTimeout(done); }, { once: true }); // the browser takes no command inside its own event
+      extension[command]();
+    });
+    window.lose = () => change('webglcontextlost', 'loseContext');
+    window.restore = () => change('webglcontextrestored', 'restoreContext');
+    window.now = () => { const { state, position } = d.stats(); return { ready: d.ready, state, position, hidden: window.hidden }; };
+    d.setPreset('gale-dance');
+    d.seek(.38);
+    return PRESETS['gale-dance'].cues.length;
+  });
+  const line = page.locator('.ultimate-ready');
+  const drawn = count => page.waitForFunction(count => window.hidden >= count, count, { timeout: 60_000 });
+  const lost = async () => {
+    await page.evaluate(() => window.lose());
+    await page.waitForTimeout(600); // longer than any pause between two steps
+    assert.deepEqual(await page.evaluate(() => window.now()), { ready: false, state: 'paused', position: .38, hidden: 0 });
+    assert.match(await line.textContent(), /^The browser stopped the graphics/);
+  };
+  const restored = async () => {
+    const { ready, state, position } = await page.evaluate(() => window.restore().then(() => window.now()));
+    assert.deepEqual([ready, state, position], [false, 'paused', .38]);
+    assert.match(await line.textContent(), /^Preparing effects/);
+  };
+  const complete = async () => {
+    await page.waitForFunction(() => window.weaponUltimate.ready, null, { timeout: 100_000 });
+    assert.equal(await line.textContent(), 'Effects ready');
+    await page.waitForTimeout(600); // a second run would still draw
+    const { hidden, ...rest } = await page.evaluate(() => window.now());
+    assert.deepEqual(rest, { ready: true, state: 'paused', position: .38 });
+    assert.equal(hidden, cues, 'every cue is drawn once after the return');
+  };
+  // Lost in the middle of a run, and again in the middle of the next one.
+  await drawn(3);
+  await lost();
+  await restored();
+  await drawn(2);
+  await lost();
+  await restored();
+  await complete();
+  assert.equal(await page.evaluate(() => {
+    window.links = 0;
+    for (const time of [.38, 1.26, 2.05, 3.1, 3.35]) window.weaponUltimate.seek(time);
+    window.weaponUltimate.seek(.38);
+    return window.links;
+  }), 0, 'ready means that nothing is left to build');
+  // Lost while ready, with a command before it returns.
+  await lost();
+  await page.evaluate(() => { window.weaponUltimate.setPreset('gale-dance'); window.weaponUltimate.seek(.38); });
+  assert.match(await line.textContent(), /^The browser stopped the graphics/);
+  await restored();
+  await complete();
+  // Lost and back within one step of the running preparation: the old run must not go on beside the new one.
+  await page.evaluate(() => window.weaponUltimate.setPreset('gale-dance'));
+  await page.evaluate(() => { window.weaponUltimate.seek(.38); window.hidden = 0; });
+  await drawn(2);
+  await page.evaluate(() => window.lose().then(() => window.restore()));
+  await complete();
+  assert.deepEqual(errors, []);
+});

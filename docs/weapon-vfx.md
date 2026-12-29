@@ -29,15 +29,18 @@ and zoom while keeping the authored weapon motion. The hammer, fan, arena and bi
 The line under the title says when a preset is ready. After a preset is chosen, the demo builds its
 shaders in the background, whenever the player is at rest: stopped, paused or at the end. **Play** and the
 seek bar work before that, but the first run may then stutter. While an early run plays, the line says that
-the effects are not ready yet; the preparation continues when the action stops, without changing the
-picture. In adaptive quality on a wide view it also prepares the mobile tier, so an automatic drop builds no
-shaders during play. The drop still creates that tier's meshes, which can cost one long frame.
+the effects are not ready yet; the preparation continues when the action stops. It draws with a second set
+of effects, so it changes neither the picture nor the moment at which a paused action goes on. If the browser
+drops the WebGL context, the effects are no longer ready; when it comes back, the preparation starts again
+from the first cue. In adaptive quality on a wide view it also prepares the mobile tier, so an automatic
+drop builds no shaders during play. The drop still creates that tier's meshes, which can cost one long frame.
 `weaponUltimate.ready` gives the same answer to a script. This preparation belongs to the demo: in your own
 page, compile and draw the skill once before the first play.
 
 Known limit: some older transparent effects (lightning, weapon trails, energy, fire and destruction) keep
-the drawing order they got on their first frame. After a different first frame, preparation included, their
-layers can blend slightly differently at the same moment of the action. Wind does not do this.
+the drawing order they got on their first frame. After a different first frame, their layers can blend
+slightly differently at the same moment of the action. The demo's preparation does not count as a first
+frame. Wind does not have this limit.
 
 ## Connect your weapon
 

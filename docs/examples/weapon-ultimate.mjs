@@ -20,6 +20,7 @@ const ease = (a,b,t) => smooth(clamp((t-a)/(b-a),0,1));
 const mix = (a, b, x) => a + (b - a) * x;
 const PREPARING = 'Preparing effects. You can play now, but it may stutter.';
 const WAITING = 'Effects not ready yet. Preparation continues when the action stops.';
+const LOST = 'The browser stopped the graphics. The effects are prepared again when they return.';
 const REST = [.24, 2.83, .04, .62, -.27, .06];
 const HOME_DISTANCE = 9.3;
 const BIRD_ENVELOPE = [[-3.05,1.75,-.6], [3.05,1.75,-.6], [-3.3,.2,-.6], [3.3,.2,-.6], [0,-1.95,-.6]];
@@ -623,7 +624,7 @@ export function mountWeaponUltimate(T, host, { autoFrame = true, initialQuality 
   stage.prepend(renderer.domElement);
   host.append(deck);
 
-  const scene = new T.Scene(), effects = new T.Group(), lowEffects = new T.Group(), shown = new T.Group(), world = new T.Group();
+  const scene = new T.Scene(), effects = new T.Group(), shown = new T.Group(), world = new T.Group();
   const camera = new T.PerspectiveCamera(37, 1, .08, 86);
   scene.background = new T.Color(0x080d18);
   scene.fog = new T.FogExp2(0x101a2a, .034);
@@ -654,7 +655,7 @@ export function mountWeaponUltimate(T, host, { autoFrame = true, initialQuality 
   scene.add(...sampler.mounts);
   const corner = new T.Vector3(), inner = new T.Vector3(), coldRune = rune.emissive.clone(), hotRune = new T.Color(0xff5006), hotPlate = new T.Color(0xff8a1c);
   const az0 = .32, el0 = .24;
-  let azimuth = az0, elevation = el0, distance = HOME_DISTANCE, preset = '', skill, spare, ready = false, audioContext, muted = false, raf, fan;
+  let azimuth = az0, elevation = el0, distance = HOME_DISTANCE, preset = '', skill, standIn, standIns = [], warming = 0, ready = false, audioContext, muted = false, raf, fan;
   let disposed = false, needsDraw = true, audioReady = false, width = 0, height = 0, last = 0, drag;
   const now = () => performance.now() * .001;
   function pose(t) {
@@ -789,61 +790,54 @@ export function mountWeaponUltimate(T, host, { autoFrame = true, initialQuality 
   // Once the player has been at rest for a moment, builds the shaders of its preset in the background and
   // draws each cue into one pixel, a cue per task. Any command goes ahead; the work then waits for the next
   // rest, and every task puts the resting frame back before the browser can show anything else.
-  // Adaptive quality can drop a tier during play, so a spare skill holds the shaders of that tier too.
-  async function warm(fresh, build) {
-    ready = false;
+  // Stand-ins do the drawing: the skill on screen is never stopped, moved or drawn at another time. Adaptive
+  // quality can drop a tier during play, so that tier gets a stand-in too. They stay, to hold the shaders.
+  async function warm() {
+    const run = ++warming; // a later run, or a lost context, ends this one at its next step
     const say = text => { if (readiness.textContent !== text) readiness.textContent = text; };
-    say(PREPARING);
+    const lost = () => renderer.getContext().isContextLost();
+    ready = false;
+    for (const old of standIns.splice(0)) old.dispose();
+    say(lost() ? LOST : PREPARING);
     const rest = async (ms = 0) => {
       for (;; ms = 250) {
         await new Promise(done => setTimeout(done, ms));
-        if (disposed || skill !== fresh) return false;
-        const playing = fresh.stats().state === 'playing';
+        if (disposed || run !== warming || lost()) return false;
+        const playing = skill.stats().state === 'playing';
         say(playing ? WAITING : PREPARING);
         if (!playing && now() - transportTime > .2) return true;
       }
     };
-    // The hidden work borrows the weapon, the camera and the spirit, so the skill on screen lets go of them first.
-    const hidden = work => {
-      const { state, position } = fresh.stats();
-      fresh.stop();
-      try { work(); } finally {
-        if (state !== 'stopped') fresh.seek(position, transportTime);
-        present();
+    const staged = (group, work) => {
+      shown.clear(); shown.add(group);
+      try { work(); } finally { shown.clear(); shown.add(effects); }
+    };
+    if (!await rest()) return;
+    for (const tier of new Set([skill.stats().quality, ...(quality.value === 'adaptive' ? ['mobile'] : [])])) {
+      const group = new T.Group(), actor = standIn(group, tier);
+      standIns.push(actor);
+      group.traverse(part => { part.frustumCulled = false; }); // the resting camera may look elsewhere
+      staged(group, () => renderer.compile(scene, camera));
+      do { if (!await rest(16)) return; } while (!renderer.info.programs.every(program => program.isReady()));
+      for (const { at, vfx } of PRESETS[preset].cues) {
+        const longest = Math.max(...Object.values(vfx).map(({ duration = 0 }) => duration));
+        actor.seek(Math.min(at + .3*longest, actor.duration), transportTime);
+        staged(group, () => {
+          renderer.setScissorTest(true); renderer.setScissor(0, 0, 1, 1);
+          renderer.render(scene, camera);
+          renderer.setScissorTest(false);
+        });
+        actor.stop();
+        renderer.render(scene, camera);
+        if (!await rest()) return;
       }
-    };
-    const staged = (group, work) => { shown.clear(); shown.add(group); work(); shown.clear(); shown.add(effects); };
-    const tier = async (actor, group) => {
-      let quality;
-      do { // a drop during play replaces the effects, so their tier starts again
-        quality = actor.stats().quality;
-        staged(group, () => renderer.compile(scene, camera));
-        do { if (!await rest(16)) return false; } while (!renderer.info.programs.every(program => program.isReady()));
-        for (const { at, vfx } of PRESETS[preset].cues) {
-          const longest = Math.max(...Object.values(vfx).map(({ duration = 0 }) => duration));
-          hidden(() => {
-            actor.seek(Math.min(at + .3*longest, actor.duration), transportTime);
-            renderer.setScissorTest(true); renderer.setScissor(0, 0, 1, 1);
-            staged(group, () => renderer.render(scene, camera));
-            renderer.setScissorTest(false);
-            actor.stop();
-          });
-          if (!await rest()) return false;
-        }
-      } while (actor.stats().quality !== quality);
-      return true;
-    };
-    if (!await rest() || !await tier(fresh, effects)) return;
-    if (quality.value === 'adaptive' && fresh.stats().quality !== 'mobile') {
-      hidden(() => { spare = build(lowEffects, 'mobile'); });
-      if (!await tier(spare, lowEffects)) return;
     }
     ready = true;
     say('Effects ready');
   }
   function configure(next, preserve = false) {
     const previous = preserve ? skill?.stats() : null;
-    skill?.dispose(); spare?.dispose(); spare = undefined;
+    skill?.dispose();
     preset = next;
     const gale = preset === 'gale-dance';
     if (gale) fan ??= buildFan(T, world);
@@ -853,9 +847,13 @@ export function mountWeaponUltimate(T, host, { autoFrame = true, initialQuality 
     const activeAnchors = gale ? { ground: windGround, 'gale-whirl': whirlGround, ...dustSockets, samplePose: pose,
       sampleWind: fan.launch, sampleBlade: fan.blade } : anchors;
     const spiritModel = preset === 'thunder-judgment' ? crown : preset === 'soul-reaper' ? souls : bird;
-    const build = (parent, quality, audio) => createWeaponSkill(T, { parent, weapon: gale ? fan.root : hammer, anchors: activeAnchors, camera, spiritModel,
-      preset, quality, qualityHint: width < 580 ? 'mobile' : 'desktop', reducedMotion: reduce.checked, audio, seed: 76 });
-    skill = build(effects, quality.value, audioContext && { context: audioContext, spatial: false });
+    const cast = { weapon: gale ? fan.root : hammer, preset, reducedMotion: reduce.checked, seed: 76 };
+    // A stand-in only reads the anchors: it gets no pose to set, no camera to kick, no sound, and a spirit of its own.
+    const spiritCopy = spiritModel.clone();
+    standIn = (parent, quality) => createWeaponSkill(T, { ...cast, parent: parent.add(spiritCopy), spiritModel: spiritCopy,
+      anchors: { ...activeAnchors, samplePose: undefined }, quality });
+    skill = createWeaponSkill(T, { ...cast, parent: effects, anchors: activeAnchors, camera, spiritModel, quality: quality.value,
+      qualityHint: width < 580 ? 'mobile' : 'desktop', audio: audioContext && { context: audioContext, spatial: false } });
     skill.setMuted(muted);
     if (audioReady) void skill.unlockSound(); // The borrowed context is already running.
     const p = Math.min(previous?.position ?? 0, skill.duration);
@@ -872,7 +870,7 @@ export function mountWeaponUltimate(T, host, { autoFrame = true, initialQuality 
     deck.querySelector('.ultimate-note').textContent = note;
     for (const button of presetButtons.children) button.setAttribute('aria-pressed', String(button.dataset.preset === preset));
     present();
-    void warm(skill, build);
+    void warm();
   }
   // A command alone leaves the camera kick off; advancing by no time puts it in the picture.
   function present() {
@@ -947,7 +945,9 @@ export function mountWeaponUltimate(T, host, { autoFrame = true, initialQuality 
   });
   listen(deck.querySelector('.ultimate-reset'), 'click', () => { azimuth = az0; elevation = el0; distance = HOME_DISTANCE; refresh(); });
   const canvas = renderer.domElement;
-  listen(canvas, 'webglcontextrestored', () => { needsDraw = true; });
+  // A lost context takes every shader with it. warm() waits for its return, then starts from the first cue.
+  listen(canvas, 'webglcontextlost', () => { void warm(); });
+  listen(canvas, 'webglcontextrestored', () => { renderer.render(scene, camera); void warm(); });
   listen(canvas, 'pointerdown', event => {
     if (!event.isPrimary || event.button !== 0) return;
     drag = [event.pointerId, event.clientX, event.clientY]; canvas.setPointerCapture(event.pointerId);
@@ -976,7 +976,8 @@ export function mountWeaponUltimate(T, host, { autoFrame = true, initialQuality 
     stats() { return skill.stats(); },
     dispose() {
       if (disposed) return;
-      disposed = true; cancelAnimationFrame(raf); abort.abort(); resized.disconnect(); skill.dispose(); spare?.dispose();
+      disposed = true; cancelAnimationFrame(raf); abort.abort(); resized.disconnect(); skill.dispose();
+      for (const actor of standIns) actor.dispose();
       if (audioContext) void audioContext.close();
       const geometries = new Set(), materials = new Set();
       scene.traverse(object => {

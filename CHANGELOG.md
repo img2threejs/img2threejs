@@ -230,13 +230,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - A custom effect module can ask for the particles and debris that are still free with `budgeted: true`. Such
-  a module fills and returns a borrowed stats object. Modules and presets made for 2.6.0 keep working.
+  a module fills and returns a borrowed stats object. Modules and presets made for 2.6.0 keep working,
+  unless they already use the newly reserved fields `optional` or `budgeted`.
 - Set the core version to `2.6.1` in the skill, README badge and new routing records.
 
 ### Known limits
 
 - Some older transparent effects (lightning, weapon trails, energy, fire and destruction) can blend slightly
-  differently after a different first frame. The demo's preparation counts as one. Wind does not do this.
+  differently after a different first frame. The demo's preparation does not count as one. Wind does not do this.
 - Pressing Play before the demo says "Effects ready" works, but the first run can stutter.
 - Not measured on a physical phone or in Safari. The budgets are resource limits, not frame rates.
 - The limit of 2.6.0 still holds: with three or more overlapping fires on one anchor in a custom preset, a
