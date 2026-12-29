@@ -341,7 +341,9 @@ def main(argv: list[str]) -> int:
         ),
     }
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    # Encode before opening: an id UTF-8 cannot hold must not leave an existing report truncated.
+    encoded = (json.dumps(payload, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    out_path.write_bytes(encoded)
     print(out_path)
     return 0
 

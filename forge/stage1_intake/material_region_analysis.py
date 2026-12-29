@@ -217,7 +217,9 @@ def main(argv: list[str]) -> int:
         )
         result["artifact"] = str(args.out.resolve())
         args.out.parent.mkdir(parents=True, exist_ok=True)
-        args.out.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        # Encode before opening: an id UTF-8 cannot hold must not leave an existing report truncated.
+        encoded = (json.dumps(result, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+        args.out.write_bytes(encoded)
         print(json.dumps({"status": result["status"], "regions": len(result["regions"]), "out": str(args.out.resolve())}, indent=2))
         return 0 if result["status"] == "proceed" else 2
     except Exception as exc:

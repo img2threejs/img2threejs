@@ -5,6 +5,8 @@ import ntpath
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr
+from io import StringIO
 from pathlib import Path
 from unittest import mock
 
@@ -13,6 +15,7 @@ sys.path.insert(0, str(FORGE / "stage1_intake"))
 sys.path.insert(0, str(FORGE))
 
 import build_detail_inventory  # noqa: E402
+import material_region_analysis  # noqa: E402
 from extract_pbr_evidence import extract, slugify, write_png_rgb  # noqa: E402
 from material_region_analysis import analyze_manifest  # noqa: E402
 
@@ -87,6 +90,20 @@ class ArtifactNameTest(unittest.TestCase):
                 self.region_names(by_region)
                 self.region_names(by_material)
         self.assertNotEqual(slugify("x" * 300), slugify("x" * 301))
+
+    def test_an_id_utf8_cannot_hold_leaves_an_existing_report_intact(self) -> None:
+        manifest, report = self.tmp / "regions.json", self.tmp / "analysis.json"
+        report.write_text("earlier report", encoding="utf-8")
+        manifest.write_text(json.dumps({"regions": [{
+            "regionId": "\ud800x", "componentId": "body", "sourceImage": "source.png",
+            "bbox": {"x": 0, "y": 0, "width": 32, "height": 32},
+        }]}), encoding="utf-8")
+        with mock.patch("material_region_analysis.extract", small_maps), redirect_stderr(StringIO()) as errors:
+            code = material_region_analysis.main([
+                "--manifest", str(manifest), "--out-dir", str(self.out), "--out", str(report)])
+        self.assertEqual(code, 1)
+        self.assertIn("surrogates not allowed", errors.getvalue())
+        self.assertEqual(report.read_text(encoding="utf-8"), "earlier report")
 
     def test_ids_that_clean_up_to_the_same_text_stay_separate(self) -> None:
         regions = self.analyze(*({"regionId": item} for item in ("a/b", "a b", "a-b", "a\\b")))
