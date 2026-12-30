@@ -4,17 +4,17 @@ The library adds authored actions to an existing Three.js weapon. It does not cr
 choose mounts or animate an unknown rig. No assets are fetched, no renderer is imported, and no
 sound plays without an explicit unlock. Individual factory imports such as
 `img2threejs/runtime/vfx/lightning.mjs` load only that effect and the shared core. The all-in-one
-`index.mjs` exports the twelve factories, `META` by module ID, `CATALOGUE`, `QUALITY`, `PRESETS`,
+`index.mjs` exports thirteen factories, `META` by module ID, `CATALOGUE`, `QUALITY`, `PRESETS`,
 `WEAPON_VFX_MODULES` and `createWeaponSkill`.
 
-The minimum supported Three.js is r160. All six presets were drawn on r160, r164, r165, r170,
-r186 and r188 with Chromium/WebGL 2. The demo uses the pinned 0.188.0 dev dependency.
+The minimum supported Three.js is r160. The six hammer presets were drawn on r160, r164, r165, r170,
+r186 and r188 with Chromium/WebGL 2, and Gale Dance on r160, r164, r170, r186 and r188. The demo uses the pinned 0.188.0 dev dependency.
 r158 and older lack a buffer method the library needs.
 From r188, hemisphere and ambient lights also reflect on standard and physical materials, so metal in
 your scene may look brighter; lower that light if needed. The effects' own shaders are unchanged.
 `logarithmicDepthBuffer: true` is not supported: the floor would hide every ground effect.
 
-## Try the warhammer
+## Try the warhammer or folding fan
 
 The demo page needs a source checkout; it cannot find Three.js from inside an installed npm
 package. From the checkout, run `npm install --ignore-scripts --no-package-lock` and
@@ -23,7 +23,24 @@ package. From the checkout, run `npm install --ignore-scripts --no-package-lock`
 Drag to orbit, choose a preset, and use Play, Pause, Replay or the seek bar. Audio is off until
 **Enable sound**; **Mute** is independent of playback. Adaptive quality starts lower on narrower
 views. **Reduced motion** uses the device preference by default and suppresses camera rotation
-and zoom while keeping the authored weapon motion. The hammer, arena and bird are procedural.
+and zoom while keeping the authored weapon motion. The hammer, fan, arena and bird are procedural.
+`Gale Dance` is the only preset that switches the demo to the nine-rib fan.
+
+The line under the title says when a preset is ready. After a preset is chosen, the demo builds its
+shaders in the background, whenever the player is at rest: stopped, paused or at the end. **Play** and the
+seek bar work before that, but the first run may then stutter. While an early run plays, the line says that
+the effects are not ready yet; the preparation continues when the action stops. It draws with a second set
+of effects, so it changes neither the picture nor the moment at which a paused action goes on. If the browser
+drops the WebGL context, the effects are no longer ready; when it comes back, the preparation starts again
+from the first cue. In adaptive quality on a wide view it also prepares the mobile tier, so an automatic
+drop builds no shaders during play. The drop still creates that tier's meshes, which can cost one long frame.
+`weaponUltimate.ready` gives the same answer to a script. This preparation belongs to the demo: in your own
+page, compile and draw the skill once before the first play.
+
+Known limit: some older transparent effects (lightning, weapon trails, energy, fire and destruction) keep
+the drawing order they got on their first frame. After a different first frame, their layers can blend
+slightly differently at the same moment of the action. The demo's preparation does not count as a first
+frame. Wind does not have this limit.
 
 ## Connect your weapon
 
@@ -39,6 +56,7 @@ const skill = createWeaponSkill(THREE, {
     spirit: apparitionSource,     // optional, defaults to weapon
     samplePose: poseAt,            // apply the authored pose at actionSeconds
     sampleBlade: sampleSocketsAt, // (actionSeconds, baseOut, tipOut) writes world endpoints
+    sampleWind: launchSocketAt,   // optional: (cueSeconds, anchor, out) writes a world launch point
   },
   spiritModel: hiddenBird,         // optional borrowed mesh/group
   camera,
@@ -93,7 +111,11 @@ audio-latency guarantee. The built-in sound module synthesizes original effects 
 authored `duration`, `preset`, `gain` and `pitch`.
 
 The trail needs a deterministic `sampleBlade` whenever it is enabled: sample both real endpoints at
-the requested time without moving the current render pose. `samplePose` runs before FX and on clear.
+the requested time without moving the current render pose. For wind blades launched from a moving
+weapon, `sampleWind` evaluates the specified socket at the cue's release time, not the current time.
+The ordinary weapon mount can use the tip from `sampleBlade` instead. With neither, the skill calls
+`samplePose` for the release time and then puts the current pose back. Use a world-static launch
+anchor if none of the three is available. `samplePose` runs before FX and on clear.
 `anchors[cueId]` can override a cue's default mount. Without a camera, audio context, or spirit
 model, the corresponding optional adapter is omitted. The camera kick is added to your pose for the
 frame being drawn. Call `restoreCamera()` after rendering: controls that read the kicked camera
@@ -144,6 +166,7 @@ from the next gesture.
 | `frost-shatter` | Translucent, cracked ice crystals with rimed feet grow around the weapon, then a brittle break, fast shards and lingering ground mist. |
 | `void-collapse` | A round black hole with a photon ring, tilted disc and bent background draws dust and stone in along smooth spirals, sinks into the strike point and collapses into the hammer's impact, with a residual afterimage. |
 | `solar-eruption` | Small flare, first ejection, then a wide ground-level eruption and warm cinders. |
+| `gale-dance` | Three scored [wind](vfx/wind.md) cuts, a rising funnel, then a quiet wind-up and an arena-wide dust front. Uses the ordinary weapon and ground anchors; pass `sampleBlade` to trace the fan through its sweeps. |
 
 ## Shared budgets
 
@@ -167,13 +190,22 @@ two slow samples, and frames in between slowly do the same. It stays in the curr
    own code and pass the object itself: `preset: { duration, cues }`.
    Place charge, commitment, contact, consequence and recovery at separate action times. Attach
    bounded `hitStop` to contact only where a hold serves the action. Give each cue a stable `id` and
-   named `anchor`; `ground` must be world-static. Keep the loudest cue distinct.
+   named `anchor`; `ground` must be world-static. Keep the loudest cue distinct. List a
+   `weapon-trail` in the cue's `optional: ['weapon-trail']` if the action also works without it:
+   it is then left out when the host has no `sampleBlade`. Its values and overrides are still checked.
+   `optional` is a reserved field: it has to be a list of effects in the same cue, and today it only
+   has a meaning for `weapon-trail`. Keep your own notes on a cue under another name.
 2. Fill `vfx` with module IDs and only parameters in their `META.params`. `effects[moduleId]`
    overrides a layer, and `effects[cueId][moduleId]` overrides one cue; either can be `false`.
    `effects[cueId]: false` silences a whole cue and keeps its hit-stop, so the timing stays.
    Explicit inputs are validated first; strength, opacity, density, gain, mist, haze, camera
    kick/shake and square-root radius then scale within META bounds. Long cues extend the action.
    A custom registry can attach `META` to each factory or supply `modules.META[id]`.
+   A module is called as `draw(cues, seconds)` and `stats()`. If its instance has `budgeted: true`, it
+   is called as `draw(cues, seconds, remaining)`, with the `particles` and `debris` the layers before it
+   left over, and as `stats(out)`, with an object to fill and return. Only the value `true` asks for
+   this. Both objects are borrowed and reused: read `remaining` at once, fill `out` and return that same
+   object, and do not keep or freeze either.
 3. For a new weapon, follow the offline [director](vfx-director.md) from the checkout:
    export the real catalogue, bind the planned sockets, record the exact beat times on desktop
    and at 390 px, and verify seek/replay and shared budgets. Look at the saved frames and review

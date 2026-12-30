@@ -19,7 +19,7 @@ playButton.onclick = async () => {
 
 | Cue field | Default | Audible change |
 | --- | --- | --- |
-| `preset` | `heavy-impact` | Selects one of `electric-charge`, `air-rip`, `metal-impact`, `stone-break`, `sub-bass`, `thunder`, `debris`, `slash`, `roar-swell`, `heavy-impact`. |
+| `preset` | `heavy-impact` | Selects one of `electric-charge`, `air-rip`, `metal-impact`, `stone-break`, `sub-bass`, `thunder`, `debris`, `slash`, `roar-swell`, `heavy-impact`, `wind-whirl`. |
 | `gain` | 0.86 | Linear cue gain (0 suppresses; caps at 2 before the limiter). |
 | `pitch` | 1 | Playback rate (0.25–4) before a small seeded variation; also changes duration. |
 | `position` | omitted | Scene/listener coordinates `{ x, y, z }`; equal-power panning and distance attenuation. Omit it or set adapter option `spatial: false` for non-spatial playback. |
