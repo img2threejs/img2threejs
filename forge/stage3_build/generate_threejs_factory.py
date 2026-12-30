@@ -4056,6 +4056,22 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
     return "\n".join(lines)
 
 
+def keep_replaced(output: Path, rendered: str) -> Path | None:
+    """Copy the factory `--force` is about to replace. Edits made in it since may exist nowhere else."""
+    if not output.is_file():
+        return None
+    existing = output.read_bytes()
+    if not existing.strip() or existing.replace(b"\r\n", b"\n") == rendered.encode("utf-8"):
+        return None
+    number = 1
+    while (kept := output.with_name(f"{output.name}.{number}.bak")).exists():
+        if kept.read_bytes() == existing:
+            return kept
+        number += 1
+    kept.write_bytes(existing)
+    return kept
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("spec", type=Path)
@@ -4064,7 +4080,11 @@ def main(argv: list[str]) -> int:
         "--pass-id",
         help="Build pass to generate. Defaults to the current unlocked sculptPipeline pass.",
     )
-    parser.add_argument("--force", action="store_true")
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Replace an existing --out. If its content differs, the old file stays beside it as <out>.<n>.bak.",
+    )
     parser.add_argument(
         "--allow-nonstrict",
         action="store_true",
@@ -4112,7 +4132,10 @@ def main(argv: list[str]) -> int:
             f"implementation yet in geometry_for() — refine-spec to a supported primitive "
             f"or implement it before generating this component"
         )
+    kept = keep_replaced(output, rendered)
     output.write_text(rendered, encoding="utf-8")
+    if kept:
+        print(f"kept the replaced file as {kept}; any hand edits in it are not in the new file", file=sys.stderr)
     print(output)
     return 0
 

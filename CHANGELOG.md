@@ -54,6 +54,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   generic authoring behavior above is from #210; the detail guide's missing-augmentation workaround
   applies only to release 2.0.1.
 
+### Fixed
+
+- `generate_threejs_factory.py --force` no longer destroys a factory that was edited by hand. When the
+  file it replaces differs from the new one, the old file stays beside it as `<out>.<n>.bak` and
+  stderr names it (#165). Emitted code, stdout and exit codes are unchanged.
+
 ### Earlier changes
 
 - Make named host-model likeness review and candidate comparison available without installing or
