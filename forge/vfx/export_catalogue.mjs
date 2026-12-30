@@ -4,7 +4,7 @@ import { basename, dirname, join, relative, isAbsolute, resolve, sep } from 'nod
 import { pathToFileURL } from 'node:url';
 
 const IDS = ['lightning', 'fire', 'smoke', 'weapon-trail', 'shockwave', 'destruction',
-  'energy', 'particles', 'atmosphere', 'spirit', 'camera-fx', 'sound'];
+  'energy', 'particles', 'atmosphere', 'spirit', 'camera-fx', 'sound', 'wind'];
 
 // Resolve links in the part of the path that exists; the file or its folders may not exist yet.
 async function realOutput(path) {

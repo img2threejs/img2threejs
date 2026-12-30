@@ -30,9 +30,11 @@ function picture(parent) {
   return visible;
 }
 
-test('exports twelve real factories and the same metadata read by the director', async () => {
-  const { META, WEAPON_VFX_MODULES, CATALOGUE, QUALITY } = await load();
-  assert.equal(Object.keys(WEAPON_VFX_MODULES).length, 12);
+test('exports thirteen real factories and the same metadata read by the director', async () => {
+  const { META, WEAPON_VFX_MODULES, CATALOGUE, QUALITY, createWind } = await load();
+  assert.equal(Object.keys(WEAPON_VFX_MODULES).length, 13);
+  assert.equal(typeof createWind, 'function');
+  assert.equal(WEAPON_VFX_MODULES.wind, createWind);
   for (const [id, create] of Object.entries(WEAPON_VFX_MODULES)) {
     const actual = await import(`../runtime/vfx/${id}.mjs`);
     assert.equal(typeof create, 'function');
