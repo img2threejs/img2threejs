@@ -76,6 +76,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `geometryDescriptor.subdivide` on such a part is now a validation error, as it already was on an
   unattached curve; before, it subdivided the cylinder. Remove `subdivide` there. Parts without an
   authored path are unchanged.
+- `sculptPipeline.completedPasses` can no longer pass for review evidence (#119). It is a cache of
+  `reviewHistory`: when it lists a pass the ledger does not credit, `--strict-quality` now fails and
+  the generator refuses to write; plain validation still passes with a warning. The `STATUS` line of
+  the pipeline scripts is computed from the ledger instead of repeating the stored values.
+  `orchestrate_passes.py sync` removes false claims even when it exits 1 for a ledger disagreement.
 
 ### Earlier changes
 
