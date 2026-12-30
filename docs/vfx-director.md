@@ -83,12 +83,12 @@ exporter stops with `missing runtime module core.mjs`:
 node forge/vfx/export_catalogue.mjs runtime/vfx --out vfx-catalogue.json
 ```
 
-The exporter imports the twelve named `.mjs` modules, verifies each `META.id`, and writes
+The exporter imports thirteen named `.mjs` modules, verifies each `META.id`, and writes
 `{ "modules": [META, ...], "quality": QUALITY }` using `QUALITY` from `core.mjs`. The output must be
 outside the runtime folder, also when a folder link leads into it. An output that is itself a
 symbolic link, even a broken one, or a file with more than one hard link is refused. The modules
 are `lightning`, `fire`, `smoke`, `weapon-trail`, `shockwave`, `destruction`, `energy`, `particles`,
-`atmosphere`, `spirit`, `camera-fx` and `sound`.
+`atmosphere`, `spirit`, `camera-fx`, `sound` and `wind`.
 
 Select only effects that serve the actual weapon; do not use fixture parameters in production.
 
@@ -165,8 +165,10 @@ Create writes only a passing draft; it never makes aesthetic decisions. Both com
 estimates and `keyTimes` (the exact beat samples and `end`). At runtime, resolve `anchor` to its
 Object3D and map each row to `{at, anchor, vfx: {[module]: params}}`, or the audio adapter's
 `{at, anchor, sound}` event. Preserve equal-time author order and supply `sampleBlade` from the two
-named weapon sockets at the requested absolute time, not the last drawn pose. Author pose, camera
-and hit-stop on the same clock, and test random seek, replay, stop, reduced motion and sound unlock.
+named weapon sockets at the requested absolute time, not the last drawn pose. For a travelling
+[wind blade](vfx/wind.md), bind a static launch point or supply `sampleWind` from its socket at
+the cue time. Author pose, camera and hit-stop on the same clock, and test random seek, replay,
+stop, reduced motion and sound unlock.
 
 ## 3. Review frames, then review the action
 

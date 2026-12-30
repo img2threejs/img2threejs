@@ -298,7 +298,8 @@ test('OfflineAudioContext: peak, timing, layer substitution, deterministic pitch
     await page.evaluate(() => window.drawAudio([0.012]));
     await page.screenshot({ path: join(evidence, 'sound-mobile.png') });
   }
-  assert.equal(Object.keys(stats.all).length, 10);
+  assert.equal(Object.keys(stats.all).length, 11);
+  assert.ok(stats.all['wind-whirl'].tail > 0.0015);
   assert.ok(Object.values(stats.all).every(({ peak }) => peak >= 0.025 && peak < 0.95));
   const hit = stats.all['heavy-impact'];
   assert.ok(hit.onset < 0.009 && hit.peakAt < 0.045 && hit.tail > 0.0015);

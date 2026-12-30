@@ -11,7 +11,7 @@ For the highest quality, we recommend **native procedural Three.js**. Refine the
 For a quick textured GLB draft, you can use **Hyper3D** or **Tripo**. Both generators are optional.
 
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg?logo=apache&logoColor=white)](LICENSE)
-[![Version](https://img.shields.io/badge/version-2.6.0-green.svg?logo=semver&logoColor=white)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-2.6.1-green.svg?logo=semver&logoColor=white)](CHANGELOG.md)
 [![npm downloads](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fimg2threejs%2Fimg2threejs%2Fdownload-stats%2Fbadge-npm.json&logo=npm&logoColor=white)](https://www.npmjs.com/package/img2threejs)
 [![git clones](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fimg2threejs%2Fimg2threejs%2Fdownload-stats%2Fbadge-clones.json&logo=git&logoColor=white)](https://github.com/img2threejs/img2threejs/tree/download-stats)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg?logo=github&logoColor=white)](CONTRIBUTING.md)
@@ -80,7 +80,7 @@ Attach a weapon reference image to an agent with img2threejs installed and paste
 Create a detailed 3D warhammer from this reference. Give it a devastating thunder ultimate with branching lightning, a ground-shattering impact, flying debris, volumetric dust, and cinematic sound effects. Make it feel like a legendary AAA weapon. Keep it interactive and optimized for mobile.
 ```
 
-Use the [weapon VFX library and warhammer demo](docs/weapon-vfx.md) for the action, and the
+Use the [weapon VFX library and weapon demo](docs/weapon-vfx.md) for the action, and the
 [weapon VFX director](docs/vfx-director.md) to plan the beats and review the captures.
 
 ---
@@ -337,7 +337,7 @@ For the script-by-script reference and the full list of output artifacts, see [d
 
 ## Roadmap
 
-**Current version · v2.6.0 — Weapon VFX library**
+**Current version · v2.6.1 — Wind effects**
 
 Start with [one photo](#try-it-with-one-photo) and build [close-up details](grimoire/build/detail_construction.md)
 in native Three.js. The [lens and radio studies](grimoire/build/studies/README.md) show how to
@@ -345,10 +345,10 @@ change a dimension, rebuild the model and check the result from several angles. 
 [action runtime](docs/action-runtime.md) and the [weapon VFX library](docs/weapon-vfx.md) are for
 applications that choose to import them.
 
-**Latest GitHub release · [v2.6.0](https://github.com/img2threejs/img2threejs/releases/tag/v2.6.0)** · 2026-12-29
+**Latest GitHub release · [v2.6.1](https://github.com/img2threejs/img2threejs/releases/tag/v2.6.1)** · 2026-12-29
 
-- **Weapon VFX library** — Twelve effects and six ready-made ultimates share one clock, with seek, replay, generated sound and budgets for mobile, desktop and cinematic. It is [opt-in](docs/weapon-vfx.md).
-- **VFX director** — An [offline workflow](docs/vfx-director.md) helps your agent plan an attack beat by beat, check desktop and mobile captures and keep only reviewed revisions.
+- **Wind effects** — Wind blades, a tornado and a sweeping gust carry petals, leaves, dust and stones. The [library](docs/weapon-vfx.md) now has 13 effects and 7 ready-made ultimates.
+- **Gale Dance** — A new ultimate on a simple folding fan: three cuts, a tornado, then a gust across the arena. The demo now shows when its effects are ready.
 
 To use source newer than this release, [pin its full commit SHA](docs/INSTALL.md#install-a-pinned-release).
 The installer expects a three-part release tag. For the two-part `v2.4` tag, use the
@@ -373,6 +373,7 @@ The installer expects a three-part release tag. For the two-part `v2.4` tag, use
 - **v2.4** — textured GLB build path, host-model review with explicit permission, clearer routing and browser mesh exporters.
 - **v2.5.0 — Editable procedural details** — one-photo guide, shape helpers and editable lens and radio studies.
 - **v2.5.1 — Optional action runtime** — projected-size triangle budgets, one action clock for a ring and a sound, and a copyable weapon prompt.
+- **v2.6.0 — Weapon VFX library** — twelve effects, six ready-made ultimates, a procedural warhammer demo and an offline VFX director.
 
 **Future themes** — none has a confirmed date or number.
 - **Character split** — the in-repo static `character` domain joins `plugin-character`, so the base names no domain and the v2.0 plugin split closes.
