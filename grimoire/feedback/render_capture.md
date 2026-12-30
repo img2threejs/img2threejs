@@ -34,7 +34,8 @@ if (new URLSearchParams(location.search).get('stripped') === '1') {
 
 On a page that is already open, set `scene.overrideMaterial` the same way, render, take the screenshot, then set it
 back to `null`. With `scripts/capture_threejs_playwright.py`, give `render_bridge.py init` the `?stripped=1` address
-and another `--output-dir`. The scripts record the path only: open the image and check that no texture shows.
+and another `--out` and `--output-dir`; with the same ones the second run replaces the first. Hide shadow floors
+and use a plain background, because the override paints them too. The scripts record the path only: open the image and check that no texture shows.
 
 ---
 

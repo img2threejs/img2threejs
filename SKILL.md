@@ -323,7 +323,7 @@ Flags: `grimoire/scripts.md`. Never let a script *score* visuals — that is the
    `missingAzimuths` before believing a clean verdict: each names what went unchecked.
 8. **Run deterministic gates before AI vision.** MUST read
    `grimoire/review/gates_reference.md` and `grimoire/review/self_correction.md` completely.
-   Record a passing Tier 1 result:
+   Record passing Tier 1:
    `forge/stage4_review/diagnose_render.py --reference <img> --render <shot> --spec object-sculpt-spec.json --pass-id <pass> --in-place`
    (`blockout`: add `--map-stripped-render <stripped-shot>`); for non-planar forms also run
    `forge/stage4_review/diagnose_render_multi_angle.py` with the fixed view and at least two orbit
@@ -335,11 +335,10 @@ Flags: `grimoire/scripts.md`. Never let a script *score* visuals — that is the
     `forge/stage4_review/append_review.py object-sculpt-spec.json --pass-id <pass> --fidelity <0-1> --action <continue|refine-spec|refine-code|request-input|stop> --summary "..." --render-screenshot <shot> --comparison-image cmp.png --ai-vision-score <0-1> --layer-scores-json '{...}' --feature-reviews-json <f.json> --in-place`.
     `blockout`: add `--map-stripped-render <stripped-shot>`. Passes credit in order;
     `--force-out-of-order` only for deliberate re-review.
-    For a domain review gate, produce its versioned report with the plugin's review-step
-    command, attach it with
+    For a domain review gate, produce the versioned report the plugin's review step names, attach it with
     `--domain-review-json <report>.json --review-scene-json <the plugin's versioned scene fixture>`
     (paths: checklist). A failed family, painted-region, projection-coverage, critical-detail or
-    orbit gate blocks `continue` even when the global score passes.
+    orbit gate blocks `continue` despite a passing global score (see the plugin's docs).
 11. Sync pipeline state after manual review edits, record checklist evidence, then re-run the local
     state gate before another correction or pass:
     `forge/stage3_build/orchestrate_passes.py sync object-sculpt-spec.json --in-place`

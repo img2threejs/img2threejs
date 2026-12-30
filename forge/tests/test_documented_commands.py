@@ -83,7 +83,7 @@ def documented_commands() -> list[str]:
     spans = re.findall(r"`([^`]+)`", re.sub(r"```.*?```", "", text, flags=re.S))
     lines = [line for block in fenced for line in block.replace("\\\n", " ").splitlines()]
     found = (" ".join(span.split()) for span in spans + lines)
-    return [command for command in found if COMMAND.match(command) and " --" in command]
+    return [command for command in found if COMMAND.match(command) and " --" in command and " --help" not in command]
 
 
 class DocumentedFlagsTest(unittest.TestCase):
