@@ -22,6 +22,7 @@ import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+from artifact_names import safe_file_part  # noqa: E402
 from jpeg import UnsupportedJpeg, decode_jpeg, is_jpeg  # noqa: E402
 
 
@@ -268,7 +269,7 @@ def build_inventory(
             for x in range(x0, x0 + crop_w):
                 source_x = min(width - 1, x)
                 crop_pixels.append(composite_over_white(pixels[source_y * width + source_x]))
-        crop_path = out_dir / f"{zone['id']}.png"
+        crop_path = out_dir / f"{safe_file_part(zone['id'])}.png"
         write_png_rgb(crop_path, crop_w, crop_h, crop_pixels)
         details.append(make_detail_stub(zone, crop_path))
     return {
@@ -340,7 +341,9 @@ def main(argv: list[str]) -> int:
         ),
     }
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    # Encode before opening: an id UTF-8 cannot hold must not leave an existing report truncated.
+    encoded = (json.dumps(payload, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    out_path.write_bytes(encoded)
     print(out_path)
     return 0
 

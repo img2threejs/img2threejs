@@ -91,6 +91,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the generator refuses to write; plain validation still passes with a warning. The `STATUS` line of
   the pipeline scripts is computed from the ledger instead of repeating the stored values.
   `orchestrate_passes.py sync` removes false claims even when it exits 1 for a ledger disagreement.
+- Keep files named after an id inside the output directory (#103). A `build_detail_inventory.py`
+  `--components` name such as `../../x` or `/tmp/x` wrote its crop elsewhere on any system; a material
+  `regionId` with backslashes could do so on Windows only. Unsafe characters (path separators, `:`,
+  other characters Windows forbids, control characters) become `-`, and names over 240 bytes are cut
+  instead of failing; both get a short hash of the original id. JSON keeps the original id. Ordinary
+  names, including spaces and non-ASCII text, keep the same files. A zone name containing `/` now makes
+  one file instead of a subdirectory.
 
 ### Earlier changes
 

@@ -109,3 +109,7 @@ This directory defines that hand-off. The current wiring is implemented by
 material review/gate scripts. Specs without `materialPipeline` remain backward-compatible; a spec
 that opts into the contract is blocked until its regions, crops, controlled comparisons and
 geometry/UV/rig/LOD compatibility evidence pass.
+
+Crop and PBR paths are built from the region index and `regionId`; map files from `materialSpecId`.
+Characters that are unsafe in a file name are replaced and very long names are cut, each with a short
+hash added, so read the paths from `material-analysis.json` rather than rebuilding them from the id.
