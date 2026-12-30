@@ -150,10 +150,10 @@ class CharacterPoseApplication(unittest.TestCase):
         "pose": {
             "type": "contrapposto",
             "jointAngles": {
-                "neck": [0.0, 0.22, 0.05],
-                "rightShoulder": [-0.35, 0.0, 0.30],
-                "leftElbow": [-0.30, 0.0, -0.55],
-                "leftHip": [0.0, 0.0, -0.08],
+                "neck": [0.0, 12.0, 3.0],
+                "rightShoulder": [-20.0, 0.0, 15.0],
+                "leftElbow": [-15.0, 0.0, -30.0],
+                "leftHip": [0.0, 0.0, -5.0],
             },
         }
     }
@@ -173,10 +173,11 @@ class CharacterPoseApplication(unittest.TestCase):
         applied = apply_character_pose(tree, self.POSE)
         self.assertEqual(len(applied), 4)
         by_id = {c["id"]: c for c in tree}
-        self.assertEqual(by_id["neck"]["transform"]["rotation"], [0.0, 0.22, 0.05])
-        self.assertEqual(by_id["upper-arm-r"]["transform"]["rotation"], [-0.35, 0.0, 0.30])
-        self.assertEqual(by_id["forearm-l"]["transform"]["rotation"], [-0.30, 0.0, -0.55])
-        self.assertEqual(by_id["thigh-l"]["transform"]["rotation"], [0.0, 0.0, -0.08])
+        # Authored in degrees, stored in the radians a component rotation uses.
+        self.assertEqual(by_id["neck"]["transform"]["rotation"], [0.0, 0.20944, 0.05236])
+        self.assertEqual(by_id["upper-arm-r"]["transform"]["rotation"], [-0.349066, 0.0, 0.261799])
+        self.assertEqual(by_id["forearm-l"]["transform"]["rotation"], [-0.261799, 0.0, -0.523599])
+        self.assertEqual(by_id["thigh-l"]["transform"]["rotation"], [0.0, 0.0, -0.087266])
 
     def test_rig_is_derived_at_bind_pose_not_posed(self) -> None:
         """A skeleton is bind-pose data. Derive first, pose second."""

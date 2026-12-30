@@ -265,8 +265,8 @@ Flags: `grimoire/scripts.md`. Never let a script *score* visuals — that is the
    `forge/stage2_spec/new_sculpt_spec.py "Name" --image <img> --assessment assessment.json --augmentation spec-augmentation.json --domain <profile> --out object-sculpt-spec.json`.
    For release 2.0.1 only, if the generic command errors on a missing `--augmentation` file, [see this note](grimoire/build/detail_construction.md#if-the-generic-spec-authoring-command-stops).
    Replace starter `featureReviewTargets` with the subject's identity systems (≤5 critical, ≤3 important
-   per pass); for characters add `anatomy-proportion`, `face-landmark-placement`, `pose-silhouette`,
-   `outfit-and-palette`. Use [3D/PBR terms](grimoire/glossary/3d_vocabulary.md), not “nice/smooth/shiny”.
+   per pass); for characters, `--character` (no augmentation) adds them. Use
+   [3D/PBR terms](grimoire/glossary/3d_vocabulary.md), not “nice/smooth/shiny”.
    Classify each component's `topologyClass`/`topologyRationale` per `grimoire/intake/surface_topology.md`
    before picking a `primitive`; don't replace continuous organic forms with boxes.
 4. When material fidelity matters and a source image exists, analyze each material's **finish** then

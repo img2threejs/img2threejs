@@ -11,7 +11,7 @@ from typing import Any, Final
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from domains import DomainRegistryError, domain_profile  # noqa: E402
+from domains import DomainRegistryError, base_template_flag, domain_profile  # noqa: E402
 from routing_release import MESSAGES, ROUTED_LIFECYCLE_ENABLED, ROUTING_ONLY  # noqa: E402
 from textured_profile import (  # noqa: E402
     DEFAULT_MAX_GENERATIONS,
@@ -37,7 +37,6 @@ _GENERIC_SPEC_AUTHORING: Final = f"{_SPEC_AUTHORING_PREFIX} --out object-sculpt-
 _DOMAIN_SPEC_AUTHORING: Final = (
     f"{_SPEC_AUTHORING_PREFIX} --augmentation spec-augmentation.json --domain {{profile}} --out object-sculpt-spec.json"
 )
-_LEGACY_GENERIC_SPEC_AUTHORING: Final = _DOMAIN_SPEC_AUTHORING.replace("{profile}", "generic")
 
 
 SETUP_STEPS: Final = (
@@ -458,16 +457,27 @@ def _pending(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [entry for entry in entries if entry["status"] == "pending"]
 
 
-def _is_legacy_generic_spec_authoring(state: dict[str, Any], entry: dict[str, Any]) -> bool:
-    return (entry["id"] == "spec-authoring" and entry["scope"] == "setup"
-            and state.get("profile") == "generic" and "routeChild" not in state and "routeDecision" not in state
-            and entry.get("command") == _LEGACY_GENERIC_SPEC_AUTHORING)
+def _base_spec_authoring(state: dict[str, Any], entry: dict[str, Any]) -> str | None:
+    """The authoring command that replaces a stock domain row the base serves itself, else None.
+
+    Nothing publishes an augmentation for `generic` or for a domain whose template ships in the base, so
+    the stock row stops on a file that no step writes. A plugin's domain publishes its own.
+    """
+    profile = state.get("profile")
+    if (entry["id"] != "spec-authoring" or entry["scope"] != "setup"
+            or "routeChild" in state or "routeDecision" in state
+            or entry.get("command") != _DOMAIN_SPEC_AUTHORING.replace("{profile}", str(profile))):
+        return None
+    if profile == "generic":
+        return _GENERIC_SPEC_AUTHORING
+    flag = base_template_flag(str(profile))
+    return f"{_SPEC_AUTHORING_PREFIX} {flag} --out object-sculpt-spec.json" if flag else None
 
 
 def _format_command(state: dict[str, Any], entry: dict[str, Any]) -> str:
     artifacts = state.get("artifacts", {})
     # An interrupted run may already be at authoring with the legacy row. Report without writing.
-    command = _GENERIC_SPEC_AUTHORING if _is_legacy_generic_spec_authoring(state, entry) else str(entry["command"])
+    command = _base_spec_authoring(state, entry) or str(entry["command"])
     if entry["id"] == "build-current-pass":
         action = state.get("iterationAction")
         if action == "refine-code":
@@ -565,8 +575,9 @@ def mark_steps(
         # the entire ordered mark succeeds, not on reads or pending/reset updates.
         if step_ids:
             following = by_id.get(state["currentStep"])
-            if following is not None and _is_legacy_generic_spec_authoring(state, following):
-                following["command"] = _GENERIC_SPEC_AUTHORING
+            replacement = _base_spec_authoring(state, following) if following is not None else None
+            if replacement:
+                following["command"] = replacement
         return
     for step_id in step_ids:
         entry = by_id[step_id]

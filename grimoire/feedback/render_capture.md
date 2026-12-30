@@ -28,6 +28,8 @@ The script only aligns and packages evidence. It must not calculate the acceptan
 - Disable interactive controls before capture: `window.__interactive = false; controls.enabled = false`
 - Only enable controls when the user explicitly opts into interaction (e.g., `controls.addEventListener('start', () => { window.__interactive = true; })`)
 - In the render loop, only call `controls.update()` when `window.__interactive` is true
+- Turn them back on before you hand the page over: `controls.enabled = true`, then drag once to check. Disabled OrbitControls never fire `start`, so with the pattern below the model stays a still picture
+- Give the user a served URL (`http://localhost:...`). Browsers refuse the page's module scripts when it is opened from disk (`file://`)
 - Emulate the exact reference viewport (e.g., 1600×900×1) so the screenshot equals the canvas
 - A browser restart resets emulation — be aware of this when comparing across sessions
 
