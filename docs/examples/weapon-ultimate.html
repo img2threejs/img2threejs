@@ -2,7 +2,7 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Stormforged Warhammer — Weapon VFX</title>
+<title>Warhammer and Folding Fan — Weapon VFX</title>
 <link rel="icon" href="data:,">
 <style>
   :root { color-scheme: dark; background: #131c24; color: #eef1ec; font: 15px/1.4 system-ui, sans-serif; }
@@ -16,6 +16,7 @@
   .ultimate-stage h1 { margin: 2px 0 4px; max-width: 20ch; color: #fff8e9; line-height: 1.03; font-size: clamp(2rem, 4vw, 3.7rem); font-family: Georgia, serif; font-weight: 500; letter-spacing: -.034em; }
   .ultimate-stage p { margin: 0; color: #e3e7e9; text-shadow: 0 2px 8px #111c29; }
   .ultimate-stage header > p:first-child { color: #e9c8a2; }
+  .ultimate-stage .ultimate-ready { margin-top: 6px; font-size: .87rem; color: #c3ccd1; }
   .ultimate-reset { position: absolute; right: 14px; bottom: 14px; }
   .ultimate-controls { display: flex; flex-direction: column; gap: 8px; padding: 12px 18px 16px; background: #202a30; }
   .ultimate-presets { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
@@ -24,6 +25,7 @@
   .ultimate button:focus-visible, .ultimate input:focus-visible, .ultimate select:focus-visible { outline: 2px solid #ffe2b6; outline-offset: 2px; }
   .ultimate button:disabled { opacity: .6; cursor: default; }
   .ultimate button[aria-pressed=true], .ultimate .ultimate-play:not(:disabled) { background: #dec09b; color: #1f282a; border-color: #dec09b; }
+  .ultimate button[data-preset="gale-dance"][aria-pressed=true] { background: #dec09b; color: #1f282a; border-color: #dec09b; }
   .ultimate-transport, .ultimate-options, .ultimate-buttons { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
   .ultimate-seek { display: flex; flex: 1 1 230px; align-items: center; gap: 8px; min-width: 0; }
   .ultimate-seek input { flex: 1 1 80px; min-width: 40px; accent-color: #dec09b; margin: 0; }
@@ -49,7 +51,7 @@
     window.weaponUltimate = mountWeaponUltimate(THREE, host);
     addEventListener('pagehide', event => { if (!event.persisted) window.weaponUltimate.dispose(); });
   } catch (error) {
-    host.textContent = 'The warhammer view requires WebGL 2. Enable hardware acceleration or try another browser.';
+    host.textContent = 'The weapon view requires WebGL 2. Enable hardware acceleration or try another browser.';
     console.error(error);
   }
 </script>
