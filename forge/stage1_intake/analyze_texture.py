@@ -9,7 +9,11 @@ per-object hand-crafting of albedo/roughness maps with a repeatable analysis→r
 finishClass ∈ { gem-metal, gemstone, painted-metal, worn-composite, brushed-steel, plastic }
 Recipe scalars grounded in grimoire/build/threejs_texture_reference.md (notebooklm/three.js docs).
 
-CLI:  analyze_texture.py <crop.png> [--json]
+Every one of those is a metal, a coating, a polymer or a crystal. Cloth, leather, wood and the like
+have no class here, and the nearest match is not an answer: matte wool read as painted metal lost its
+roughness of 0.92 to 0.5. A material known to be one of those is refused and its spec left untouched.
+
+CLI:  analyze_texture.py <crop.png> [--json] [--family FAMILY]
 API:  analyze(path) -> dict
 """
 from __future__ import annotations
@@ -17,6 +21,7 @@ from __future__ import annotations
 import argparse
 import colorsys
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -37,6 +42,26 @@ RECIPES: dict[str, dict[str, Any]] = {
     "brushed-steel":  {"metalness": 1.0,  "roughness": 0.35, "clearcoat": 0.0,  "clearcoatRoughness": 0.0,  "transmission": 0.0, "ior": 1.5,  "envMapIntensity": 1.0, "anisotropy": 1.0, "procedural": "brushed"},
     "plastic":        {"metalness": 0.05, "roughness": 0.6,  "clearcoat": 0.2,  "clearcoatRoughness": 0.3,  "transmission": 0.0, "ior": 1.5,  "envMapIntensity": 0.7, "anisotropy": 0.0, "procedural": "flat-clearcoat"},
 }
+
+# Recipe scalars that a spec material holds as a layer, {'base': v, 'variation': ...}.
+LAYER_SCALARS = ("metalness", "roughness", "clearcoat", "clearcoatRoughness", "transmission")
+
+# Material families of docs/materials/material-reference.json, split by whether a finish class above can
+# describe them. A test holds the two sets to the registry.
+FINISH_FAMILIES = {"metal", "coating", "plastic", "rubber", "gemstone", "glass"}
+NO_FINISH_FAMILIES = {"fabric", "leather", "skin", "hair", "fur", "wood", "stone", "ceramic"}
+# Other words that settle the question, in a declared family or in a material's id and name. "skin",
+# "marble" or "satin" are as likely to name a paint finish, so only the exact family name counts there.
+# "coat" is left out on purpose: next to wool or leather it is a garment.
+NAMED_FAMILIES = {
+    "fabric": {"fabric", "cloth", "cotton", "linen", "wool", "woollen", "knit", "denim", "velvet", "tweed", "fleece"},
+    "leather": {"leather", "suede"},
+    "finish": FINISH_FAMILIES | {
+        "metallic", "steel", "chrome", "aluminum", "aluminium", "titanium", "brass", "copper", "gold", "anodized",
+        "anodised", "paint", "painted", "coated", "lacquer", "vinyl", "polymer", "composite", "gem",
+    },
+}
+DECLARED_FIELDS = ("materialFamily", "family", "referenceMaterialId")
 
 N = 64  # downsample grid for stats
 
@@ -193,14 +218,98 @@ def analyze(path: str | Path) -> dict[str, Any]:
     }
 
 
+def _family_in(text: str) -> str | None:
+    """'fabric', 'leather' or 'finish' when the words of `text` say so, None when they say neither or both."""
+    words = {word.lower() for word in re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])", text)}
+    words |= {word[:-1] for word in words if word.endswith("s")}
+    named = [family for family, vocabulary in NAMED_FAMILIES.items() if words & vocabulary]
+    return named[0] if named and "finish" not in named[1:] else None
+
+
+def declared_family(text: Any) -> str | None:
+    """The family a declared word or registry id stands for, or None for a word this tool does not know."""
+    if not isinstance(text, str):
+        return None
+    text = text.split(".", 1)[0].strip()
+    plain = text.lower()
+    if plain.removesuffix("s") in NO_FINISH_FAMILIES:
+        return plain.removesuffix("s")
+    family = _family_in(text)
+    return plain if family == "finish" else family
+
+
+def material_family(material: dict[str, Any]) -> str | None:
+    """The family a spec material declares, or the one its id and name state outright."""
+    for field in DECLARED_FIELDS:
+        family = declared_family(material.get(field))
+        if family:
+            return family
+    named = _family_in(f"{material.get('id', '')} {material.get('name', '')}")
+    return None if named == "finish" else named
+
+
+def finish_refusal(family: Any) -> str | None:
+    """Why no finish class applies to this family, or None when one can or the family is not known."""
+    known = declared_family(family)
+    if known not in NO_FINISH_FAMILIES:
+        return None
+    return (
+        f"no finish class describes {known!r}: the vocabulary covers {', '.join(sorted(FINISH_FAMILIES))}. "
+        "Keep the authored PBR values, or take a starting prior from docs/materials/material-reference.json"
+    )
+
+
+def _recipe_values(recipe: dict[str, Any]) -> dict[str, Any]:
+    """The scalars a recipe writes onto a material. Anisotropy is left alone when the recipe has none."""
+    keys = (*LAYER_SCALARS, "ior", "envMapIntensity", *(("anisotropy",) if recipe["anisotropy"] > 0 else ()))
+    return {key: recipe[key] for key in keys}
+
+
+def _base(value: Any) -> Any:
+    if not isinstance(value, dict):
+        return value
+    return value["base"] if value.get("base") is not None else value.get("value")
+
+
 def apply_to_material(material: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
     """Write the analysed recipe onto a spec material (doc-grounded MeshPhysicalMaterial scalars).
-    Layer-shaped fields ({'base': v}) are preserved so validators stay happy."""
+    Layer-shaped fields ({'base': v}) are preserved so validators stay happy.
+
+    Raises ValueError for a family no finish class describes. Every authored scalar the recipe replaces
+    is kept in `finishAnalysis.replaced`, so an inferred number never overwrites one unrecorded. One the
+    recipe happens to agree with goes in `finishAnalysis.kept`: a later run may pick another class.
+    """
+    refusal = finish_refusal(material_family(material))
+    if refusal:
+        raise ValueError(refusal)
     r = result["recipe"]
+    written = _recipe_values(r)
+    previous = material.get("finishAnalysis")
+    previous = previous if isinstance(previous, dict) else {}
+    last_recipe = RECIPES.get(str(previous.get("finishClass")))
+    # A brushed-steel run before the last one may have left its anisotropy behind.
+    last_written = {**_recipe_values(RECIPES["brushed-steel"]), **_recipe_values(last_recipe)} if last_recipe else {}
+    authored: dict[str, Any] = {}
+    for record in ("kept", "replaced"):
+        if isinstance(previous.get(record), dict):
+            authored.update(previous[record])
+    # A value that is not the last run's own was set by a person since, and supersedes the recorded one.
+    for key in written:
+        value = _base(material.get(key))
+        if key == "ior" and isinstance(material.get(key), dict) and value == last_written.get(key):
+            value = material[key].get("value", value)  # written twice below, so either can be the edited one
+        if value is not None and value != last_written.get(key):
+            authored[key] = value
+    kept = {key: value for key, value in authored.items() if value == written.get(key)}
+    material["finishAnalysis"] = {
+        "finishClass": result["finishClass"],
+        "replaced": {key: value for key, value in authored.items() if key not in kept},
+        **({"kept": kept} if kept else {}),
+    }
     material["finishClass"] = result["finishClass"]
     material["texturePalette"] = result["palette"]
     material["proceduralTexture"] = r["procedural"]
-    for key in ("metalness", "roughness", "clearcoat", "clearcoatRoughness", "transmission"):
+    for key in LAYER_SCALARS:
         existing = material.get(key)
         if isinstance(existing, dict):
             existing["base"] = r[key]
@@ -220,13 +329,15 @@ def main(argv=None) -> int:
     ap.add_argument("--spec", type=Path, help="ObjectSculptSpec to patch a material in")
     ap.add_argument("--material-id", help="material id to apply the recipe to (with --spec)")
     ap.add_argument("--in-place", action="store_true", help="write the spec back")
+    ap.add_argument("--family", help="material family of the crop, e.g. fabric, leather, metal, coating; "
+                    "overrides the one the spec material declares or its name states")
     args = ap.parse_args(argv)
     has_patch_target = args.spec is not None and args.material_id is not None
     if (args.spec is None) != (args.material_id is None):
         ap.error("--spec and --material-id must be used together")
     if args.in_place and not has_patch_target:
         ap.error("--in-place requires --spec and --material-id")
-    result = analyze(args.image)
+    family = declared_family(args.family) or (args.family or "").strip()
 
     if has_patch_target:
         spec = json.loads(args.spec.read_text(encoding="utf-8"))
@@ -234,7 +345,31 @@ def main(argv=None) -> int:
         if not mats:
             print(f"material {args.material_id!r} not found in spec", file=sys.stderr)
             return 2
+        # A word this tool does not know settles nothing, so it does not displace a family that is known.
+        if family and (declared_family(family) or material_family(mats[0]) is None):
+            mats[0]["materialFamily"] = family
+        refusal = finish_refusal(material_family(mats[0]))
+        if refusal:
+            print(f"material {args.material_id!r} not changed: {refusal}. If it does belong to a "
+                  "covered family, name that one with --family", file=sys.stderr)
+            earlier = mats[0].get("finishAnalysis")
+            if isinstance(earlier, dict):
+                print(f"an earlier run wrote its {earlier.get('finishClass')} recipe here; restore the authored values "
+                      f"from finishAnalysis.replaced: {json.dumps(earlier.get('replaced') or {})}", file=sys.stderr)
+            return 2
+        result = analyze(args.image)
         apply_to_material(mats[0], result)
+        replaced = mats[0]["finishAnalysis"]["replaced"]
+        if replaced:
+            print(f"replaced on {args.material_id!r}, previous values kept in finishAnalysis.replaced: "
+                  + ", ".join(f"{key} {value}" for key, value in replaced.items()), file=sys.stderr)
+        if material_family(mats[0]) is None:
+            unknown = [mats[0][field] for field in DECLARED_FIELDS
+                       if isinstance(mats[0].get(field), str) and mats[0][field].strip()]
+            declares = f"declares {unknown[0]!r}, not a family this tool knows" if unknown else "declares no family"
+            print(f"material {args.material_id!r} {declares}; if it is not "
+                  f"{', '.join(sorted(FINISH_FAMILIES))}, this recipe is wrong for it: rerun with --family",
+                  file=sys.stderr)
         if args.in_place:
             args.spec.write_text(json.dumps(spec, indent=2), encoding="utf-8")
             print(f"applied {result['finishClass']} recipe to material {args.material_id!r} in {args.spec.name}")
@@ -242,10 +377,14 @@ def main(argv=None) -> int:
             print(json.dumps(mats[0], indent=2))
         return 0
 
+    result = analyze(args.image)
+    refusal = finish_refusal(family)
+    if refusal:
+        result.update(finishClass=None, recipe=None, finishRefusal=refusal)
     if args.json:
         print(json.dumps(result, indent=2))
     else:
-        print(f"finishClass: {result['finishClass']}")
+        print(f"finishClass: {result['finishClass'] or 'none, ' + result['finishRefusal']}")
         print(f"palette:     {result['palette']}")
         print(f"stats:       {result['stats']}")
     return 0

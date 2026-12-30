@@ -106,6 +106,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instead of failing; both get a short hash of the original id. JSON keeps the original id. Ordinary
   names, including spaces and non-ASCII text, keep the same files. A zone name containing `/` now makes
   one file instead of a subdirectory.
+- `analyze_texture.py` no longer gives cloth, leather, wood, skin, hair, fur, stone or ceramic a metal,
+  coating or plastic finish (#137). It has no class for them, so it exits 2 and leaves the spec
+  untouched. The family comes from the new `--family` flag, the material's `materialFamily`, or an
+  unambiguous textile or leather word in its id or name. When a recipe is applied, each authored
+  scalar it replaces is printed and kept in `finishAnalysis.replaced`, one set by hand between two
+  runs included. A material with no declared family, or with a declared word the command does not
+  know, is still patched, with a warning. Region analysis reports no finish class for the refused
+  families.
 
 ### Earlier changes
 
