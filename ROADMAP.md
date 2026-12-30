@@ -1,12 +1,12 @@
 # img2threejs Roadmap
 
-**Current version · v2.6.0 — Weapon VFX library**
+**Current version · v2.6.1 — Wind effects**
 
 Use a single reference photo to plan the visible parts of an object, build editable
 Three.js geometry and inspect the result from several angles. See the
 [v2.5 workflow](#v25--editable-procedural-details). v2.5.1 adds an
 [optional action runtime](#v251--optional-action-runtime) and v2.6.0 an optional
-[weapon VFX library](#v260--weapon-vfx-library).
+[weapon VFX library](#v260--weapon-vfx-library). v2.6.1 adds [wind effects](#v261--wind-effects) to that library.
 
 [GitHub release v2.4](https://github.com/img2threejs/img2threejs/releases/tag/v2.4) shipped on 2026-12-14.
 It adds a [textured GLB workflow](docs/TEXTURED.md), host-model review with optional Jev,
@@ -16,9 +16,9 @@ runtime selection and browser mesh exports for geometry checks.
 
 ### Version labels
 
-The current core version is `2.6.0`. The [skill](SKILL.md), [README](README.md) badge and
-new routing records use this version. The latest GitHub release is `v2.6.0`.
-The npm installer is versioned separately at `0.2.0`.
+The current core version is `2.6.1`. The [skill](SKILL.md), [README](README.md) badge and
+new routing records use this version. The latest GitHub release is `v2.6.1`.
+The npm installer is versioned separately.
 
 To use source newer than that release, [pin a full commit SHA](docs/INSTALL.md#install-a-pinned-release)
 from the revision you want to use.
@@ -65,6 +65,7 @@ checks for both installation and routing.
 | v2.5.0 | Editable procedural details | 2026-12-16 | One-photo guide, shape helpers, editable lens and radio studies, multi-angle and close-up checks |
 | v2.5.1 | Optional action runtime | 2026-12-28 | Opt-in projected-size triangle budgets, an action clock with ring and sound adapters, a copyable weapon prompt in the README |
 | v2.6.0 | Weapon VFX library | 2026-12-29 | Opt-in library of 12 effects and six presets, an interactive procedural warhammer, an offline director for planning and visual review, Three.js 0.188.0 |
+| v2.6.1 | Wind effects | 2026-12-29 | Wind blades, a tornado and a sweeping gust with petals, leaves, dust and stones, the Gale Dance preset on a simple folding fan, a ready line in the demo; the library now has 13 effects and seven presets |
 
 ### v1.2 — Humanoid character generator
 
@@ -133,7 +134,8 @@ judgment is spent only where a script cannot decide.
 | v2.4 (GitHub release) | Textured GLB build path | Shipped | Generator-made textured GLB · Blender processing · host-model review with explicit permission · optional Jev · clearer routing and runtime selection · browser mesh exporters for review |
 | v2.5.0 | Editable procedural details | Shipped | One-photo guide · shape helpers · editable lens and radio studies · multi-angle and close-up checks |
 | v2.5.1 | Optional action runtime | Shipped | Opt-in projected-size triangle budgets · action clock with ring and sound adapters · copyable weapon prompt |
-| **v2.6.0** | Weapon VFX library | **Current core** | 12 effects, six presets and a touch-enabled procedural warhammer · offline socket, beat, budget and visual review workflow |
+| v2.6.0 | Weapon VFX library | Shipped | 12 effects, six presets and a touch-enabled procedural warhammer · offline socket, beat, budget and visual review workflow |
+| **v2.6.1** | Wind effects | **Current core** | Wind module and Gale Dance preset, for 13 effects and seven presets · demo shows when effects are ready · 2.6.0 modules and presets keep working |
 | Unscheduled | Character split | Finish the v2.0 split | Extract the in-repo `character` domain into `plugin-character`, so the base names no domain. CS2 and the full character workflow (anatomy + rig) then ship entirely from external plugins. |
 | Unscheduled | Environment Pipeline | Build scenes, not just objects | Buildings · rooms · streets · trees & vegetation · terrain-aware generation · multi-object reconstruction |
 | Unscheduled | Game Pipeline | Game-ready assets | Unity exporter · Unreal exporter · Blender bridge · FBX / OBJ / glTF improvements · LOD generation · collision mesh generation |
@@ -264,7 +266,7 @@ generator defaults or the offline triangle budget.
 
 ### v2.6.0 — Weapon VFX library
 
-*Current core version · 2.6.0*
+*Released 2026-12-29 as `v2.6.0`.*
 
 The [weapon VFX library](docs/weapon-vfx.md) is opt-in. It adds authored actions to an existing
 Three.js weapon and does not change reconstruction or generator defaults.
@@ -274,6 +276,20 @@ Three.js weapon and does not change reconstruction or generator defaults.
 - **Presets** — Six ultimates can be played, seeked, replayed or used as a starting point.
 - **Director** — An [offline workflow](docs/vfx-director.md) plans the beats, checks captures and keeps
   a revision only with a separate visual review.
+
+### v2.6.1 — Wind effects
+
+*Current core version · 2.6.1*
+
+This patch adds to the opt-in [weapon VFX library](docs/weapon-vfx.md), which now has 13 effects and
+seven presets. Modules and presets made for 2.6.0 keep working, unless they already use the newly reserved
+fields `optional` or `budgeted`.
+
+- **Wind** — The [wind module](docs/vfx/wind.md) has three looks: a flying wind blade, a tornado and a
+  sweeping gust. They carry petals or leaves, dust and stones.
+- **Gale Dance** — A new preset on a simple folding fan: three cuts, a tornado, a short pause, then a gust
+  across the arena.
+- **Demo** — A line under the title shows when the effects are ready. Before that, an early Play can stutter.
 
 ### Character split (planned)
 
