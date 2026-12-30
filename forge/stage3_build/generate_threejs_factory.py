@@ -36,7 +36,13 @@ from subdivision import (
     TORUS_RADIAL_SEGMENTS,
     TORUS_TUBULAR_SEGMENTS,
 )
-from validate_sculpt_spec import ATTACHMENT_PRIMITIVES, VALID_PRIMITIVES, validate_spec
+from validate_sculpt_spec import (
+    ATTACHMENT_PRIMITIVES,
+    VALID_PRIMITIVES,
+    authored_attachment_path,
+    scale_triple,
+    validate_spec,
+)
 from vertex_paint import VertexPaintError, normalize_vertex_paint
 from visual_hull import MAX_VISUAL_HULL_TRIANGLES
 
@@ -267,34 +273,6 @@ def vector(values: Any, fallback: list[float]) -> str:
     ):
         return ", ".join(str(float(item)) for item in values)
     return ", ".join(str(item) for item in fallback)
-
-
-def scale_triple(component: dict[str, Any], transform: dict[str, Any]) -> tuple[float, float, float]:
-    """The numeric factors `scale_vector` renders, for callers that must do arithmetic with them.
-
-    This exists because `geometry.scale(...)` bakes the factors into the VERTEX DATA and leaves the
-    pivot at scale 1. Anything that describes a component's surface analytically -- a ring stack to
-    stand proud of, say -- therefore has to apply the same factors itself, because no matrix in the
-    scene graph carries them. Reading the surface from the unit form instead put the skull's radius
-    at 0.5 where the geometry actually sits at 0.2.
-    """
-    if "scale" in transform:
-        values = transform.get("scale")
-        if isinstance(values, list) and len(values) == 3 and all(
-            isinstance(item, (int, float)) for item in values
-        ):
-            return (float(values[0]), float(values[1]), float(values[2]))
-        return (1.0, 1.0, 1.0)
-    dimensions = component.get("dimensions")
-    if isinstance(dimensions, dict):
-        radius = dimensions.get("radius")
-        fallback = radius * 2 if isinstance(radius, (int, float)) else 1
-        width = dimensions.get("width", fallback)
-        height = dimensions.get("height", dimensions.get("length", 1))
-        depth = dimensions.get("depth", fallback)
-        if all(isinstance(item, (int, float)) for item in (width, height, depth)):
-            return (float(width), float(height), float(depth))
-    return (1.0, 1.0, 1.0)
 
 
 def scale_vector(component: dict[str, Any], transform: dict[str, Any]) -> str:
@@ -3577,6 +3555,15 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
         visual_hull = descriptor.get("visualHull") if isinstance(descriptor, dict) else None
         is_implicit = component.get("topologyClass") == "implicit" and isinstance(sdf, dict)
         is_visual_hull = isinstance(visual_hull, dict)
+        # Whether the attachment's two endpoints ARE this part's shape. True for a straight member
+        # (cylinder, cone, capsule, or a tube / curve-sweep with no path of its own). False once an
+        # attached tube or curve-sweep authors its centreline: strict quality demands an attachment on
+        # every such child, so honouring the endpoints there made an authored curve impossible to build.
+        derives_from_endpoints = (
+            primitive in ATTACHMENT_PRIMITIVES
+            and not is_implicit
+            and (attachment is None or authored_attachment_path(primitive, geometry_descriptor) is None)
+        )
         iterations = subdivision_iterations(component)
         effective_primitive = resolve_instanced_cluster_base(primitive, geometry_descriptor, VALID_PRIMITIVES)
         if is_visual_hull:
@@ -3642,7 +3629,7 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
                 "",
                 *(
                     [f"  const {attachment_var} = {json.dumps(attachment, ensure_ascii=False)};"]
-                    if primitive in ATTACHMENT_PRIMITIVES and not is_implicit
+                    if derives_from_endpoints
                     else []
                 ),
                 # Endpoint-DERIVED GEOMETRY only for primitives that are attachment shapes.
@@ -3656,19 +3643,19 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
                 # wrong shape shipped. That is the same failure mode `GeometryNotImplementedError`
                 # exists to prevent one step earlier.
                 #
-                # So the branch is gated on ATTACHMENT_PRIMITIVES. Every other primitive keeps the
-                # geometry it declared and uses the attachment as what it is: a contract the
-                # anchor gate reads.
+                # So the branch is gated on `derives_from_endpoints`. Every other part keeps the
+                # geometry it declared, is placed by its own transform, and uses the attachment as
+                # what it is: a contract the anchor gate reads.
                 (
                     f"  const {endpoint_var} = makeAttachmentEndpoint({attachment_var});"
-                    # `not is_implicit` as well as the primitive test. An implicit component's
+                    # Never true for an implicit component, whatever its primitive. Its
                     # geometry comes from the SDF and its placement from its own transform, but it
                     # still has to declare SOME `primitive` -- the shipped fixture uses "capsule" --
                     # and that lands it in ATTACHMENT_PRIMITIVES. Taking the endpoint branch then
                     # moved the node to `attachment.localStart`: a head authored at y 0.705 was
                     # emitted at y -0.195, inside the body, and the model rendered with no head at
                     # all.
-                    if primitive in ATTACHMENT_PRIMITIVES and not is_implicit
+                    if derives_from_endpoints
                     # `makeAttachmentEndpoint(null)` rather than a bare `null`, so the
                     # binding keeps its `AttachmentEndpoint | null` type. A literal null narrows to
                     # `never` and every later `endpoint.start` stops compiling.

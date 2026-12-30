@@ -1,0 +1,37 @@
+{
+  "targetName": "Attached Hook",
+  "targetId": "attached-hook",
+  "schemaVersion": "2.1",
+  "materials": [{ "id": "steel", "name": "Steel", "baseColor": "#808890" }],
+  "buildPasses": [{ "id": "blockout", "acceptance": [] }],
+  "suitability": "pass",
+  "coordinateFrame": { "front": "+Z", "up": "+Y", "scaleReference": "unit" },
+  "silhouette": { "boundingShape": "hammer head with a hooked claw", "symmetry": "none" },
+  "proceduralStrategy": ["blockout"],
+  "componentTree": [
+    {
+      "id": "head", "name": "Head", "level": "macro", "role": "body", "primitive": "box",
+      "topologyClass": "assembled-solid", "topologyRationale": "machined block",
+      "parent": null, "material": "steel",
+      "dimensions": { "width": 0.5, "height": 0.2, "depth": 0.2, "units": "relative" },
+      "transform": { "position": [0, 0.5, 0], "rotation": [0, 0, 0] }
+    },
+    {
+      "id": "claw", "name": "Curved claw", "level": "macro", "role": "claw", "primitive": "curve-sweep",
+      "topologyClass": "continuous-sculpt", "topologyRationale": "constant section swept along a hook",
+      "parent": "head", "material": "steel",
+      "dimensions": { "width": 0.3, "height": 0.18, "depth": 0.06, "units": "relative" },
+      "transform": { "position": [-0.25, 0.05, 0], "rotation": [0, 0, 0], "scale": [1, 1, 1] },
+      "geometryDescriptor": {
+        "curveSweep": {
+          "spine": [[0, 0, 0], [-0.12, 0.06, 0], [-0.24, 0.02, 0], [-0.3, -0.12, 0]],
+          "crossSection": { "points": [[-0.03, -0.03], [0.03, -0.03], [0.03, 0.03], [-0.03, 0.03]] }
+        }
+      },
+      "attachment": {
+        "parentSocket": "poll", "localStart": [-0.25, 0.05, 0], "localEnd": [-0.55, -0.07, 0],
+        "contactType": "embed", "embedDepth": 0.02, "gapTolerance": 0.004, "baseRadius": 0.06, "endRadius": 0.033
+      }
+    }
+  ]
+}
