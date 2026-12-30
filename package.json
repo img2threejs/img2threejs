@@ -12,7 +12,7 @@
   },
   "scripts": {
     "test": "node --test bin/img2threejs.mjs-test.mjs",
-    "test:mesh-export": "node --test tests/mesh-export.test.mjs && node --test tests/action-runtime.test.mjs tests/weapon-skill.test.mjs tests/weapon-vfx-integration.test.mjs tests/vfx-*.test.mjs && node --test --test-concurrency=2 tests/action-runtime-browser.mjs tests/weapon-vfx-browser.mjs tests/vfx-*-browser.mjs",
+    "test:mesh-export": "node --test tests/mesh-export.test.mjs && node --test tests/attached-curve.test.mjs tests/hinge-kinematics.test.mjs tests/action-runtime.test.mjs tests/weapon-skill.test.mjs tests/weapon-vfx-integration.test.mjs tests/vfx-*.test.mjs && node --test --test-concurrency=2 tests/action-runtime-browser.mjs tests/weapon-vfx-browser.mjs tests/vfx-*-browser.mjs",
     "package:check": "npm pack --dry-run"
   },
   "files": [

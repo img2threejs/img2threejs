@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+from artifact_names import safe_file_part  # noqa: E402
 from jpeg import UnsupportedJpeg, decode_jpeg, is_jpeg  # noqa: E402
 
 
@@ -41,7 +42,7 @@ def slugify(value: str) -> str:
         elif not last_dash:
             parts.append("-")
             last_dash = True
-    return "".join(parts).strip("-") or "material"
+    return safe_file_part("".join(parts).strip("-") or "material")
 
 
 def clamp(value: float, minimum: float, maximum: float) -> float:
