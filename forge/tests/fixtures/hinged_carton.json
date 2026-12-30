@@ -1,0 +1,149 @@
+{
+  "targetName": "Hinged Carton",
+  "targetId": "hinged-carton",
+  "schemaVersion": "2.1",
+  "materials": [
+    {
+      "id": "card",
+      "name": "Card",
+      "baseColor": "#C8B090"
+    }
+  ],
+  "buildPasses": [
+    {
+      "id": "blockout",
+      "acceptance": []
+    }
+  ],
+  "suitability": "pass",
+  "coordinateFrame": {
+    "front": "+Z",
+    "up": "+Y",
+    "scaleReference": "unit"
+  },
+  "silhouette": {
+    "boundingShape": "box",
+    "symmetry": "none"
+  },
+  "proceduralStrategy": [
+    "blockout"
+  ],
+  "componentTree": [
+    {
+      "id": "back",
+      "name": "back",
+      "level": "macro",
+      "role": "body",
+      "primitive": "box",
+      "topologyClass": "assembled-solid",
+      "topologyRationale": "flat die-cut board",
+      "parent": null,
+      "material": "card",
+      "dimensions": {
+        "width": 2,
+        "height": 3,
+        "depth": 0.1,
+        "units": "relative"
+      },
+      "transform": {
+        "position": [0, 0, 0],
+        "rotation": [0, 0, 0]
+      },
+      "actionProfile": {
+        "animationRole": "root"
+      }
+    },
+    {
+      "id": "spine",
+      "name": "spine",
+      "level": "macro",
+      "role": "panel",
+      "primitive": "box",
+      "topologyClass": "assembled-solid",
+      "topologyRationale": "flat die-cut board",
+      "parent": "back",
+      "material": "card",
+      "dimensions": {
+        "width": 0.6,
+        "height": 3,
+        "depth": 0.1,
+        "units": "relative"
+      },
+      "transform": {
+        "position": [-1, 0, 0.3],
+        "rotation": [0, -1.5707963267948966, 0]
+      },
+      "hinge": {
+        "axisStart": [-1, -1.5, 0],
+        "axisEnd": [-1, 1.5, 0]
+      },
+      "actionProfile": {
+        "animationRole": "panel"
+      }
+    },
+    {
+      "id": "cover",
+      "name": "cover",
+      "level": "macro",
+      "role": "panel",
+      "primitive": "box",
+      "topologyClass": "assembled-solid",
+      "topologyRationale": "flat die-cut board",
+      "parent": "spine",
+      "material": "card",
+      "dimensions": {
+        "width": 2,
+        "height": 3,
+        "depth": 0.1,
+        "units": "relative"
+      },
+      "transform": {
+        "position": [0.3, 0, -1],
+        "rotation": [0, 1.5707963267948966, 0]
+      },
+      "hinge": {
+        "axisStart": [0.3, -1.5, 0],
+        "axisEnd": [0.3, 1.5, 0],
+        "restAngleDeg": 0
+      },
+      "actionProfile": {
+        "animationRole": "panel",
+        "sockets": [
+          {
+            "id": "latch",
+            "localPosition": [1, 0, 0]
+          }
+        ]
+      }
+    },
+    {
+      "id": "flap",
+      "name": "flap",
+      "level": "macro",
+      "role": "panel",
+      "primitive": "box",
+      "topologyClass": "assembled-solid",
+      "topologyRationale": "flat die-cut board",
+      "parent": "cover",
+      "material": "card",
+      "dimensions": {
+        "width": 2,
+        "height": 0.1,
+        "depth": 0.5,
+        "units": "relative"
+      },
+      "transform": {
+        "position": [0, 1.5, -0.25],
+        "rotation": [0, 0, 0]
+      },
+      "hinge": {
+        "axisStart": [-1, 1.5, 0],
+        "axisEnd": [1, 1.5, 0],
+        "restAngleDeg": 0
+      },
+      "actionProfile": {
+        "animationRole": "panel"
+      }
+    }
+  ]
+}
