@@ -17,7 +17,9 @@ ADAPTER = ROOT / "integrations" / "vision" / "reference_vision.py"
 
 def resolve_python(explicit: str | None) -> Path:
     configured = explicit or os.environ.get("IMG2THREEJS_VISION_PYTHON")
-    return Path(configured).expanduser().resolve() if configured else DEFAULT_PYTHON
+    # Do not resolve(): a virtual environment's python links to the base interpreter,
+    # which cannot see the packages installed in that environment.
+    return Path(configured).expanduser().absolute() if configured else DEFAULT_PYTHON
 
 
 def build_command(python: Path, forwarded: list[str]) -> list[str]:
