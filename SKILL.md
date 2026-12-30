@@ -308,9 +308,10 @@ Flags: `grimoire/scripts.md`. Never let a script *score* visuals — that is the
    The [optional action runtime](docs/action-runtime.md) adds projected-size LOD for static meshes
    and synchronized ring/SFX cues. It does not replace this offline budget or change Forge defaults.
 7. Render the current pass in a browser/preview, capture a screenshot at a review viewpoint.
+   `blockout`: also capture it
+   [map-stripped](grimoire/feedback/render_capture.md#map-stripped-blockout-render).
 7a. **Off-axis and placement gates — a single review viewpoint is not evidence about the model.**
-   Capture a turntable, not one frame, and run all three; each catches a defect class the older
-   gates pass by construction:
+   Capture a turntable, not one frame, and run all three; each catches defects older gates pass:
    `forge/stage4_review/turntable_gate.py --capture 0=front.png --capture 90=right.png --capture 180=rear.png --capture 270=left.png --json`
    Run `node runtime/scripts/export_mesh_geometry.mjs --url <preview> --out meshes.json` then
    `forge/stage4_review/self_intersection.py meshes.json --json`. For frozen-buffer rig review,
@@ -319,24 +320,26 @@ Flags: `grimoire/scripts.md`. Never let a script *score* visuals — that is the
    `forge/stage4_review/attachment_anchor.py object-sculpt-spec.json --measured measured.json --json`
    All three exit `0` clean / `1` gate failure / `2` error. A failure blocks `continue` even when
    the global fidelity score passes. Read `sampledVertexCount` / `unmeasuredAttachments` /
-   `missingAzimuths` before believing a clean verdict: each names what the gate did not look at.
+   `missingAzimuths` before believing a clean verdict: each names what went unchecked.
 8. **Run deterministic gates before AI vision.** MUST read
-   `grimoire/review/gates_reference.md` and `grimoire/review/self_correction.md` completely. Run
-   `forge/stage4_review/diagnose_render.py` and record the passing Tier 1 result with
-   `--spec object-sculpt-spec.json --pass-id <pass> --in-place`; for non-planar forms also run
-   `forge/stage4_review/diagnose_render_multi_angle.py` with the fixed view and at least two
-   meaningful orbit views. Then run
+   `grimoire/review/gates_reference.md` and `grimoire/review/self_correction.md` completely.
+   Record a passing Tier 1 result:
+   `forge/stage4_review/diagnose_render.py --reference <img> --render <shot> --spec object-sculpt-spec.json --pass-id <pass> --in-place`
+   (`blockout`: add `--map-stripped-render <stripped-shot>`); for non-planar forms also run
+   `forge/stage4_review/diagnose_render_multi_angle.py` with the fixed view and at least two orbit
+   views. Then run
    `forge/stage3_build/orchestrate_passes.py check object-sculpt-spec.json --pass-id <pass>`.
 9. Package one side-by-side sheet, then inspect it with agent vision:
    `forge/stage4_review/make_comparison_sheet.py --reference <img> --render <shot> --out cmp.png --json`.
 10. Record the review (overall + per-layer + per-feature scores + decision):
     `forge/stage4_review/append_review.py object-sculpt-spec.json --pass-id <pass> --fidelity <0-1> --action <continue|refine-spec|refine-code|request-input|stop> --summary "..." --render-screenshot <shot> --comparison-image cmp.png --ai-vision-score <0-1> --layer-scores-json '{...}' --feature-reviews-json <f.json> --in-place`.
-    For a domain review gate, first produce its versioned report with the command the plugin's
-    review step names, then attach it with
+    `blockout`: add `--map-stripped-render <stripped-shot>`. Passes credit in order;
+    `--force-out-of-order` only for deliberate re-review.
+    For a domain review gate, produce its versioned report with the plugin's review-step
+    command, attach it with
     `--domain-review-json <report>.json --review-scene-json <the plugin's versioned scene fixture>`
-    (the checklist has the paths). A failed family, painted-region, projection-coverage,
-    critical-detail or orbit gate blocks `continue` even when the global score passes. See the
-    plugin's review-gate documentation.
+    (paths: checklist). A failed family, painted-region, projection-coverage, critical-detail or
+    orbit gate blocks `continue` even when the global score passes.
 11. Sync pipeline state after manual review edits, record checklist evidence, then re-run the local
     state gate before another correction or pass:
     `forge/stage3_build/orchestrate_passes.py sync object-sculpt-spec.json --in-place`

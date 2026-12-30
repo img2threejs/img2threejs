@@ -18,6 +18,24 @@ Create a side-by-side review image after capture:
 
 The script only aligns and packages evidence. It must not calculate the acceptance score. your agent's vision must inspect `comparison.png`.
 
+## Map-stripped blockout render
+
+`blockout` is judged on form alone. Besides the normal shot it needs a second one of the same view, at the
+same size, drawn unlit with every material map off. Pass the file as `--map-stripped-render` to both
+`diagnose_render.py` and `append_review.py`; both refuse to pass `blockout` without it. Later passes do not need it.
+
+Let the preview page switch it on from the URL, then capture `?stripped=1` with the tool you already use:
+
+```javascript
+if (new URLSearchParams(location.search).get('stripped') === '1') {
+  scene.overrideMaterial = new THREE.MeshBasicMaterial({ color: 0x777777, side: THREE.DoubleSide });
+}
+```
+
+On a page that is already open, set `scene.overrideMaterial` the same way, render, take the screenshot, then set it
+back to `null`. With `scripts/capture_threejs_playwright.py`, give `render_bridge.py init` the `?stripped=1` address
+and another `--output-dir`. The scripts record the path only: open the image and check that no texture shows.
+
 ---
 
 ## Deterministic Viewer for Review (Critical — from Bowie Knife reconstruction)

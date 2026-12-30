@@ -79,6 +79,13 @@ PASS_STEPS: Final = (
     ("pipeline-sync", "python3 forge/stage3_build/orchestrate_passes.py sync {spec} --in-place"),
 )
 
+# Appended when the row is printed, not stored, so checklists created earlier show it too.
+_BLOCKOUT_SUFFIX: Final = {
+    "render-capture": ", then the fixed view again map-stripped (grimoire/feedback/render_capture.md)",
+    "tier1-diagnostics": " --map-stripped-render <stripped-shot>",
+    "ai-review-recorded": " with append_review.py --map-stripped-render <stripped-shot>",
+}
+
 FINAL_STEPS: Final = (
     ("part-coverage", "python3 forge/stage4_review/check_part_coverage.py --spec {spec} --manifest parts.json"),
     ("action-ready", "Verify explodable/clickable hierarchy, pivots, sockets, and root.userData.sculptRuntime"),
@@ -474,6 +481,8 @@ def _format_command(state: dict[str, Any], entry: dict[str, Any]) -> str:
             return "Refine the existing src/createObjectModel.ts from the latest review; do not regenerate it"
         if action in {"new-pass", "refine-spec"}:
             command += " --force"
+    if entry["scope"] == "pass" and state.get("currentPass") == "blockout":
+        command += _BLOCKOUT_SUFFIX.get(entry["id"], "")
     return command.format(
         reference=shlex.quote(str(artifacts.get("reference") or "<reference>")),
         spec=shlex.quote(str(artifacts.get("spec") or "<spec>")),

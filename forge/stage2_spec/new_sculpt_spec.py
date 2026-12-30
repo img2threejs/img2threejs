@@ -1425,6 +1425,7 @@ def make_spec(target_name: str, image: str | None, assessment_payload: dict | No
             "blockedReason": "blockout requires a browser screenshot and self-correction review before structural-pass unlocks",
             "nextRequiredEvidence": [
                 "blockout browser render screenshot from your agent's browser/screenshot tool",
+                "blockout map-stripped render of the same view (--map-stripped-render)",
                 "side-by-side reference/render comparison sheet",
                 "AI vision score >= 0.7 with layer scores and mismatch critique",
                 "critical semantic feature scores from the same image pair meeting their individual thresholds",

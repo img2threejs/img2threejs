@@ -69,7 +69,8 @@ material-pass locality, lighting-pass real lights). Fix per `intake/quality_cont
 Ordered passes: `blockout → structural-pass → form-refinement → material-pass → lighting-pass →
 interaction-pass → optimization-pass`. A pass unlocks only after the prior pass has a review with
 `action=continue` backed by a render screenshot, a comparison sheet, a global AI-vision score ≥
-threshold (default 0.7), and every critical feature ≥ its own threshold.
+threshold (default 0.7), and every critical feature ≥ its own threshold. `append_review.py` reads the
+same ledger, so both always name the same current pass.
 
 ## stage3_build/generate_threejs_factory.py
 `stage3_build/generate_threejs_factory.py spec.json --out src/createObjectModel.ts [--pass-id PASS] [--force]`
@@ -191,6 +192,14 @@ Use `--force` for the next pass only after preserving valid hand refinements in 
 Do not regenerate after `refine-code`; edit the existing artifact. Regenerate with `--force` after
 `refine-spec` or when advancing to a new pass.
 
+## stage4_review/diagnose_render.py
+`stage4_review/diagnose_render.py --reference IMG --render SHOT [--spec spec.json --pass-id PASS --in-place | --out-spec p.json] [--map-stripped-render STRIPPED] [--json]`
+Tier 1: silhouette IoU, proportion, symmetry and per-part colour. Record a passing result for each visual
+pass, or `orchestrate_passes.py check` keeps it locked. `--pass-id blockout` fails without
+`--map-stripped-render`, the same view with every material map off
+([how to capture it](feedback/render_capture.md#map-stripped-blockout-render)).
+`--map-stripped-scene scene.json` is separate: it rewrites that scene JSON in place with its maps removed.
+
 ## stage4_review/make_comparison_sheet.py
 `stage4_review/make_comparison_sheet.py --reference IMG --render SHOT --out cmp.png [--panel-width N] [--panel-height N] [--gutter N] [--json]`
 Aligns + packages one side-by-side sheet. It does **not** compute an acceptance score — inspect
@@ -200,9 +209,20 @@ Aligns + packages one side-by-side sheet. It does **not** compute an acceptance 
 `stage4_review/append_review.py spec.json --pass-id PASS --fidelity 0-1 --action continue|refine-spec|refine-code|request-input|stop --summary "..." [evidence flags] --in-place`
 Evidence flags: `--matched --mismatches --spec-fixes --code-fixes --evidence --reference-screenshot
 --render-screenshot --comparison-image --ai-vision-score 0-1 --layer-scores-json '{...}'
---feature-reviews-json f.json --ai-vision-notes "..." --visual-threshold 0-1 --camera-view NAME
---require-screenshot-files`. Layer keys: `silhouetteProportion, componentStructure, formDetail,
+--feature-reviews-json f.json --ai-vision-notes "..." --visual-threshold 0-1 --camera-view NAME --visual-notes "..."
+--require-screenshot-files --map-stripped-render STRIPPED --force-out-of-order
+--review-viewpoints-json '[...]' --domain-review-json r.json --review-scene-json s.json`, and `--out p.json`
+in place of `--in-place`. Layer keys: `silhouetteProportion, componentStructure, formDetail,
 materialSurface, lightingCamera`. Records one self-correction entry into `reviewHistory`.
+
+- `blockout` with `--action continue` is refused without `--map-stripped-render`.
+- `--action continue` on a visual pass also needs `--render-screenshot`, `--comparison-image`,
+  `--ai-vision-score` at or above the threshold, a `--feature-reviews-json` entry
+  (`{"id", "score", "visible"}`) for each critical feature of the pass, and `--layer-scores-json`
+  when the spec requires layer scores.
+- Reviews are recorded in pass order: a `--pass-id` other than the current unlocked pass is refused.
+  `--force-out-of-order` is for deliberately re-reviewing an earlier pass. It marks the entry
+  `outOfSequence` and does not unlock a pass whose predecessors are not credited.
 
 ## GLB-mediated v2 render profile
 
