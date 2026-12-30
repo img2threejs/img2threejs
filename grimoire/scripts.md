@@ -64,7 +64,12 @@ material-pass locality, lighting-pass real lights). Fix per `intake/quality_cont
 ## stage3_build/orchestrate_passes.py
 - `status spec.json` — current unlocked pass + required evidence.
 - `check spec.json --pass-id <pass>` — non-zero unless that pass is unlocked or already done.
-- `sync spec.json --in-place` — recompute `sculptPipeline` from `reviewHistory`.
+- `sync spec.json --in-place` — recompute `sculptPipeline` from `reviewHistory`. Exits 1 when a
+  `continue` review is not credited; it then writes only to remove passes the ledger does not credit.
+
+`sculptPipeline` is a cache. `reviewHistory` is the evidence, and the `STATUS` line is computed from
+it. If `completedPasses` lists a pass that `reviewHistory` does not credit, `--strict-quality` fails
+and the generator refuses to run until `sync`.
 
 Ordered passes: `blockout → structural-pass → form-refinement → material-pass → lighting-pass →
 interaction-pass → optimization-pass`. A pass unlocks only after the prior pass has a review with
@@ -77,7 +82,8 @@ First enforces `strict-quality`; if that gate fails it prints a machine-readable
 optionally writes it with `--blocked-report`, and does not create or overwrite the factory. It emits
 a TypeScript Three.js `Group` factory for the **current unlocked pass only**. Passing a
 future `--pass-id` fails until earlier passes are reviewed `continue`. Output exposes
-`root.userData.sculptRuntime` (nodes/meshes/sockets/colliders/destructionGroups) — hand-refine it.
+`root.userData.sculptRuntime` (nodes/meshes/sockets/colliders/destructionGroups,
+plus hinges when the spec declares one) — hand-refine it.
 `--allow-nonstrict` is reserved for legacy test fixtures and must not be used for production output.
 
 ### Executed geometry gates before browser capture

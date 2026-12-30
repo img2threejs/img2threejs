@@ -63,12 +63,53 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Tests: `test_optional_vision_adapter_smoke.py` runs `health`, `segment` and `depth` against the real weights when
   `IMG2THREEJS_VISION_SMOKE=1` is set. It skips otherwise.
 
-### Fixed
+### Added
 
+- A component can declare `hinge: {axisStart, axisEnd, restAngleDeg}`, an axis line in its parent's
+  frame, so lids, doors, covers and carton panels turn about an edge instead of their own centre
+  (#118). The factory exposes the fold as `sculptRuntime.hinges[id].rotation.y`, in radians;
+  children of a hinged part swing with it, so hinges chain. The authored transform is the angle-0
+  pose. Specs without a hinge generate the same source as before. Validation refuses a hinge
+  without a usable axis, and one that would have to move a skinned mesh.
+  Contract: `grimoire/readiness/joint_attachment.md`.
+
+### Changed
+
+- New specs state how to judge `surface-pass` on dark, rough materials (#120). There a normal map moves
+  the lit band by only a few levels out of 255, so detail is compared relative to that band's brightness
+  and to a relief-free patch of the reference, and relief the map cannot show needs displacement or
+  geometry. `grimoire/feedback/shading_realism.md` explains the steps. No gate or threshold changed, and
+  existing specs keep their acceptance text.
 - `generate_threejs_factory.py --force` no longer destroys a factory that was edited by hand. The
   edited file stays beside the new one as `<out>.<n>.bak` and stderr names it (#165). A written factory
   now ends with one comment line that holds a digest of its text; that is how an edit is recognised. A
   factory from an earlier version has no such line, so it is kept once. Stdout and exit codes are unchanged.
+
+### Fixed
+
+- An attached `curve-sweep` or `tube` that authors its own path (`geometryDescriptor.curveSweep.spine`
+  or `geometryDescriptor.tubePath.points`) is now built along it. Before, the attachment that strict
+  quality requires on such a part replaced the curve with a straight cylinder between its endpoints
+  (#111, and the tube case left in #91). The part is placed by its own `transform`, like every other
+  authored shape, so output changes for specs with this combination. Strict quality now reports a
+  path that cannot be built (too few points, coincident points, a section with no area, tube radius 0;
+  the part stays a straight cylinder), a path that `dimensions` resize because `transform.scale` is not
+  set (use `[1, 1, 1]` for finished units), and a path placed away from `attachment.localStart`.
+  `geometryDescriptor.subdivide` on such a part is now a validation error, as it already was on an
+  unattached curve; before, it subdivided the cylinder. Remove `subdivide` there. Parts without an
+  authored path are unchanged.
+- `sculptPipeline.completedPasses` can no longer pass for review evidence (#119). It is a cache of
+  `reviewHistory`: when it lists a pass the ledger does not credit, `--strict-quality` now fails and
+  the generator refuses to write; plain validation still passes with a warning. The `STATUS` line of
+  the pipeline scripts is computed from the ledger instead of repeating the stored values.
+  `orchestrate_passes.py sync` removes false claims even when it exits 1 for a ledger disagreement.
+- Keep files named after an id inside the output directory (#103). A `build_detail_inventory.py`
+  `--components` name such as `../../x` or `/tmp/x` wrote its crop elsewhere on any system; a material
+  `regionId` with backslashes could do so on Windows only. Unsafe characters (path separators, `:`,
+  other characters Windows forbids, control characters) become `-`, and names over 240 bytes are cut
+  instead of failing; both get a short hash of the original id. JSON keeps the original id. Ordinary
+  names, including spaces and non-ASCII text, keep the same files. A zone name containing `/` now makes
+  one file instead of a subdirectory.
 
 ### Earlier changes
 

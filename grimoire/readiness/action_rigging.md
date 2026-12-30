@@ -21,7 +21,9 @@ Use this structure:
 
 - Use center pivots only when the object rotates around its center of mass.
 - Use base pivots for trees, signs, bottles, poles, legs, and upright props.
-- Use hinge pivots for lids, doors, handles, flaps, jaws, levers, and wings.
+- Use hinge pivots for lids, doors, handles, flaps, jaws, levers, and wings. When the part turns about
+  an edge, declare it as the component's `hinge` and fold `sculptRuntime.hinges[id]`; see
+  `grimoire/readiness/joint_attachment.md`. `actionProfile.pivot` alone does not move the pivot.
 - Use branch/root pivots for organic appendages that bend from one end.
 - Use custom pivots when the reference clearly implies a mechanical joint or socket.
 

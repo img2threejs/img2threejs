@@ -64,14 +64,16 @@ def write_spec(path: Path, spec: dict[str, Any]) -> None:
 
 def pass_order(spec: dict[str, Any]) -> list[str]:
     ids: list[str] = []
-    for item in spec.get("buildPasses", []):
+    build_passes = spec.get("buildPasses")
+    for item in build_passes if isinstance(build_passes, list) else []:
         if isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"].strip():
             ids.append(item["id"])
     return ids or DEFAULT_PASS_ORDER.copy()
 
 
 def pass_acceptance(spec: dict[str, Any], pass_id: str) -> list[str]:
-    for item in spec.get("buildPasses", []):
+    build_passes = spec.get("buildPasses")
+    for item in build_passes if isinstance(build_passes, list) else []:
         if isinstance(item, dict) and item.get("id") == pass_id:
             acceptance = item.get("acceptance", [])
             if isinstance(acceptance, list):
@@ -114,6 +116,18 @@ def completed_passes(spec: dict[str, Any], ids: list[str]) -> list[str]:
         else:
             break
     return completed
+
+
+def uncredited_claims(spec: dict[str, Any], credited: list[str]) -> list[str]:
+    """Passes the stored `sculptPipeline.completedPasses` lists but the ledger does not credit.
+
+    The stored array is a cache of `completed_passes`; nothing may read it as evidence.
+    """
+    pipeline = spec.get("sculptPipeline")
+    claimed = pipeline.get("completedPasses") if isinstance(pipeline, dict) else None
+    if not isinstance(claimed, list):
+        return [f"a malformed value ({type(claimed).__name__})"] if claimed else []
+    return [str(pass_id) for pass_id in claimed if pass_id not in credited]
 
 
 def current_pass(ids: list[str], completed: list[str]) -> str:
@@ -630,13 +644,19 @@ def main(argv: list[str]) -> int:
         ids = pass_order(spec)
         completed = completed_passes(spec, ids)
         disagreements = ledger_disagreements(spec, completed)
+        output = spec_path if args.in_place else (args.out.expanduser().resolve() if args.out else None)
         if disagreements:
             print("ledger disagreement: review history contains uncredited passes", file=sys.stderr)
             for item in disagreements:
                 print(f"- {item}", file=sys.stderr)
+            # Refusing outright would leave a false claim on disk with no command able to remove it.
+            claims = uncredited_claims(spec, completed)
+            if claims and output:
+                sync_pipeline(spec)
+                write_spec(output, spec)
+                print(f"removed uncredited completedPasses from {output}: {', '.join(claims)}", file=sys.stderr)
             return 1
         payload = status_payload(spec)
-        output = spec_path if args.in_place else (args.out.expanduser().resolve() if args.out else None)
         if output:
             write_spec(output, spec)
         if args.json:
