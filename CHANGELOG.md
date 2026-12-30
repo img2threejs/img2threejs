@@ -73,6 +73,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   without a usable axis, and one that would have to move a skinned mesh.
   Contract: `grimoire/readiness/joint_attachment.md`.
 
+### Fixed
+
+- An attached `curve-sweep` or `tube` that authors its own path (`geometryDescriptor.curveSweep.spine`
+  or `geometryDescriptor.tubePath.points`) is now built along it. Before, the attachment that strict
+  quality requires on such a part replaced the curve with a straight cylinder between its endpoints
+  (#111, and the tube case left in #91). The part is placed by its own `transform`, like every other
+  authored shape, so output changes for specs with this combination. Strict quality now reports a
+  path that cannot be built (too few points, coincident points, a section with no area, tube radius 0;
+  the part stays a straight cylinder), a path that `dimensions` resize because `transform.scale` is not
+  set (use `[1, 1, 1]` for finished units), and a path placed away from `attachment.localStart`.
+  `geometryDescriptor.subdivide` on such a part is now a validation error, as it already was on an
+  unattached curve; before, it subdivided the cylinder. Remove `subdivide` there. Parts without an
+  authored path are unchanged.
+- `sculptPipeline.completedPasses` can no longer pass for review evidence (#119). It is a cache of
+  `reviewHistory`: when it lists a pass the ledger does not credit, `--strict-quality` now fails and
+  the generator refuses to write; plain validation still passes with a warning. The `STATUS` line of
+  the pipeline scripts is computed from the ledger instead of repeating the stored values.
+  `orchestrate_passes.py sync` removes false claims even when it exits 1 for a ledger disagreement.
+
 ### Earlier changes
 
 - Make named host-model likeness review and candidate comparison available without installing or
