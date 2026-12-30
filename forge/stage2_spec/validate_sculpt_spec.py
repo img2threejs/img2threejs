@@ -5,10 +5,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "stage3_build"))
@@ -17,6 +18,7 @@ from chirality import CHARACTER_LEFT_SIGN, check_pair, find_pairs  # noqa: E402
 from feature_acceptance_policy import feature_gate_failures, feature_review_policy
 from hair_profile import REJECTED_HAIR_PRIMITIVES, validate_hair_profile
 from material_physics import check_material_physics, check_open_boundary_sides
+from orchestrate_passes import completed_passes, pass_order as ledger_pass_order, uncredited_claims
 from sdf_primitives import validate_sdf_descriptor
 from vertex_paint import VertexPaintError, normalize_vertex_paint
 from subdivision import (
@@ -1135,6 +1137,191 @@ def validate_geometry_descriptor(component_id: str, descriptor: Any, errors: lis
         errors.append(f"component {component_id!r} geometryDescriptor.visualHull cannot combine with subdivide")
 
 
+# Where each attachment primitive that can carry an authored centreline keeps it.
+AUTHORED_PATH_FIELDS = {"curve-sweep": ("curveSweep", "spine"), "tube": ("tubePath", "points")}
+# Below this, in spec units, a path or a section has no extent and the mesh collapses.
+DEGENERATE_EXTENT = 1e-6
+
+
+def scale_triple(component: dict[str, Any], transform: dict[str, Any]) -> tuple[float, float, float]:
+    """The numeric factors `scale_vector` renders, for callers that must do arithmetic with them.
+
+    This exists because `geometry.scale(...)` bakes the factors into the VERTEX DATA and leaves the
+    pivot at scale 1. Anything that describes a component's surface analytically -- a ring stack to
+    stand proud of, say -- therefore has to apply the same factors itself, because no matrix in the
+    scene graph carries them. Reading the surface from the unit form instead put the skull's radius
+    at 0.5 where the geometry actually sits at 0.2.
+    """
+    if "scale" in transform:
+        values = transform.get("scale")
+        if isinstance(values, list) and len(values) == 3 and all(
+            isinstance(item, (int, float)) for item in values
+        ):
+            return (float(values[0]), float(values[1]), float(values[2]))
+        return (1.0, 1.0, 1.0)
+    dimensions = component.get("dimensions")
+    if isinstance(dimensions, dict):
+        radius = dimensions.get("radius")
+        fallback = radius * 2 if isinstance(radius, (int, float)) else 1
+        width = dimensions.get("width", fallback)
+        height = dimensions.get("height", dimensions.get("length", 1))
+        depth = dimensions.get("depth", fallback)
+        if all(isinstance(item, (int, float)) for item in (width, height, depth)):
+            return (float(width), float(height), float(depth))
+    return (1.0, 1.0, 1.0)
+
+
+def section_is_flat(outline: list[list[float]]) -> bool:
+    """Whether every outline point lies on one line, so that the section encloses nothing."""
+    origin = outline[0]
+    far = max(outline, key=lambda point: math.dist(point, origin))
+    reach = math.dist(far, origin)
+    if reach <= DEGENERATE_EXTENT:
+        return True
+    dx, dy = far[0] - origin[0], far[1] - origin[1]
+    return all(abs(dx * (y - origin[1]) - dy * (x - origin[0])) <= DEGENERATE_EXTENT * reach for x, y in outline)
+
+
+def authored_path_problem(primitive: str, block: Any) -> str | None:
+    """Why this `curveSweep` or `tubePath` block cannot become a solid, or None when it can."""
+    points_name = AUTHORED_PATH_FIELDS[primitive][1]
+    section_need = " and a crossSection of at least three [x, y] points" if primitive == "curve-sweep" else ""
+    need = f"it needs at least two [x, y, z] {points_name} points{section_need}"
+
+    def has_points(value: Any, minimum: int, size: int) -> bool:
+        return isinstance(value, list) and len(value) >= minimum and all(
+            as_number_list(point, size) and all(math.isfinite(item) for item in point) for point in value
+        )
+
+    points = block.get(points_name) if isinstance(block, dict) else None
+    if not has_points(points, 2, 3):
+        return need
+    if all(math.dist(point, points[0]) <= DEGENERATE_EXTENT for point in points):
+        return f"every entry in {points_name} is the same point"
+    if primitive == "curve-sweep":
+        # The builder has no default section to sweep, so a bare spine cannot become geometry.
+        section = block.get("crossSection")
+        outline = section.get("points") if isinstance(section, dict) else None
+        if not has_points(outline, 3, 2):
+            return need
+        if section_is_flat(outline):
+            return "its crossSection points lie on one line and enclose no area"
+    else:
+        radius = block.get("radius")
+        if radius is not None and not (is_number(radius) and radius > DEGENERATE_EXTENT):
+            return "its radius is not a positive number"
+    return None
+
+
+def authored_attachment_path(primitive: Any, descriptor: Any) -> list[list[float]] | None:
+    """The centreline an attached `curve-sweep` or `tube` authored for itself, if it can be built.
+
+    Without one, an attached part is a straight member and its two endpoints are its whole shape.
+    With one, the curve IS the shape, and rebuilding it as a cylinder between the endpoints throws
+    the authored geometry away. The generator and this validator both decide on this function, so
+    the budget and the placement check describe the geometry that is actually emitted.
+    """
+    if primitive not in AUTHORED_PATH_FIELDS or not isinstance(descriptor, dict):
+        return None
+    if isinstance(descriptor.get("visualHull"), dict):  # The hull is the geometry; a path beside it is unused.
+        return None
+    block_name, points_name = AUTHORED_PATH_FIELDS[primitive]
+    block = descriptor.get(block_name)
+    return None if authored_path_problem(primitive, block) else block[points_name]
+
+
+def place_points(
+    points: list[list[float]], scale: Sequence[float], rotation: Sequence[float], position: Sequence[float]
+) -> list[list[float]]:
+    """Authored points in the parent's frame: scaled, turned by a Three.js 'XYZ' Euler, then moved."""
+    (cx, cy, cz), (sx, sy, sz) = ([f(angle) for angle in rotation] for f in (math.cos, math.sin))
+    placed = []
+    for point in points:
+        x, y, z = (value * factor for value, factor in zip(point, scale))
+        x, y = x * cz - y * sz, x * sz + y * cz
+        x, z = x * cy + z * sy, z * cy - x * sy
+        y, z = y * cx - z * sx, y * sx + z * cx
+        placed.append([x + position[0], y + position[1], z + position[2]])
+    return placed
+
+
+def distance_to_segment(point: list[float], start: list[float], end: list[float]) -> float:
+    along = [b - a for a, b in zip(start, end)]
+    length_squared = sum(item * item for item in along)
+    offset = sum((p - a) * item for p, a, item in zip(point, start, along))
+    fraction = min(1.0, max(0.0, offset / length_squared)) if length_squared else 0.0
+    return math.dist(point, [a + fraction * item for a, item in zip(start, along)])
+
+
+def validate_authored_attachment_path(component_id: str, component: dict[str, Any], warnings: list[str]) -> None:
+    """Catch the ways an attached curve can be authored and still ship as the wrong part."""
+    primitive = component.get("primitive")
+    descriptor = component.get("geometryDescriptor")
+    attachment = component.get("attachment")
+    if primitive not in AUTHORED_PATH_FIELDS or not isinstance(descriptor, dict) or not isinstance(attachment, dict):
+        return
+    is_implicit = component.get("topologyClass") == "implicit" and isinstance(descriptor.get("sdf"), dict)
+    if is_implicit or isinstance(descriptor.get("visualHull"), dict):
+        return
+    block_name, points_name = AUTHORED_PATH_FIELDS[primitive]
+    if block_name not in descriptor:
+        return
+    block = descriptor[block_name]
+    problem = authored_path_problem(primitive, block)
+    if problem:
+        warnings.append(
+            f"quality: component {component_id!r} geometryDescriptor.{block_name} cannot be built ({problem}), "
+            "so the part is a straight cylinder between its attachment endpoints"
+        )
+        return
+    transform = component.get("transform") if isinstance(component.get("transform"), dict) else {}
+    scale = scale_triple(component, transform)
+    if "scale" not in transform and any(abs(factor - 1) > 0.05 for factor in scale):
+        size = ", ".join(f"{factor:g}" for factor in scale)
+        warnings.append(
+            f"quality: component {component_id!r} sets no transform.scale, so its dimensions multiply the authored "
+            f"{block_name} by [{size}]; set transform.scale to [1, 1, 1] if {block_name} is already in finished "
+            f"units, or to [{size}] to keep this result"
+        )
+    # An authored curve is placed by `transform`, like every other authored shape; `localStart` no
+    # longer moves it. A position left at zero, or at the endpoints' midpoint, was harmless while the
+    # endpoints placed the part and now leaves it off its joint. Whichever frame the path is written
+    # in, a correct one passes near `localStart` once placed, so that is what is measured.
+    start = attachment.get("localStart")
+    if not as_number_list(start, 3):
+        return
+    position, rotation = (
+        transform[field] if as_number_list(transform.get(field), 3) else [0, 0, 0] for field in ("position", "rotation")
+    )
+    path = place_points(block[points_name], scale, rotation, position)
+    centre = [sum(axis) / len(path) for axis in zip(*path)]
+    # A ring is as often written by repeating its first point as with `closed`.
+    closed = bool(block.get("closed")) or math.dist(path[0], path[-1]) <= DEGENERATE_EXTENT
+    segments = list(zip(path, path[1:] + path[:1] if closed else path[1:]))
+    length = sum(math.dist(a, b) for a, b in segments)
+    if primitive == "tube":
+        radius = block.get("radius")
+        reach = 0.05 if radius is None else radius
+    else:
+        reach = max(math.hypot(*point) for point in block["crossSection"]["points"])
+    contact = sum(
+        float(attachment[field])
+        for field in ("embedDepth", "overlap", "gapTolerance")
+        if has_attachment_number(attachment.get(field))
+    )
+    gap = min(distance_to_segment(start, a, b) for a, b in segments)
+    if closed:
+        # A ring around its parent is often anchored at the ring's centre, not on its rim.
+        gap = min(gap, math.dist(centre, start))
+    if gap > contact + max(0.1 * length, reach * max(map(abs, scale))):
+        left = "" if any(position) or any(rotation) else "leaves transform.position at zero, and "
+        warnings.append(
+            f"quality: component {component_id!r} {left}places its authored {block_name}.{points_name} no closer than "
+            f"{gap:.3g} to attachment.localStart; set transform.position to the joint (the endpoints no longer place "
+            "this part), or correct localStart if the part is already where it belongs"
+        )
+
+
 def attachment_emits_cylinder(attachment: Any) -> bool:
     if not isinstance(attachment, dict):
         return False
@@ -1149,6 +1336,78 @@ def emitted_subdivision_primitive(primitive: str, topology_class: Any, descripto
     if topology_class == "implicit":
         return "implicit sdf"
     return resolve_instanced_cluster_base(primitive, descriptor, VALID_PRIMITIVES)
+
+
+HINGE_FIELDS = {"axisStart", "axisEnd", "restAngleDeg"}
+MIN_HINGE_AXIS_LENGTH = 1e-6
+
+
+def validate_hinge(component_id: str, hinge: Any, errors: list[str]) -> None:
+    """A hinge is an axis line in the PARENT's frame, the frame transform.position is in."""
+    if hinge is None:
+        return
+    label = f"component {component_id!r} hinge"
+    if not isinstance(hinge, dict):
+        errors.append(f"{label} must be an object with axisStart, axisEnd and optional restAngleDeg")
+        return
+    # Refused, not ignored: a misspelt restAngleDeg would silently build the part shut.
+    unknown = sorted(str(key) for key in set(hinge) - HINGE_FIELDS)
+    if unknown:
+        errors.append(f"{label} has unknown field(s) {', '.join(unknown)}; use {', '.join(sorted(HINGE_FIELDS))}")
+
+    def finite(value: Any) -> bool:
+        try:
+            return is_number(value) and math.isfinite(value)
+        except OverflowError:
+            return False
+
+    points = [hinge.get("axisStart"), hinge.get("axisEnd")]
+    valid = [isinstance(point, list) and len(point) == 3 and all(map(finite, point)) for point in points]
+    for field, ok in zip(("axisStart", "axisEnd"), valid):
+        if not ok:
+            errors.append(f"{label}.{field} must be three finite numbers in the parent's frame")
+    if all(valid):
+        length = math.dist(*points)
+        if length < MIN_HINGE_AXIS_LENGTH:
+            errors.append(f"{label}.axisStart and axisEnd coincide, so the hinge has no axis direction")
+        elif not math.isfinite(length):
+            errors.append(f"{label}.axisStart and axisEnd are too far apart to measure")
+    if "restAngleDeg" in hinge and not finite(hinge["restAngleDeg"]):
+        errors.append(f"{label}.restAngleDeg must be a finite number of degrees")
+
+
+def validate_hinges_against_rig(spec: dict[str, Any], errors: list[str]) -> None:
+    """Refuse a hinge that would have to move a skinned mesh.
+
+    On the bone track the generator bakes a boned component's mesh to model space and reparents it
+    to the root, so nothing above its pivot reaches it: the hinge would turn and the part would not.
+    """
+    assessment = spec.get("preSpecAssessment")
+    object_class = assessment.get("objectClass") if isinstance(assessment, dict) else None
+    domain = object_class.get("primaryDomain") if isinstance(object_class, dict) else None
+    rig = spec.get("rig")
+    bones = rig.get("bones") if isinstance(rig, dict) else None
+    components = spec.get("componentTree")
+    if domain not in ("character", "hybrid") or not isinstance(bones, list) or not isinstance(components, list):
+        return
+    by_id = {
+        component["id"]: component
+        for component in components
+        if isinstance(component, dict) and isinstance(component.get("id"), str)
+    }
+    reported: set[str] = set()
+    for bone in bones:
+        skinned = (bone.get("component") or bone.get("id")) if isinstance(bone, dict) else None
+        current, seen = skinned, set()
+        while isinstance(current, str) and current in by_id and current not in seen:
+            seen.add(current)
+            if by_id[current].get("hinge") is not None and current not in reported:
+                reported.add(current)
+                errors.append(
+                    f"component {current!r} hinge cannot move {skinned!r}: that part is skinned to a rig bone, "
+                    "and skinned meshes follow bones, not component pivots. Rotate the bone, or drop the hinge"
+                )
+            current = by_id[current].get("parent")
 
 
 def validate_subdivision_budget(
@@ -1185,7 +1444,9 @@ def validate_subdivision_budget(
             "because generated PlaneGeometry has open boundary edges"
         )
         return
-    uses_attachment_cylinder = attachment_emits_cylinder(attachment)
+    uses_attachment_cylinder = (
+        attachment_emits_cylinder(attachment) and authored_attachment_path(primitive, descriptor) is None
+    )
     if emitted_primitive == "torus" and not uses_attachment_cylinder:
         errors.append(
             f"component {component_id!r} geometryDescriptor.subdivide.iterations torus subdivision topology is unsupported "
@@ -1194,9 +1455,16 @@ def validate_subdivision_budget(
         return
     source_faces = ATTACHMENT_CYLINDER_SUBDIVISION_SOURCE_FACES if uses_attachment_cylinder else SUBDIVISION_SOURCE_FACE_ESTIMATES.get(emitted_primitive)
     if source_faces is None:
+        # The same part subdivided before its authored path was honoured, so say what changed.
+        reason = (
+            f"; an attached {primitive} with its own {AUTHORED_PATH_FIELDS[primitive][0]} is built along that path, "
+            "not as the attachment cylinder, so remove subdivide"
+            if isinstance(attachment, dict) and authored_attachment_path(primitive, descriptor) is not None
+            else ""
+        )
         errors.append(
             f"component {component_id!r} geometryDescriptor.subdivide.iterations cannot statically budget "
-            f"emitted primitive {emitted_primitive!r}; subdivision is unsupported for this generator path"
+            f"emitted primitive {emitted_primitive!r}; subdivision is unsupported for this generator path{reason}"
         )
         return
     projected_faces = source_faces * (4**iterations)
@@ -1578,6 +1846,7 @@ def validate_components(
             for field in ("position", "rotation", "scale"):
                 if field in transform and not as_number_list(transform[field], 3):
                     errors.append(f"component {component_id!r} transform.{field} must be [number, number, number]")
+        validate_hinge(component_id, component.get("hinge"), errors)
         validate_action_profile(component_id, component.get("actionProfile"), errors, warnings)
         validate_attachment(
             component_id,
@@ -1587,6 +1856,7 @@ def validate_components(
             errors,
             warnings,
         )
+        validate_authored_attachment_path(component_id, component, warnings)
         for field in ("deformations", "joints", "seams", "localFeatures"):
             value = component.get(field)
             if value is not None and not isinstance(value, list):
@@ -2154,46 +2424,6 @@ def validate_build_passes(spec: dict[str, Any], errors: list[str], warnings: lis
     return ids
 
 
-def review_completes_pass(
-    spec: dict[str, Any],
-    entry: dict[str, Any],
-    pass_id: str,
-) -> bool:
-    if entry.get("passId") != pass_id or entry.get("action") != "continue":
-        return False
-    visual = entry.get("visualEvidence")
-    if pass_id in VISUAL_PASS_IDS:
-        if not (
-            isinstance(visual, dict)
-            and visual.get("renderScreenshot")
-            and visual.get("comparisonImage")
-        ):
-            return False
-        score = entry.get("aiVisionScore")
-        threshold = entry.get("visualAcceptanceThreshold", 0.7)
-        if not is_number(score) or not is_number(threshold) or float(score) < float(threshold):
-            return False
-        if feature_gate_failures(spec, entry, pass_id):
-            return False
-    return True
-
-
-def completed_passes_from_history(spec: dict[str, Any], pass_ids: list[str]) -> list[str]:
-    history = spec.get("reviewHistory", [])
-    if not isinstance(history, list):
-        return []
-    completed: list[str] = []
-    for pass_id in pass_ids:
-        if any(
-            isinstance(entry, dict) and review_completes_pass(spec, entry, pass_id)
-            for entry in history
-        ):
-            completed.append(pass_id)
-        else:
-            break
-    return completed
-
-
 def validate_sculpt_pipeline(
     spec: dict[str, Any],
     build_pass_ids: list[str],
@@ -2229,8 +2459,15 @@ def validate_sculpt_pipeline(
     completed = pipeline.get("completedPasses", [])
     validate_string_array(completed, "sculptPipeline.completedPasses", errors)
     if isinstance(completed, list):
-        expected = completed_passes_from_history(spec, pass_order_ids or build_pass_ids)
-        if list(completed) != expected:
+        expected = completed_passes(spec, ledger_pass_order(spec))
+        claims = uncredited_claims(spec, expected)
+        if claims:
+            warnings.append(
+                "quality: sculptPipeline.completedPasses is out of sync with reviewHistory: it claims "
+                f"{', '.join(claims)} but the ledger credits {', '.join(expected) or 'no pass'}; "
+                "run stage3_build/orchestrate_passes.py sync <spec> --in-place"
+            )
+        elif list(completed) != expected:
             warnings.append("sculptPipeline.completedPasses is out of sync with reviewHistory; run stage3_build/orchestrate_passes.py sync")
         for pass_id in completed:
             if pass_id not in (pass_order_ids or build_pass_ids):
@@ -2840,6 +3077,7 @@ def validate_spec(spec: dict[str, Any]) -> tuple[list[str], list[str]]:
     validate_detail_inventory(spec, errors, warnings)
     validate_character_track(spec, errors, warnings)
     validate_rig_admission(spec, errors, warnings)
+    validate_hinges_against_rig(spec, errors)
     if suitability == "pass" and spec.get("risks"):
         warnings.append("suitability is pass but risks are present; confirm they are acceptable")
     return errors, warnings
