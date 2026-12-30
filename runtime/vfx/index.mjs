@@ -10,6 +10,7 @@ import * as atmosphere from './atmosphere.mjs';
 import * as spirit from './spirit.mjs';
 import * as camera from './camera-fx.mjs';
 import * as sound from './sound.mjs';
+import * as wind from './wind.mjs';
 import { QUALITY } from './core.mjs';
 import { createWeaponSkill as compose } from './weapon-skill.mjs';
 
@@ -27,15 +28,16 @@ export const { createAtmosphere } = atmosphere;
 export const { createSpirit } = spirit;
 export const { createCameraFx } = camera;
 export const { createSound } = sound;
+export const { createWind } = wind;
 
-const entries = [lightning, fire, smoke, trail, shockwave, destruction, energy, particles, atmosphere, spirit, camera, sound];
+const entries = [lightning, fire, smoke, trail, shockwave, destruction, energy, particles, atmosphere, spirit, camera, sound, wind];
 export const META = Object.freeze(Object.fromEntries(entries.map(({ META }) => [META.id, META])));
 export const CATALOGUE = Object.freeze({ modules: Object.freeze(Object.values(META)), quality: QUALITY });
 
 export const WEAPON_VFX_MODULES = Object.freeze({
   lightning: createLightning, fire: createFire, smoke: createSmoke, 'weapon-trail': createWeaponTrail,
   shockwave: createShockwave, destruction: createDestruction, energy: createEnergy, particles: createParticles,
-  atmosphere: createAtmosphere, spirit: createSpirit,
+  atmosphere: createAtmosphere, spirit: createSpirit, wind: createWind,
   'camera-fx': (THREE, parent, { camera, ...options }) => createCameraFx(THREE, camera, { ...options, parent }),
   sound: (_THREE, _parent, { audio, seed }) => createSound({ seed, ...audio }),
 });

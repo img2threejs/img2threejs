@@ -189,4 +189,80 @@ export const PRESETS = {
       } } },
     ],
   },
+  'gale-dance': {
+    duration: 4.58,
+    cues: [
+      { id: 'gale-unfold', at: .10, anchor: 'weapon', optional: ['weapon-trail'], vfx: {
+        'weapon-trail': { ...trail(.25, .38, .62, '#75d3c7'), history: .15, referenceSpeed: 9, tear: .74 },
+        sound: sound('air-rip', .19, .24, 1.68),
+      } },
+      { id: 'gale-cut-1', at: .29, anchor: 'weapon', hitStop: .032, vfx: {
+        wind: { look: 'blade', duration: .53, radius: 1.72, speed: 20.5, heading: -66, roll: 66, body: 1.55,
+          density: .62, color: '#83edd6', carriedColor: '#f1b4a8' },
+        'camera-fx': { duration: .24, kick: .13, yaw: -41, lift: -.10, shake: 1.05, fov: -1.2 },
+        sound: sound('slash', .25, .52, 1.46),
+      } },
+      { id: 'gale-dust-1', at: .34, anchor: 'ground', vfx: {
+        particles: { duration: .47, count: 170, speed: 8.1, size: .031, spread: .51, color: '#dfc79d', dustColor: '#908075' },
+      } },
+      { id: 'gale-backhand', at: .52, anchor: 'weapon', optional: ['weapon-trail'], vfx: {
+        'weapon-trail': { ...trail(.24, .54, .72, '#7cd8f8'), history: .17, referenceSpeed: 8.5 },
+        sound: sound('air-rip', .19, .28, 1.45),
+      } },
+      { id: 'gale-cut-2', at: .69, anchor: 'weapon', hitStop: .038, vfx: {
+        wind: { look: 'blade', duration: .60, radius: 1.95, speed: 21, heading: 86, roll: -62, body: 1.62,
+          density: .72, color: '#8cd6f5', carriedColor: '#f6b7ab' },
+        'camera-fx': { duration: .28, kick: .19, yaw: 44, lift: .08, shake: 1.26, fov: -1.65 },
+        sound: sound('slash', .31, .64, 1.08),
+      } },
+      { id: 'gale-dust-2', at: .74, anchor: 'ground', vfx: {
+        smoke: { duration: .61, radius: 2.22, height: .51, density: .22, light: .72,
+          heading: 52, color: '#85786c', lightColor: '#b9eaff' },
+      } },
+      { id: 'gale-reversal', at: .92, anchor: 'weapon', optional: ['weapon-trail'], vfx: {
+        'weapon-trail': { ...trail(.53, .72, .82, '#a2f9dd', 'heavy'), history: .24, referenceSpeed: 9, tear: .88 },
+        sound: sound('air-rip', .29, .41, .91),
+      } },
+      { id: 'gale-cut-3', at: 1.20, anchor: 'weapon', hitStop: .048, vfx: {
+        wind: { look: 'blade', duration: .68, radius: 3.17, speed: 16.5, heading: 5, roll: 53, body: 1.32,
+          density: .84, color: '#a1f8e1', carriedColor: '#ffc9ae' },
+        'camera-fx': { duration: .35, kick: .25, yaw: -12, lift: .2, shake: 1.7, fov: -2.25 },
+        sound: sound('stone-break', .46, .83, .98),
+      } },
+      { id: 'gale-dust-3', at: 1.24, anchor: 'ground', vfx: {
+        smoke: { duration: .75, radius: 2.94, height: 1.03, density: .36, light: 1.54, color: '#a18d78', lightColor: '#bff3e8' },
+        particles: { duration: .57, count: 300, speed: 11.9, size: .032, spread: .62, color: '#ead4b1', dustColor: '#8e8275' },
+      } },
+      { id: 'gale-whirl-pull', at: 1.42, anchor: 'ground', optional: ['weapon-trail'], vfx: {
+        'weapon-trail': { ...trail(.50, .45, .71, '#9ce0c7'), history: .22, referenceSpeed: 11, tear: .90 },
+        sound: sound('air-rip', .21, .34, .88),
+      } },
+      { id: 'gale-whirl', at: 1.61, anchor: 'ground', hitStop: .036, vfx: {
+        wind: { look: 'whirl', duration: 1.12, radius: 2.62, height: 5.05, speed: 9.7, density: .94,
+          body: 1.10, color: '#99e1d2', dustColor: '#ae9580', carriedColor: '#efae97' },
+        smoke: { duration: 1.13, radius: 2.30, height: .82, density: .30, light: 1.35, color: '#a18a75', lightColor: '#a9e5d4' },
+        'camera-fx': { duration: .41, kick: .19, yaw: -74, lift: .22, shake: 1.33, fov: -.80 },
+        sound: sound('wind-whirl', 1.0, .75, 1.04),
+      } },
+      { id: 'gale-release', at: 2.77, anchor: 'weapon', optional: ['weapon-trail'], vfx: {
+        'weapon-trail': { ...trail(.51, .87, .88, '#a7f6d9', 'heavy'), history: .20, referenceSpeed: 7.8, tear: .83 },
+      } },
+      { id: 'gale-gust', at: 2.95, anchor: 'ground', hitStop: .062, vfx: {
+        wind: { look: 'gust', duration: 1.60, radius: 5.60, height: 5.60, speed: 21.8, heading: 24, density: 1,
+          size: 1.31, body: 1.38, opacity: .97, grit: .88, color: '#b5f7db', carriedColor: '#ffbca6', dustColor: '#bc9a7c' },
+        destruction: { duration: 1.60, lastingDamage: true, radius: 4.85, lift: .83, force: 1.29, pieces: 36, bounce: .24,
+          color: '#655d54', crackColor: '#a0e0c9', impulse: .023, heatLife: .25 },
+        shockwave: { duration: .44, radius: 2.31, height: .26, dust: .66, intensity: .66, color: '#b2efda' },
+        'camera-fx': { duration: .49, kick: .43, yaw: 17, lift: .23, shake: 2.35, fov: -3.6 },
+        sound: sound('heavy-impact', 1.40, 1.32, .99),
+      } },
+      { id: 'gale-wake', at: 3.01, anchor: 'ground', vfx: {
+        smoke: { duration: 1.52, radius: 5.55, height: 2.47, density: .43, light: 1.83, afterlight: .48,
+          heading: 24, color: '#a28d80', lightColor: '#c5e8d3' },
+        particles: { duration: 1.17, count: 590, speed: 15.2, gravity: 10.5, spread: .77, size: .031,
+          color: '#fbd9ad', dustColor: '#baa58c' },
+        sound: sound('air-rip', .68, .86, .68),
+      } },
+    ],
+  },
 };

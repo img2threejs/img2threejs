@@ -14,7 +14,7 @@ from forge.vfx.brief import identifier
 
 BEATS = ("anticipation", "commitment", "contact", "consequence", "aftermath")
 MODULES = frozenset(("lightning", "fire", "smoke", "weapon-trail", "shockwave", "destruction",
-                     "energy", "particles", "atmosphere", "spirit", "camera-fx", "sound"))
+                     "energy", "particles", "atmosphere", "spirit", "camera-fx", "sound", "wind"))
 TIERS = ("mobile", "desktop", "cinematic")
 COUNTS = ("particles", "lights", "debris")
 RESOURCES = (*COUNTS, "postScale")
