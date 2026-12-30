@@ -493,6 +493,42 @@ class PipelineTest(unittest.TestCase):
         self.assertNotIn("function buildLatheGeometry", ts)
         self.assertNotIn("function buildCurveSweepGeometry", ts)
 
+    def _repetition_builders(self, **system):
+        # (called, defined) build* helpers for a box component plus one repetition system.
+        run("stage2_spec/new_sculpt_spec.py", "Oak", "--out", self.spec)
+        spec = json.loads(self.spec.read_text())
+        spec["componentTree"][0]["primitive"] = "box"
+        spec["repetitionSystems"] = [{"id": "bolts", "level": "macro", "count": 6, "parent": "root", **system}]
+        self.spec.write_text(json.dumps(spec))
+        out = self.dir / "createOakModel.ts"
+        r = run("stage3_build/generate_threejs_factory.py", self.spec, "--out", out, "--force")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        ts = out.read_text()
+        defined = set(re.findall(r"function (build\w+)\(", ts))
+        called = set(re.findall(r"(?<!function )\b(build\w+)\(", ts))
+        return called, defined
+
+    def test_repetition_system_primitive_emits_its_helper(self):
+        # Regression: a repetition system calls geometry_for() with its own primitive, but the
+        # helper gate only read componentTree, so the helper was called and never defined.
+        for primitive in ("tube", "lathe", "extrude", "curve-sweep", "ground-blade", "tapered-sweep", "capsule"):
+            with self.subTest(primitive=primitive):
+                called, defined = self._repetition_builders(primitive=primitive)
+                self.assertTrue(called, f"{primitive} emitted no build*() call; test is not exercising a helper")
+                self.assertEqual(called, defined)
+
+    def test_skipped_repetition_system_emits_no_helper(self):
+        # A system the emitter skips must not leave an unused helper (noUnusedLocals).
+        run("stage2_spec/new_sculpt_spec.py", "Oak", "--out", self.spec)
+        built_id = json.loads(self.spec.read_text())["componentTree"][0]["id"]
+        for reason, system in (
+            ("level outside this pass", {"level": "micro"}),
+            ("no instances", {"count": 0}),
+            ("members already built", {"elementComponentIds": [built_id]}),
+        ):
+            with self.subTest(reason=reason):
+                self.assertEqual(self._repetition_builders(primitive="tube", **system), (set(), set()))
+
     def test_repetition_system_emits_instanced_mesh(self):
         # Repeated parts (teeth/fasteners/spokes) must render as ONE THREE.InstancedMesh
         # (single draw call), not a per-instance Mesh clone loop (real-time perf principle).
