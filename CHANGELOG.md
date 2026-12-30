@@ -56,9 +56,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- `generate_threejs_factory.py --force` no longer destroys a factory that was edited by hand. When the
-  file it replaces differs from the new one, the old file stays beside it as `<out>.<n>.bak` and
-  stderr names it (#165). Emitted code, stdout and exit codes are unchanged.
+- `generate_threejs_factory.py --force` no longer destroys a factory that was edited by hand. The
+  edited file stays beside the new one as `<out>.<n>.bak` and stderr names it (#165). A written factory
+  now ends with one comment line that holds a digest of its text; that is how an edit is recognised. A
+  factory from an earlier version has no such line, so it is kept once. Stdout and exit codes are unchanged.
 
 ### Earlier changes
 

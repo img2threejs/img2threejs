@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import re
@@ -4056,12 +4057,22 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
     return "\n".join(lines)
 
 
-def keep_replaced(output: Path, rendered: str) -> Path | None:
-    """Copy the factory `--force` is about to replace. Edits made in it since may exist nowhere else."""
+STAMP = "// generated, unedited while this matches the text above: sha256 "
+
+
+def stamped(text: str) -> str:
+    """End a factory with a digest of itself, so that a later `--force` can tell whether anyone edited it."""
+    body = text.rstrip("\n")
+    return f"{body}\n{STAMP}{hashlib.sha256(body.encode('utf-8')).hexdigest()}\n"
+
+
+def keep_replaced(output: Path) -> Path | None:
+    """Copy the factory `--force` is about to replace, unless it is still exactly what was generated."""
     if not output.is_file():
         return None
     existing = output.read_bytes()
-    if not existing.strip() or existing.replace(b"\r\n", b"\n") == rendered.encode("utf-8"):
+    text = existing.replace(b"\r\n", b"\n").decode("utf-8", "replace")
+    if not text.strip() or stamped(text.rpartition(STAMP)[0]) == text:
         return None
     number = 1
     while (kept := output.with_name(f"{output.name}.{number}.bak")).exists():
@@ -4083,7 +4094,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument(
         "--force",
         action="store_true",
-        help="Replace an existing --out. If its content differs, the old file stays beside it as <out>.<n>.bak.",
+        help="Replace an existing --out. If it was edited since it was generated, the old file stays as <out>.<n>.bak.",
     )
     parser.add_argument(
         "--allow-nonstrict",
@@ -4125,17 +4136,17 @@ def main(argv: list[str]) -> int:
         parser.error(f"{output} already exists; use --force to overwrite")
     output.parent.mkdir(parents=True, exist_ok=True)
     try:
-        rendered = generate(spec, pass_id)
+        rendered = stamped(generate(spec, pass_id))
     except GeometryNotImplementedError as exc:
         parser.error(
             f"primitive {str(exc)!r} is accepted by validation but has no codegen "
             f"implementation yet in geometry_for() — refine-spec to a supported primitive "
             f"or implement it before generating this component"
         )
-    kept = keep_replaced(output, rendered)
+    kept = keep_replaced(output)
     output.write_text(rendered, encoding="utf-8")
     if kept:
-        print(f"kept the replaced file as {kept}; any hand edits in it are not in the new file", file=sys.stderr)
+        print(f"kept the replaced file as {kept}; its hand edits are not in the new file", file=sys.stderr)
     print(output)
     return 0
 

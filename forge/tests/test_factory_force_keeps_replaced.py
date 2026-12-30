@@ -50,8 +50,10 @@ class FactoryForceKeepsReplacedTest(unittest.TestCase):
         self.assertEqual(result.stdout.strip(), str(self.out.resolve()))
         # A replayed command and a later pass must not push the first copy out.
         self.generate("--force")
-        self.assertEqual(self.kept(), [first.name])
         self.generate("--force", name="Other object")
+        self.assertEqual(self.kept(), [first.name])
+        self.edit()
+        self.generate("--force")
         self.assertEqual(self.kept(), [first.name, "createObjectModel.ts.2.bak"])
         self.assertEqual(first.read_bytes(), edited)
 
@@ -61,6 +63,23 @@ class FactoryForceKeepsReplacedTest(unittest.TestCase):
             self.edit()
             self.assertIn(".1.bak", self.generate("--force").stderr)
         self.assertEqual(self.kept(), ["createObjectModel.ts.1.bak"])
+
+    def test_an_edit_anywhere_or_a_file_from_an_older_version_is_kept(self):
+        self.generate()
+        clean = self.out.read_text()
+        lines = clean.splitlines(keepends=True)
+        for number, existing in enumerate((
+            clean.replace("0.", "0.0", 1), "".join(lines[1:]), "".join(lines[:-1]), clean + "\n// end\n",
+        ), 1):
+            self.out.write_text(existing)
+            self.generate("--force")
+            self.assertEqual(self.out.read_text(), clean)
+            self.assertEqual((self.dir / f"createObjectModel.ts.{number}.bak").read_text(), existing)
+
+    def test_an_unedited_factory_of_another_pass_or_spec_is_not_kept(self):
+        self.generate("--pass-id", "blockout")
+        self.generate("--force", "--pass-id", "structural-pass", name="Other object")
+        self.assertEqual(self.kept(), [])
 
     def test_nothing_is_kept_when_nothing_is_lost(self):
         self.generate()
