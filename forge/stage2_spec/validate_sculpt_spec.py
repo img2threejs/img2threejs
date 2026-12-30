@@ -1338,6 +1338,78 @@ def emitted_subdivision_primitive(primitive: str, topology_class: Any, descripto
     return resolve_instanced_cluster_base(primitive, descriptor, VALID_PRIMITIVES)
 
 
+HINGE_FIELDS = {"axisStart", "axisEnd", "restAngleDeg"}
+MIN_HINGE_AXIS_LENGTH = 1e-6
+
+
+def validate_hinge(component_id: str, hinge: Any, errors: list[str]) -> None:
+    """A hinge is an axis line in the PARENT's frame, the frame transform.position is in."""
+    if hinge is None:
+        return
+    label = f"component {component_id!r} hinge"
+    if not isinstance(hinge, dict):
+        errors.append(f"{label} must be an object with axisStart, axisEnd and optional restAngleDeg")
+        return
+    # Refused, not ignored: a misspelt restAngleDeg would silently build the part shut.
+    unknown = sorted(str(key) for key in set(hinge) - HINGE_FIELDS)
+    if unknown:
+        errors.append(f"{label} has unknown field(s) {', '.join(unknown)}; use {', '.join(sorted(HINGE_FIELDS))}")
+
+    def finite(value: Any) -> bool:
+        try:
+            return is_number(value) and math.isfinite(value)
+        except OverflowError:
+            return False
+
+    points = [hinge.get("axisStart"), hinge.get("axisEnd")]
+    valid = [isinstance(point, list) and len(point) == 3 and all(map(finite, point)) for point in points]
+    for field, ok in zip(("axisStart", "axisEnd"), valid):
+        if not ok:
+            errors.append(f"{label}.{field} must be three finite numbers in the parent's frame")
+    if all(valid):
+        length = math.dist(*points)
+        if length < MIN_HINGE_AXIS_LENGTH:
+            errors.append(f"{label}.axisStart and axisEnd coincide, so the hinge has no axis direction")
+        elif not math.isfinite(length):
+            errors.append(f"{label}.axisStart and axisEnd are too far apart to measure")
+    if "restAngleDeg" in hinge and not finite(hinge["restAngleDeg"]):
+        errors.append(f"{label}.restAngleDeg must be a finite number of degrees")
+
+
+def validate_hinges_against_rig(spec: dict[str, Any], errors: list[str]) -> None:
+    """Refuse a hinge that would have to move a skinned mesh.
+
+    On the bone track the generator bakes a boned component's mesh to model space and reparents it
+    to the root, so nothing above its pivot reaches it: the hinge would turn and the part would not.
+    """
+    assessment = spec.get("preSpecAssessment")
+    object_class = assessment.get("objectClass") if isinstance(assessment, dict) else None
+    domain = object_class.get("primaryDomain") if isinstance(object_class, dict) else None
+    rig = spec.get("rig")
+    bones = rig.get("bones") if isinstance(rig, dict) else None
+    components = spec.get("componentTree")
+    if domain not in ("character", "hybrid") or not isinstance(bones, list) or not isinstance(components, list):
+        return
+    by_id = {
+        component["id"]: component
+        for component in components
+        if isinstance(component, dict) and isinstance(component.get("id"), str)
+    }
+    reported: set[str] = set()
+    for bone in bones:
+        skinned = (bone.get("component") or bone.get("id")) if isinstance(bone, dict) else None
+        current, seen = skinned, set()
+        while isinstance(current, str) and current in by_id and current not in seen:
+            seen.add(current)
+            if by_id[current].get("hinge") is not None and current not in reported:
+                reported.add(current)
+                errors.append(
+                    f"component {current!r} hinge cannot move {skinned!r}: that part is skinned to a rig bone, "
+                    "and skinned meshes follow bones, not component pivots. Rotate the bone, or drop the hinge"
+                )
+            current = by_id[current].get("parent")
+
+
 def validate_subdivision_budget(
     component_id: str,
     primitive: Any,
@@ -1774,6 +1846,7 @@ def validate_components(
             for field in ("position", "rotation", "scale"):
                 if field in transform and not as_number_list(transform[field], 3):
                     errors.append(f"component {component_id!r} transform.{field} must be [number, number, number]")
+        validate_hinge(component_id, component.get("hinge"), errors)
         validate_action_profile(component_id, component.get("actionProfile"), errors, warnings)
         validate_attachment(
             component_id,
@@ -3004,6 +3077,7 @@ def validate_spec(spec: dict[str, Any]) -> tuple[list[str], list[str]]:
     validate_detail_inventory(spec, errors, warnings)
     validate_character_track(spec, errors, warnings)
     validate_rig_admission(spec, errors, warnings)
+    validate_hinges_against_rig(spec, errors)
     if suitability == "pass" and spec.get("risks"):
         warnings.append("suitability is pass but risks are present; confirm they are acceptable")
     return errors, warnings

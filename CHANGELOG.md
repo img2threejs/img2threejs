@@ -63,6 +63,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Tests: `test_optional_vision_adapter_smoke.py` runs `health`, `segment` and `depth` against the real weights when
   `IMG2THREEJS_VISION_SMOKE=1` is set. It skips otherwise.
 
+### Added
+
+- A component can declare `hinge: {axisStart, axisEnd, restAngleDeg}`, an axis line in its parent's
+  frame, so lids, doors, covers and carton panels turn about an edge instead of their own centre
+  (#118). The factory exposes the fold as `sculptRuntime.hinges[id].rotation.y`, in radians;
+  children of a hinged part swing with it, so hinges chain. The authored transform is the angle-0
+  pose. Specs without a hinge generate the same source as before. Validation refuses a hinge
+  without a usable axis, and one that would have to move a skinned mesh.
+  Contract: `grimoire/readiness/joint_attachment.md`.
+
 ### Fixed
 
 - An attached `curve-sweep` or `tube` that authors its own path (`geometryDescriptor.curveSweep.spine`

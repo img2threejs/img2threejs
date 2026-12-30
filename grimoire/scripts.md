@@ -82,7 +82,8 @@ First enforces `strict-quality`; if that gate fails it prints a machine-readable
 optionally writes it with `--blocked-report`, and does not create or overwrite the factory. It emits
 a TypeScript Three.js `Group` factory for the **current unlocked pass only**. Passing a
 future `--pass-id` fails until earlier passes are reviewed `continue`. Output exposes
-`root.userData.sculptRuntime` (nodes/meshes/sockets/colliders/destructionGroups) — hand-refine it.
+`root.userData.sculptRuntime` (nodes/meshes/sockets/colliders/destructionGroups,
+plus hinges when the spec declares one) — hand-refine it.
 `--allow-nonstrict` is reserved for legacy test fixtures and must not be used for production output.
 
 ### Executed geometry gates before browser capture
