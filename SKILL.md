@@ -308,8 +308,7 @@ Flags: `grimoire/scripts.md`. Never let a script *score* visuals — that is the
    The [optional action runtime](docs/action-runtime.md) adds projected-size LOD for static meshes
    and synchronized ring/SFX cues. It does not replace this offline budget or change Forge defaults.
 7. Render the current pass in a browser/preview, capture a screenshot at a review viewpoint.
-   `blockout`: also capture it
-   [map-stripped](grimoire/feedback/render_capture.md#map-stripped-blockout-render).
+   `blockout`: also [map-stripped](grimoire/feedback/render_capture.md#map-stripped-blockout-render).
 7a. **Off-axis and placement gates — a single review viewpoint is not evidence about the model.**
    Capture a turntable, not one frame, and run all three; each catches defects older gates pass:
    `forge/stage4_review/turntable_gate.py --capture 0=front.png --capture 90=right.png --capture 180=rear.png --capture 270=left.png --json`
@@ -323,7 +322,7 @@ Flags: `grimoire/scripts.md`. Never let a script *score* visuals — that is the
    `missingAzimuths` before believing a clean verdict: each names what went unchecked.
 8. **Run deterministic gates before AI vision.** MUST read
    `grimoire/review/gates_reference.md` and `grimoire/review/self_correction.md` completely.
-   Record passing Tier 1:
+   Record Tier 1:
    `forge/stage4_review/diagnose_render.py --reference <img> --render <shot> --spec object-sculpt-spec.json --pass-id <pass> --in-place`
    (`blockout`: add `--map-stripped-render <stripped-shot>`); for non-planar forms also run
    `forge/stage4_review/diagnose_render_multi_angle.py` with the fixed view and at least two orbit
