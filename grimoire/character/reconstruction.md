@@ -45,7 +45,7 @@ Define joints as a minimal skeleton, matched to the reference silhouette and lim
 - neck -> left/right shoulder -> elbow -> wrist
 - root -> left/right hip -> knee -> ankle
 
-For each joint record an approximate angle `[x, y, z]` (degrees, relative to rest pose) read off the silhouette. Prioritize matching:
+For each joint record an approximate angle `[x, y, z]` (degrees, relative to rest pose) read off the silhouette. The rest pose is the template's own stance: arms hanging, already about 11 degrees out from the body, legs straight, facing +Z. Angles turn about the model's axes, so the same sign turns both arms the same way in the front view: `z` 15 lifts the left arm (at +X) outward and moves the right arm inward, and the right arm needs -15. Prioritize matching:
 
 1. overall stance (weight distribution, contrapposto vs symmetric)
 2. limb angles at shoulders/hips (these dominate perceived pose match)
