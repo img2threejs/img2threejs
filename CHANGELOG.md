@@ -73,6 +73,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   without a usable axis, and one that would have to move a skinned mesh.
   Contract: `grimoire/readiness/joint_attachment.md`.
 
+### Changed
+
+- New specs state how to judge `surface-pass` on dark, rough materials (#120). There a normal map moves
+  the lit band by only a few levels out of 255, so detail is compared relative to that band's brightness
+  and to a relief-free patch of the reference, and relief the map cannot show needs displacement or
+  geometry. `grimoire/feedback/shading_realism.md` explains the steps. No gate or threshold changed, and
+  existing specs keep their acceptance text.
+
 ### Fixed
 
 - An attached `curve-sweep` or `tube` that authors its own path (`geometryDescriptor.curveSweep.spine`
