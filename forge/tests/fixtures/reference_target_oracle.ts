@@ -822,3 +822,4 @@ export function createTradeItHardCaseInspectControls(
   controls.autoRotate = false;
   return controls;
 }
+// generated, unedited while this matches the text above: sha256 795eaee92510dbcde4c6b1c11d7b22a234e1ba66089166fb52a62f248363a51d

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import re
@@ -2319,6 +2320,15 @@ def _rig_weight_function_lines(spec: dict[str, Any], ordered: list[dict[str, Any
     ]
 
 
+STAMP = "// generated, unedited while this matches the text above: sha256 "
+
+
+def stamped(text: str) -> str:
+    """End a factory with a digest of itself, so that a later `--force` can tell whether anyone edited it."""
+    body = text.rstrip("\n")
+    return f"{body}\n{STAMP}{hashlib.sha256(body.encode('utf-8')).hexdigest()}\n"
+
+
 def _realised_part_ids(components: list[dict[str, Any]]) -> set[str]:
     """Ids that already exist as built geometry: components in their own right, plus the SDF
     primitives that make up an implicit component. A repetition system naming these is describing
@@ -4126,7 +4136,24 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
             "",
         ]
     )
-    return "\n".join(lines)
+    return stamped("\n".join(lines))
+
+
+def keep_replaced(output: Path) -> Path | None:
+    """Copy the factory `--force` is about to replace, unless it is still exactly what was generated."""
+    if not output.is_file():
+        return None
+    existing = output.read_bytes()
+    text = existing.replace(b"\r\n", b"\n").decode("utf-8", "replace")
+    if not text.strip() or stamped(text.rpartition(STAMP)[0]) == text:
+        return None
+    number = 1
+    while (kept := output.with_name(f"{output.name}.{number}.bak")).exists():
+        if kept.read_bytes() == existing:
+            return kept
+        number += 1
+    kept.write_bytes(existing)
+    return kept
 
 
 def main(argv: list[str]) -> int:
@@ -4137,7 +4164,11 @@ def main(argv: list[str]) -> int:
         "--pass-id",
         help="Build pass to generate. Defaults to the current unlocked sculptPipeline pass.",
     )
-    parser.add_argument("--force", action="store_true")
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Replace an existing --out. If it was edited since it was generated, the old file stays as <out>.<n>.bak.",
+    )
     parser.add_argument(
         "--allow-nonstrict",
         action="store_true",
@@ -4185,7 +4216,10 @@ def main(argv: list[str]) -> int:
             f"implementation yet in geometry_for() — refine-spec to a supported primitive "
             f"or implement it before generating this component"
         )
+    kept = keep_replaced(output)
     output.write_text(rendered, encoding="utf-8")
+    if kept:
+        print(f"kept the replaced file as {kept}; its hand edits are not in the new file", file=sys.stderr)
     print(output)
     return 0
 

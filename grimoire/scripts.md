@@ -196,6 +196,9 @@ IMG2THREEJS_SHOWCASE_ROOT=/path/to/img2threejs-showcase python3 forge/tests/test
 Use `--force` for the next pass only after preserving valid hand refinements in the spec.
 Do not regenerate after `refine-code`; edit the existing artifact. Regenerate with `--force` after
 `refine-spec` or when advancing to a new pass.
+When `--force` replaces a file that was edited since it was generated, the old one stays beside it as
+`<out>.<n>.bak` and stderr names it. Carry the edits over from there, then delete it. The digest in the
+file's last line shows whether it was edited; leave that line alone.
 
 ## stage4_review/make_comparison_sheet.py
 `stage4_review/make_comparison_sheet.py --reference IMG --render SHOT --out cmp.png [--panel-width N] [--panel-height N] [--gutter N] [--json]`
