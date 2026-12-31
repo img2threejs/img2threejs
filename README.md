@@ -393,6 +393,8 @@ The installer expects a three-part release tag. For the two-part `v2.4` tag, use
 
 A single photo cannot establish depth or hidden surfaces. The skill uses symmetry only where the visible shape supports it, labels inferred details and can stop to ask for more evidence. Expect stylized characters and the best results on hard-surface objects.
 
+One photo in does not mean one pass. The agent builds in stages, compares each render with the photo and corrects it, by default up to 3 times per stage and 6 in total. A person or character takes the most work: the built-in starting point is a neutral two-legged adult whose face, hair, hands and clothes are placeholders. There is no starter template for animals and mascots.
+
 ---
 
 ## Star history

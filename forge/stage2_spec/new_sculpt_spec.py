@@ -1082,6 +1082,9 @@ _POSE_JOINT_TO_COMPONENT = {
 def apply_character_pose(component_tree: list, anatomy: dict | None) -> list[str]:
     """Apply `anatomy.pose.jointAngles` as component rotations. Returns the joints applied.
 
+    The angles are degrees, as grimoire/character/reconstruction.md tells the author to record them;
+    a component's `transform.rotation` is radians.
+
     Why this is worth having even though skinning (WS-C) is unfinished: posing a hierarchy of
     RIGID segments needs no skeleton at all. It needs a real parent chain that propagates
     rotation, which the template now has and which has been measured on executed geometry.
@@ -1114,9 +1117,26 @@ def apply_character_pose(component_tree: list, anatomy: dict | None) -> list[str
         if component is None:
             continue
         transform = component.setdefault("transform", {})
-        transform["rotation"] = [float(v) for v in value]
+        transform["rotation"] = [round(math.radians(float(v)), 6) for v in value]
         applied.append(f"{joint}->{component_id}")
     return applied
+
+
+def character_template_notes(anatomy: dict | None) -> list[str]:
+    """What the author must hear on starting from the template: it is not a reading of the image."""
+    sized = [key for key in ("torso", "legs", "shoulderWidth", "hipWidth") if _hu_ratio(anatomy, key, 0.0)]
+    notes = [
+        "the character template is a neutral two-legged adult, not a reading of the image: "
+        + (f"sized by {', '.join(sized)}" if sized else "default proportions, because anatomy.proportions is empty")
+        + ". Face, hair, hands and clothes are placeholders. Replace what differs (every part for an animal or "
+          "mascot), then compare and correct over several passes."
+    ]
+    angles = ((anatomy or {}).get("pose") or {}).get("jointAngles") or {}
+    largest = max((abs(float(v)) for value in angles.values() if isinstance(value, list) for v in value
+                   if isinstance(v, (int, float))), default=0.0)
+    if 0.0 < largest <= math.pi:
+        notes.append(f"pose.jointAngles are degrees and the largest is {largest:g}; convert them if they were radians.")
+    return notes
 
 
 def apply_character_template(
@@ -1956,6 +1976,8 @@ def main(argv: list[str]) -> int:
         if isinstance(assessment, dict) and isinstance(assessment.get("preSpecAssessment"), dict):
             anatomy = assessment["preSpecAssessment"].get("anatomy")
         apply_character_template(spec, anatomy, include_accessories=args.accessories)
+        for note in character_template_notes(anatomy):
+            print(f"note: {note}", file=sys.stderr)
     if args.augmentation is not None:
         source = args.augmentation.expanduser()
         if not source.is_file():

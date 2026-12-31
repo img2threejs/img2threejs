@@ -105,6 +105,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `geometryDescriptor.subdivide` on such a part is now a validation error, as it already was on an
   unattached curve; before, it subdivided the cylinder. Remove `subdivide` there. Parts without an
   authored path are unchanged.
+- Make the built-in character path work as it is written (#74, #116, #126, #163). For
+  `--profile procedural-character` the checklist printed an authoring command that needs
+  `spec-augmentation.json`. No step writes that file for the built-in character, so the command
+  stopped with exit 2. It now prints `--character`, also for a run saved before this fix. Plugin
+  domains and the `state.json` a new run starts with are unchanged.
+- Read `anatomy.pose.jointAngles` as degrees, the unit `grimoire/character/reconstruction.md` asks for.
+  They were used as radians, so a shoulder recorded as 15 degrees turned 139 degrees. Existing specs
+  keep their rotations. An assessment that held radians needs converting before a new spec is authored
+  from it, and the tool says so when the angles look like radians.
+- Define `torso` in the character contract as shoulder line to hip line, which is what the template
+  builds. Say on starting from the template that it is a neutral two-legged adult and not a reading of
+  the image, and in the README that one photo is not one pass.
+- Tell the agent to turn OrbitControls back on after capture and to hand over a served page. The capture
+  rules turned them off and nothing turned them on again, so a page could stay a still picture.
 - `sculptPipeline.completedPasses` can no longer pass for review evidence (#119). It is a cache of
   `reviewHistory`: when it lists a pass the ledger does not credit, `--strict-quality` now fails and
   the generator refuses to write; plain validation still passes with a warning. The `STATUS` line of

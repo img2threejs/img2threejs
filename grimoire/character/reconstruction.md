@@ -13,10 +13,14 @@ Measure everything in head-units (HU): total body height divided by head height.
 Record measured ratios, not assumed ones:
 
 - `headUnit`: head height as a fraction of total image height
-- `torso`: crown-to-hip distance in HU
+- `torso`: shoulder line to hip line in HU, without the head and neck
 - `legs`: hip-to-floor distance in HU
 - `shoulderWidth`: in HU (roughly 1.5-2 HU realistic, wider for stylized heroic builds)
 - `hipWidth`: in HU
+
+Check the sum: head (1) + neck (about 0.3) + `torso` + `legs` should come close to the total height in HU.
+
+`new_sculpt_spec.py --character` starts from a neutral two-legged adult. It reads `torso`, `legs`, `shoulderWidth`, `hipWidth` and the joint angles below, and nothing else: the head size, face, hair, hands and clothes are placeholders to replace from the image. An animal or mascot needs its own parts. Plan for several compare-and-correct passes.
 
 If the image crops the legs or feet, mark `legs` and `hipWidth` as inferred and lower confidence rather than guessing a stock adult ratio.
 
@@ -41,7 +45,7 @@ Define joints as a minimal skeleton, matched to the reference silhouette and lim
 - neck -> left/right shoulder -> elbow -> wrist
 - root -> left/right hip -> knee -> ankle
 
-For each joint record an approximate angle (degrees, relative to rest pose) read off the silhouette. Prioritize matching:
+For each joint record an approximate angle `[x, y, z]` (degrees, relative to rest pose) read off the silhouette. The rest pose is the template's own stance: arms hanging, already about 11 degrees out from the body, legs straight, facing +Z. Angles turn about the model's axes, so the same sign turns both arms the same way in the front view: `z` 15 lifts the left arm (at +X) outward and moves the right arm inward, and the right arm needs -15. Prioritize matching:
 
 1. overall stance (weight distribution, contrapposto vs symmetric)
 2. limb angles at shoulders/hips (these dominate perceived pose match)

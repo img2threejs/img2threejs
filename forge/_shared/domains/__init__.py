@@ -136,6 +136,17 @@ def registered_domains() -> dict[str, dict[str, Any]]:
     return found
 
 
+def base_template_flag(profile: str) -> str | None:
+    """The new_sculpt_spec.py flag for an in-repo domain whose spec template ships in the base, else None.
+
+    Such a domain publishes no augmentation. Only modules in this package can say so, never a plugin.
+    """
+    for path in _PACKAGE_DIR.glob("*.py"):
+        if path.stem == profile:
+            return getattr(_load_module(path), "SPEC_TEMPLATE_FLAG", None)
+    return None
+
+
 def _img2_home() -> Path:
     return Path(os.environ.get("IMG2_HOME") or Path.home() / ".img2")
 
