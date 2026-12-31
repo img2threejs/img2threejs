@@ -16,6 +16,9 @@ Create a side-by-side review image after capture:
   --json
 ```
 
+To look closer at one feature, add `--feature ring=1410,749,230,230` (its box in the reference). It
+writes `comparison.ring.png` with the same place of both pictures. Do not cut such crops by hand.
+
 The script only aligns and packages evidence. It must not calculate the acceptance score. your agent's vision must inspect `comparison.png`.
 
 ## Map-stripped blockout render

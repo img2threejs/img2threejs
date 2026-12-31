@@ -210,9 +210,14 @@ pass, or `orchestrate_passes.py check` keeps it locked. `--pass-id blockout` fai
 `--map-stripped-scene scene.json` is separate: it rewrites that scene JSON in place with its maps removed.
 
 ## stage4_review/make_comparison_sheet.py
-`stage4_review/make_comparison_sheet.py --reference IMG --render SHOT --out cmp.png [--panel-width N] [--panel-height N] [--gutter N] [--json]`
+`stage4_review/make_comparison_sheet.py --reference IMG --render SHOT --out cmp.png [--panel-width N] [--panel-height N] [--gutter N] [--feature ID=X,Y,WIDTH,HEIGHT ...] [--json]`
 Aligns + packages one side-by-side sheet. It does **not** compute an acceptance score — inspect
 `cmp.png` with agent vision and write the score back via `stage4_review/append_review.py`.
+`--feature` also writes `cmp.<ID>.png`, that box of the reference beside the same place of the render,
+enlarged. Give the box in reference pixels, or as fractions like `viewEvidence.imageRegion`. Do not cut
+crops by hand: the sheet fills its panels and cuts off what does not fit, so other maths shows two
+different places. The JSON lists both source boxes and `renderCoverage` (below 1, part of the box is
+outside the render). A crop is only as aligned as the two framings; it does not correct a camera.
 
 ## stage4_review/append_review.py
 `stage4_review/append_review.py spec.json --pass-id PASS --fidelity 0-1 --action continue|refine-spec|refine-code|request-input|stop --summary "..." [evidence flags] --in-place`
