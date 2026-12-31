@@ -457,6 +457,11 @@ def lighting_pass_gaps(spec: dict[str, Any]) -> list[str]:
 
 
 def pass_specific_evidence(pass_id: str) -> list[str]:
+    if pass_id == "blockout":
+        return [
+            "map-stripped render of the review view, passed as --map-stripped-render to diagnose_render.py and "
+            "append_review.py (grimoire/feedback/render_capture.md)",
+        ]
     if pass_id in {"structural-pass", "form-refinement"}:
         return [
             "attachment contracts for child appendages/connectors",
@@ -569,9 +574,12 @@ def check_pass(spec: dict[str, Any], requested_pass: str) -> tuple[bool, str, di
         if gaps:
             return False, f"pass {requested_pass!r} needs spec refinement: {'; '.join(gaps)}", pipeline
         if requested_pass in VISUAL_PASS_IDS and not has_passing_tier1_result(spec, requested_pass):
+            stripped = " --map-stripped-render <stripped-shot>" if requested_pass == "blockout" else ""
             return (
                 False,
-                f"Tier 1 diagnostics have not passed for this render — run diagnose_render.py first",
+                "Tier 1 diagnostics have not passed for this render — run diagnose_render.py first: "
+                "forge/stage4_review/diagnose_render.py --reference <img> --render <shot> --spec <spec> "
+                f"--pass-id {requested_pass} --in-place{stripped}",
                 pipeline,
             )
         return True, f"pass {requested_pass!r} is the current unlocked pass", pipeline

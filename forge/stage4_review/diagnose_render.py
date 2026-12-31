@@ -335,7 +335,11 @@ def main(argv: list[str]) -> int:
         )
         if args.pass_id == "blockout":
             if not args.map_stripped_render:
-                result.setdefault("failures", []).append("blockout requires --map-stripped-render evidence")
+                result.setdefault("failures", []).append(
+                    "blockout requires --map-stripped-render evidence: capture the same view with every material "
+                    "map disabled (grimoire/feedback/render_capture.md) and re-run with "
+                    "--map-stripped-render <stripped-shot>"
+                )
                 result["passed"] = False
             else:
                 result["mapStrippedRender"] = str(args.map_stripped_render)

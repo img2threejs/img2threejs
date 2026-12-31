@@ -87,6 +87,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `blockout` can be credited by following the documentation. `SKILL.md`, `grimoire/scripts.md` and the
+  checklist rows that `forge/next.py` prints now name `--map-stripped-render`, which `diagnose_render.py` and
+  `append_review.py` already required, and `grimoire/feedback/render_capture.md` says how to capture it. The
+  refusals say what to capture and which flag to add. `append_review.py` now reads completed passes with the
+  same rule as `orchestrate_passes.py`, so a run whose `blockout` was reviewed before the flag existed goes on
+  instead of being told two different current passes. A new `blockout` review still needs the flag, and
+  `--require-screenshot-files` now checks that file too (#33).
 - An attached `curve-sweep` or `tube` that authors its own path (`geometryDescriptor.curveSweep.spine`
   or `geometryDescriptor.tubePath.points`) is now built along it. Before, the attachment that strict
   quality requires on such a part replaced the curve with a straight cylinder between its endpoints
