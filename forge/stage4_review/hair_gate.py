@@ -30,6 +30,8 @@ from typing import Any, Sequence
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "stage1_intake"))
 
 from extract_hair_evidence import extract_hair_evidence  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+from console import use_utf8_output  # noqa: E402
 
 # A band whose coverage is this far below the reference is worth reporting. Not calibrated: chosen
 # to sit just under the smallest shortfall that proved visible by eye (the profile mid band, which
@@ -195,11 +197,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--out")
     args = parser.parse_args(argv)
 
-    exposure = json.loads(Path(args.scalp_exposure).read_text()) if args.scalp_exposure else None
+    exposure = json.loads(Path(args.scalp_exposure).read_text(encoding="utf-8")) if args.scalp_exposure else None
     report = hair_gate(_pairs(args.reference, parser), _pairs(args.render, parser), exposure)
     text = json.dumps(report, indent=2)
     if args.out:
-        Path(args.out).write_text(text + "\n")
+        Path(args.out).write_text(text + "\n", encoding="utf-8")
     print(text)
 
     # 1 = a hard failure. 2 = the hard channel never ran, so this verdict is incomplete and must not
@@ -213,4 +215,5 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(main())

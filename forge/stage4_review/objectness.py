@@ -28,6 +28,8 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "stage1_intake"))
 from extract_pbr_evidence import build_foreground_mask, load_image  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+from console import use_utf8_output  # noqa: E402
 
 GRID = 96   # canonical square the object bbox is resampled to
 CELLS = 8   # CELLS x CELLS spatial cells
@@ -140,4 +142,5 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(main())

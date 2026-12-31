@@ -44,6 +44,7 @@ sys.path[:0] = [str(_FORGE_ROOT), str(_FORGE_ROOT / "_shared")]
 from domains import DomainRegistryError, domain_profile  # noqa: E402
 from emit_target import EmitTargetError, assert_action_ready, run_bounded  # noqa: E402
 from workflow_state import WorkflowStateError, load_state  # noqa: E402
+from console import use_utf8_output  # noqa: E402
 
 KIND_RUN = "img2.gate-run"
 GATE_TIMEOUT_SECONDS = 300  # same default as gate_runner.py's own DEFAULT_GATE_TIMEOUT_SECONDS
@@ -322,4 +323,5 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(main(sys.argv[1:]))

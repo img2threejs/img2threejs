@@ -19,6 +19,7 @@ from routing_release import ROUTED_LIFECYCLE_ENABLED, ROUTING_ONLY, refuse
 from stage0_route.discovery import read_only_probes
 from stage0_route.model_decider import ModelDecider
 import route
+from console import use_utf8_output  # noqa: E402
 
 
 def load_policy(path, digest, *, workspace, run_id, plugin_root, harness_root=None):
@@ -114,4 +115,5 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(main())

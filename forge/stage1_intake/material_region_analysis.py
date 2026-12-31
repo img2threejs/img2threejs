@@ -33,6 +33,8 @@ from extract_pbr_evidence import extract, load_image, write_png_rgb  # noqa: E40
 sys.path.insert(0, str(ROOT / "forge"))
 from _shared.artifact_names import safe_file_part  # noqa: E402
 from materials.reference import build_assignment, load_reference  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+from console import use_utf8_output  # noqa: E402
 
 
 def _bounded_bbox(raw: Any, width: int, height: int) -> tuple[int, int, int, int]:
@@ -231,4 +233,5 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(main(sys.argv[1:]))

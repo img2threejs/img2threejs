@@ -38,6 +38,9 @@ from extract_pbr_evidence import build_foreground_mask, load_image  # noqa: E402
 
 from diagnose_render import mask_is_inverted  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+from console import use_utf8_output  # noqa: E402
+
 GRID = 192  # the lattice the audit's published numbers were computed on; changing it changes them
 
 
@@ -185,4 +188,5 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(main())

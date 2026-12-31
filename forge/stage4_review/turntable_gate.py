@@ -48,6 +48,8 @@ from extract_pbr_evidence import load_image, build_foreground_mask  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from diagnose_render_multi_angle import analyze_angles, silhouette_area_fraction  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+from console import use_utf8_output  # noqa: E402
 
 
 # Front/right/back/left: the minimum orbit that can catch an off-axis-only
@@ -412,4 +414,5 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(main(sys.argv[1:]))

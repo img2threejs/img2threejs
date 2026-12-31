@@ -23,6 +23,7 @@ from routing_release import FALLBACK_DISABLED, MESSAGES
 from stage0_route.fallback import (_image_rows, _image_suffix, _check_deadline,
                                    MAX_IMAGE_BYTES, MAX_IMAGE_FILE,
                                    IMAGE_MANIFEST_ENV, IMAGE_MANIFEST_SHA_ENV)
+from console import use_utf8_output  # noqa: E402
 
 MAX_INPUT = 256 * 1024  # Bound for retained manifest validation.
 
@@ -241,4 +242,5 @@ def main():
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(main())

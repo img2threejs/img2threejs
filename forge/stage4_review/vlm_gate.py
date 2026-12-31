@@ -31,6 +31,9 @@ import sys
 from pathlib import Path
 from typing import Any, Callable
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+from console import use_utf8_output  # noqa: E402
+
 CRITERIA = ("objectness", "semantic", "structural", "specular")
 DEFAULT_CRITERIA_MIN = 0.80
 VARIANCE_SPREAD_MAX = 0.20  # spread across samples above this ⇒ uncertain → probe
@@ -193,4 +196,5 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(main(sys.argv[1:]))

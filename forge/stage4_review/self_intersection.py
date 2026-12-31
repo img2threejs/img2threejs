@@ -36,6 +36,9 @@ from math import sqrt
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+from console import use_utf8_output  # noqa: E402
+
 # A gate that quietly inspects a tenth of a mesh and then reports "clean" is worse than no gate, so
 # this budget is a cap on WORK, never on what the result claims: every result carries
 # sampledVertexCount / totalVertexCount / samplingStride so the coverage is on the face of it.
@@ -521,7 +524,7 @@ def analyze_meshes(
 
 
 def _load_meshes(path: Path) -> list[dict[str, Any]]:
-    payload = json.loads(path.read_text())
+    payload = json.loads(path.read_text(encoding="utf-8"))
     if isinstance(payload, list):
         return payload
     if isinstance(payload, dict):
@@ -589,4 +592,5 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(main(sys.argv[1:]))

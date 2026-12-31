@@ -25,6 +25,7 @@ from probe_image import probe  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
 from image_hash import hamming, phash_from_image  # noqa: E402
+from console import use_utf8_output  # noqa: E402
 
 
 # Thresholds (calibratable in Plan 1.3 §5; conservative defaults here).
@@ -213,4 +214,5 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(main(sys.argv[1:]))

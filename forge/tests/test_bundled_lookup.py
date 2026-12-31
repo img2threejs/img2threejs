@@ -59,7 +59,7 @@ class BundledLookup(unittest.TestCase):
         # Run unmodified CLI copies against the actual bundled profiles/corpus. Their project-relative
         # index is writable only in this replay; other imports still come from the source checkout.
         records = self.profiles["collections"]["core_3d"]["distilled_records"]
-        for relative in (SEARCH, ASSESS, PROFILES, "forge/_shared/spec_search.py", *records):
+        for relative in (SEARCH, ASSESS, PROFILES, "forge/_shared/spec_search.py", "forge/_shared/console.py", *records):
             destination = project / relative
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / relative, destination)

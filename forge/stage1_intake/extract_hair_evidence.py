@@ -30,6 +30,8 @@ from typing import Any, Sequence
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from extract_pbr_evidence import build_foreground_mask, load_image  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+from console import use_utf8_output  # noqa: E402
 
 # Hair is dark against skin at every skin tone the reference set contains, but "dark" has to be
 # relative or a blonde subject reports no hair at all.
@@ -376,10 +378,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     report = extract_hair_evidence(views)
     text = json.dumps(report, indent=2)
     if args.out:
-        Path(args.out).write_text(text + "\n")
+        Path(args.out).write_text(text + "\n", encoding="utf-8")
     print(text)
     return 0
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(main())

@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
 from spec_augmentation import SpecAugmentationError, merge_spec_augmentation
 from pipeline_routing import resolve_pipeline_routing
 from status_banner import emit_status
+from console import use_utf8_output  # noqa: E402
 
 
 def slugify(value: str) -> str:
@@ -2108,4 +2109,5 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(main(sys.argv[1:]))

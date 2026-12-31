@@ -31,6 +31,7 @@ from artifact_cache import (  # noqa: E402
     put_cached,
     save_manifest,
 )
+from console import use_utf8_output  # noqa: E402
 
 
 def canonical_module_hash(module_spec: dict) -> str:
@@ -152,4 +153,5 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(main(sys.argv[1:]))

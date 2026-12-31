@@ -40,6 +40,7 @@ from typing import Any, Iterable, Sequence
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "_shared"))
 
 from scalp_field import ScalpField  # noqa: E402
+from console import use_utf8_output  # noqa: E402
 
 Point = tuple[float, float, float]
 
@@ -221,7 +222,7 @@ def largest_exposed_run(result: dict[str, Any], u_samples: int = DEFAULT_U_SAMPL
 
 
 def _load_points(path: Path) -> list[Point]:
-    payload = json.loads(path.read_text())
+    payload = json.loads(path.read_text(encoding="utf-8"))
     raw = payload.get("points", payload) if isinstance(payload, dict) else payload
     if not isinstance(raw, list):
         raise ValueError("expected a JSON array of [x,y,z] points, or {\"points\": [...]}")
@@ -238,7 +239,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--out", help="also write the report here")
     args = parser.parse_args(argv)
 
-    field = ScalpField(json.loads(Path(args.rings).read_text()))
+    field = ScalpField(json.loads(Path(args.rings).read_text(encoding="utf-8")))
     report = scalp_exposure(
         field,
         _load_points(Path(args.hair_points)),
@@ -248,10 +249,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     report["largestExposedRun"] = largest_exposed_run(report)
     text = json.dumps(report, indent=2)
     if args.out:
-        Path(args.out).write_text(text + "\n")
+        Path(args.out).write_text(text + "\n", encoding="utf-8")
     print(text)
     return 0 if report["verdict"] == "pass" else 1
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(main())

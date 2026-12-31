@@ -18,7 +18,11 @@ import argparse
 import json
 import re
 import sys
+from pathlib import Path
 from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+from console import use_utf8_output  # noqa: E402
 
 # Each rule: (name, keyword-regex, material-properties dict, primitive hint or None, note).
 # Ordered most-specific first; all matching rules contribute (union of properties).
@@ -96,4 +100,5 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(main(sys.argv[1:]))

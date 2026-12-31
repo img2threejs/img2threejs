@@ -47,6 +47,9 @@ import sys
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+from console import use_utf8_output  # noqa: E402
+
 
 def norm(text: str) -> str:
     """Fold naming conventions together: 'rear-sight', 'rearSight', 'Rear Sight' -> 'rearsight'."""
@@ -295,4 +298,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     sys.exit(main())

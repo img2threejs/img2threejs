@@ -26,6 +26,10 @@ import argparse
 import json
 import math
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+from console import use_utf8_output  # noqa: E402
 
 
 def decide(history, target_fidelity=0.85, max_iter=6, min_delta=0.02):
@@ -255,4 +259,5 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(main(sys.argv[1:]))

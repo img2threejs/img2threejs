@@ -33,6 +33,9 @@ from collections import deque
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+from console import use_utf8_output  # noqa: E402
+
 DEFAULT_RESOLUTION = 32
 MAX_RESOLUTION = 96
 MAX_INFLUENCES = 4
@@ -491,18 +494,19 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     try:
-        mesh = json.loads(args.mesh.read_text())
+        mesh = json.loads(args.mesh.read_text(encoding="utf-8"))
         if isinstance(mesh, dict) and isinstance(mesh.get("meshes"), list) and mesh["meshes"]:
             mesh = mesh["meshes"][0]
-        result = bind(mesh, json.loads(args.bones.read_text()), args.resolution)
+        result = bind(mesh, json.loads(args.bones.read_text(encoding="utf-8")), args.resolution)
     except Exception as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     if args.out:
-        args.out.write_text(json.dumps(result))
+        args.out.write_text(json.dumps(result), encoding="utf-8")
     print(json.dumps(result, indent=2) if args.json else _format_summary(result))
     return 1 if result["unreachableVertexCount"] or result["unreachableBones"] else 0
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(main(sys.argv[1:]))

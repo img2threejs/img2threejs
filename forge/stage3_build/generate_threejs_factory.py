@@ -46,6 +46,7 @@ from validate_sculpt_spec import (
 )
 from vertex_paint import VertexPaintError, normalize_vertex_paint
 from visual_hull import MAX_VISUAL_HULL_TRIANGLES
+from console import use_utf8_output  # noqa: E402
 
 # VALID_PRIMITIVES is re-exported rather than redefined. This module used to keep its own copy,
 # and the two stayed identical only because someone edited both every time. A primitive present
@@ -4225,4 +4226,5 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(main(sys.argv[1:]))

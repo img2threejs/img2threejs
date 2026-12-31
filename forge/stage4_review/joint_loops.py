@@ -33,6 +33,9 @@ import sys
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+from console import use_utf8_output  # noqa: E402
+
 MIN_LOOPS_PER_JOINT = 3
 DEFAULT_RADIUS_SCALE = 0.35
 BAND_TOLERANCE = 0.5
@@ -193,10 +196,10 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     try:
-        payload = json.loads(args.meshes.read_text())
+        payload = json.loads(args.meshes.read_text(encoding="utf-8"))
         meshes = payload["meshes"] if isinstance(payload, dict) and isinstance(payload.get("meshes"), list) else [payload]
         result = analyze_joint_loops(
-            meshes, json.loads(args.bones.read_text()), args.min_loops, args.radius_scale
+            meshes, json.loads(args.bones.read_text(encoding="utf-8")), args.min_loops, args.radius_scale
         )
     except Exception as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -206,4 +209,5 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(main(sys.argv[1:]))

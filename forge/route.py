@@ -59,6 +59,7 @@ from host_policy import pinned_policy_module
 from route_no_account import RoutingNoAccount, attest
 from stage0_route.model_decider import HOST_USAGE_NOTE, ModelDecider
 from host_model_routing import HostModelRouting, DEFAULT_TOKEN_BUDGET
+from console import use_utf8_output  # noqa: E402
 
 
 _AUTH = {"credential-missing", "credential-rejected", "credential-storage-error"}
@@ -945,4 +946,5 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(main())

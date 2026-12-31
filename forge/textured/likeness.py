@@ -33,6 +33,9 @@ import _common as C  # noqa: E402
 import jev_backend as J  # noqa: E402
 import _chain as chain  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+from console import use_utf8_output  # noqa: E402
+
 QUESTION_SET_VERSION = "textured-likeness-v1"
 SCORE_LEVELS = (
     "Absent or wrong relative to the reference.",
@@ -494,7 +497,7 @@ def cmd_pick(args, workspace, backend=None):
             command += ["--panel", str(path)]
         # A key in the invoking shell is not needed for local image composition.
         env = {key: val for key, val in os.environ.items() if key != "TYPESAFE_API_KEY"}
-        done = subprocess.run(command, capture_output=True, text=True, env=env)
+        done = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", env=env)
         if done.returncode != 0:
             raise C.TexturedError(f"sheet.py failed: {done.stderr.strip() or done.stdout.strip()}")
     bindings = chain.pick_bindings(workspace, sources)
@@ -608,4 +611,5 @@ def main(argv, backend=None):
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     C.run_cli(main)

@@ -17,6 +17,9 @@ from pathlib import Path  # noqa: E402
 
 import _common as C  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+from console import use_utf8_output  # noqa: E402
+
 JEV_MIN_SIDE = 280
 JEV_MAX_SIDE = 1568
 GREY = 110 / 255.0
@@ -137,4 +140,5 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     C.run_cli(main)

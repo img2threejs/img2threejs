@@ -34,6 +34,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "stage3_build"))
 from orchestrate_passes import DEFAULT_PASS_ORDER, load_spec  # noqa: E402
 from geometry_integrity import measure_geometry_integrity  # noqa: E402
 from status_banner import emit_status, load_optional_spec  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+from console import use_utf8_output  # noqa: E402
 
 
 def color_is_gated(pass_id: str | None) -> bool:
@@ -357,4 +359,5 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(main(sys.argv[1:]))

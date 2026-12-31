@@ -65,7 +65,7 @@ class DetailSearchTest(unittest.TestCase):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         self.project = Path(scratch.name)
-        for relative in (CLI, Path("forge/_shared/spec_search.py"), PROFILES):
+        for relative in (CLI, Path("forge/_shared/spec_search.py"), Path("forge/_shared/console.py"), PROFILES):
             self.stage(relative)
         # Stage every input the profile declares, so a newly registered vocabulary file is searched
         # here exactly as the CLI searches it; a missing required input fails the copy.
