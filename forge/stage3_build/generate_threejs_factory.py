@@ -39,9 +39,14 @@ from subdivision import (
 )
 from validate_sculpt_spec import (
     ATTACHMENT_PRIMITIVES,
+    CAPSULE_MIDDLE,
+    CAPSULE_RADIUS,
+    TORUS_RING_RADIUS,
     VALID_PRIMITIVES,
     authored_attachment_path,
     scale_triple,
+    size_from_dimensions,
+    torus_tube_radius,
     validate_spec,
 )
 from vertex_paint import VertexPaintError, normalize_vertex_paint
@@ -277,16 +282,7 @@ def vector(values: Any, fallback: list[float]) -> str:
 
 
 def scale_vector(component: dict[str, Any], transform: dict[str, Any]) -> str:
-    if "scale" in transform:
-        return vector(transform.get("scale"), [1, 1, 1])
-    dimensions = component.get("dimensions")
-    if isinstance(dimensions, dict):
-        width = dimensions.get("width", dimensions.get("radius", 0.5) * 2 if isinstance(dimensions.get("radius"), (int, float)) else 1)
-        height = dimensions.get("height", dimensions.get("length", 1))
-        depth = dimensions.get("depth", dimensions.get("radius", 0.5) * 2 if isinstance(dimensions.get("radius"), (int, float)) else 1)
-        if all(isinstance(item, (int, float)) for item in (width, height, depth)):
-            return vector([width, height, depth], [1, 1, 1])
-    return vector(None, [1, 1, 1])
+    return vector(list(scale_triple(component, transform)), [1, 1, 1])
 
 
 def hinge_frame_quaternion(hinge: dict[str, Any]) -> tuple[float, float, float, float]:
@@ -1805,7 +1801,7 @@ def stand_proud_ring_stack(component: dict[str, Any]) -> list[list[float]] | Non
             rings.sort(key=lambda r: r[0])
             return rings
 
-    if component.get("primitive") in {"ellipsoid", "sphere", "capsule"}:
+    if component.get("primitive") in {"ellipsoid", "sphere"}:
         # A unit sphere of radius 0.5, sliced into rings. The march runs in the TARGET's local
         # space, and `geometry.scale` has already been applied to the target's own vertices, so the
         # stack has to describe the unit form and let the caller's matrix carry the scale.
@@ -1815,6 +1811,17 @@ def stand_proud_ring_stack(component: dict[str, Any]) -> list[list[float]] | Non
             t = index / slices
             y = -0.5 + t
             radius = math.sqrt(max(0.0, 0.25 - y * y))
+            rings.append([round(y, 6), round(max(radius, 1e-4), 6), round(max(radius, 1e-4), 6), 0.0])
+        return rings
+
+    if component.get("primitive") == "capsule":
+        # The same for the unit capsule: a straight middle between two half spheres.
+        slices, half = 12, CAPSULE_MIDDLE / 2 + CAPSULE_RADIUS
+        rings = []
+        for index in range(slices + 1):
+            y = -half + 2 * half * index / slices
+            cap = max(0.0, abs(y) - CAPSULE_MIDDLE / 2)
+            radius = math.sqrt(max(0.0, CAPSULE_RADIUS ** 2 - cap ** 2))
             rings.append([round(y, 6), round(max(radius, 1e-4), 6), round(max(radius, 1e-4), 6), 0.0])
         return rings
 
@@ -1847,14 +1854,10 @@ def geometry_for(
             return f"new THREE.CylinderGeometry(0.5, {CONE_SUBDIVISION_TOP_RADIUS}, 1, {seg['CYLINDER_RADIAL_SEGMENTS']}, {seg['CYLINDER_HEIGHT_SEGMENTS']})"
         return f"new THREE.ConeGeometry(0.5, 1, {seg['CYLINDER_RADIAL_SEGMENTS']}, {seg['CONE_HEIGHT_SEGMENTS']})"
     if primitive == "capsule":
-        return f"buildWatertightCapsule(0.35, 0.7, {seg['CAPSULE_CAP_SEGMENTS']}, {seg['CAPSULE_RADIAL_SEGMENTS']}, 1)"
+        return f"buildWatertightCapsule({CAPSULE_RADIUS}, {CAPSULE_MIDDLE}, {seg['CAPSULE_CAP_SEGMENTS']}, {seg['CAPSULE_RADIAL_SEGMENTS']}, 1)"
     if primitive == "torus":
-        # Tube thickness is ring-relative (fraction of the 0.45 base radius) so a
-        # component can be a slim bike tyre or a fat donut without changing scale.
         desc = component.get("geometryDescriptor") if isinstance(component, dict) and isinstance(component.get("geometryDescriptor"), dict) else {}
-        tube_ratio = desc.get("torusTubeRatio")
-        tube = 0.45 * float(tube_ratio) if isinstance(tube_ratio, (int, float)) and tube_ratio > 0 else 0.08
-        return f"new THREE.TorusGeometry(0.45, {round(tube, 4)}, {seg['TORUS_TUBULAR_SEGMENTS']}, {seg['TORUS_RADIAL_SEGMENTS']})"
+        return f"new THREE.TorusGeometry({TORUS_RING_RADIUS}, {torus_tube_radius(desc)}, {seg['TORUS_TUBULAR_SEGMENTS']}, {seg['TORUS_RADIAL_SEGMENTS']})"
     if primitive == "plane-card":
         return f"new THREE.PlaneGeometry(1, 1, {seg['PLANE_WIDTH_SEGMENTS']}, {seg['PLANE_HEIGHT_SEGMENTS']})"
     descriptor = component.get("geometryDescriptor") if isinstance(component, dict) and isinstance(component.get("geometryDescriptor"), dict) else {}
@@ -2138,8 +2141,10 @@ def _rig_weight_function_lines(spec: dict[str, Any], ordered: list[dict[str, Any
     envelope: dict[str, float] = {}
     for bone in ordered:
         component = by_component.get(bone.get("component") or bone["id"]) or {}
-        scale = (component.get("transform") or {}).get("scale") or [0.0, 0.0, 0.0]
-        width, depth = float(scale[0]), float(scale[2])
+        transform = component.get("transform") or {}
+        width = depth = 0.0
+        if "scale" in transform or {"width", "depth", "radius"} & set(component.get("dimensions") or {}):
+            width, _, depth = size_from_dimensions(component, transform) or scale_triple(component, transform)
         if width <= 0 or depth <= 0:
             width = depth = 0.05
         envelope[bone["id"]] = round(derive_envelope_radius(width, depth), 6)

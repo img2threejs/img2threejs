@@ -623,7 +623,7 @@ export function createTradeItHardCaseModel(options: ProceduralModelOptions = {})
     ? new THREE.CylinderGeometry(endpoint_root_0.endRadius, endpoint_root_0.baseRadius, endpoint_root_0.length, 32, 12)
     : new THREE.BoxGeometry(1, 1, 1, 12, 12, 12);
   if (!endpoint_root_0) {
-    mesh_root_0Geometry.scale(1.0, 1.0, 1.0);
+    mesh_root_0Geometry.scale(1.0, 0.46, 0.78);
   }
   const mesh_root_0 = new THREE.Mesh(
     mesh_root_0Geometry,
@@ -660,7 +660,7 @@ export function createTradeItHardCaseModel(options: ProceduralModelOptions = {})
     ? new THREE.CylinderGeometry(endpoint_lid_1.endRadius, endpoint_lid_1.baseRadius, endpoint_lid_1.length, 32, 12)
     : new THREE.BoxGeometry(1, 1, 1, 12, 12, 12);
   if (!endpoint_lid_1) {
-    mesh_lid_1Geometry.scale(1.0, 1.0, 1.0);
+    mesh_lid_1Geometry.scale(1.02, 0.16, 0.7956000000000001);
   }
   const mesh_lid_1 = new THREE.Mesh(
     mesh_lid_1Geometry,
@@ -822,4 +822,4 @@ export function createTradeItHardCaseInspectControls(
   controls.autoRotate = false;
   return controls;
 }
-// generated, unedited while this matches the text above: sha256 795eaee92510dbcde4c6b1c11d7b22a234e1ba66089166fb52a62f248363a51d
+// generated, unedited while this matches the text above: sha256 a295640678538fc3e1f160d9d162c2d1c1d47743a93a83f257be8f9e89dc95ac
