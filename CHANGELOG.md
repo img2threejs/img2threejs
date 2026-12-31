@@ -72,6 +72,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pose. Specs without a hinge generate the same source as before. Validation refuses a hinge
   without a usable axis, and one that would have to move a skinned mesh.
   Contract: `grimoire/readiness/joint_attachment.md`.
+- Zoomed feature crops of reference and render now line up. `make_comparison_sheet.py --feature
+  ID=X,Y,WIDTH,HEIGHT` cuts that box out of the reference and the same place out of the render, with the
+  scale and centre crop the sheet itself uses, and writes `<out>.<ID>.png` (#165). Sheets are unchanged.
 
 ### Changed
 
