@@ -540,7 +540,7 @@ class DomainRigRowsTest(unittest.TestCase):
                 "id": "animated-character",
                 "rigSteps": [["rig-contract-read", "Read {plugin_dir}/reference/animation-contract.md"],
                              ["rig-gates", "Run python3 {plugin_dir}/tools/gate_rigging.py"]]}))
-            self.assertEqual(self.rows("animated-character", home), ["rig-contract-read", "rig-gates"])
+            self.assertEqual(self.rows("animated-character", home), ["rig-contract-read", "rig-gates", "post-rig-plugin-gates"])
             self.assertEqual(self.rows("character", home), [])   # the in-repo domain declares no rig track
             state = new_state("r.png", profile="textured", domain_id="character")
             self.assertEqual(state["domain"], "character")
