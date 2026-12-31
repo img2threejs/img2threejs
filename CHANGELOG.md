@@ -124,6 +124,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the generator refuses to write; plain validation still passes with a warning. The `STATUS` line of
   the pipeline scripts is computed from the ledger instead of repeating the stored values.
   `orchestrate_passes.py sync` removes false claims even when it exits 1 for a ledger disagreement.
+- Make the built-in character hold together (#74, #116, #126, #163). The mouth and the outer half of
+  the brows hung in front of the face, the nose stuck out by 13% of head height, the legs started
+  below the pelvis, the shoulders were bare skin outside the shirt, and the chest was as deep as it
+  was wide. Every part now runs into the next one, for child, adult and three-heads proportions and
+  with accessories, and a raised arm no longer twists at the shoulder. The figure is about 0.3 head
+  units shorter, which matches its measured ratios. Existing specs keep their parts. `chest` and
+  `abdomen` are now `lathe` parts and the clavicles `tapered-sweep`, with the same ids, parents,
+  bones and attachments. The figure is still a neutral mannequin and not a likeness.
 - Keep files named after an id inside the output directory (#103). A `build_detail_inventory.py`
   `--components` name such as `../../x` or `/tmp/x` wrote its crop elsewhere on any system; a material
   `regionId` with backslashes could do so on Windows only. Unsafe characters (path separators, `:`,

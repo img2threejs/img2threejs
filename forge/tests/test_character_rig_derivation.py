@@ -163,7 +163,7 @@ class CharacterPoseApplication(unittest.TestCase):
         self.assertEqual(apply_character_pose(tree, None), [])
         for component in tree:
             rotation = (component.get("transform") or {}).get("rotation") or [0, 0, 0]
-            if component["id"] != "nose":  # the one authored rotation in the template
+            if component["parent"] != "head":  # face features are turned to lie on the face
                 self.assertTrue(all(abs(float(v)) < 1e-9 for v in rotation), component["id"])
 
     def test_joint_angles_land_on_the_anatomically_correct_components(self) -> None:
