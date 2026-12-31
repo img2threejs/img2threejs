@@ -257,7 +257,8 @@ def _cnode(cid, name, primitive, parent, position, scale,
            material="skin", role="body", level="meso", rotation=(0, 0, 0),
            importance=0.7, sockets=None, local_features=None, anim_role="static",
            pivot_mode="center", evidence=None, topology_class="assembled-solid",
-           topology_rationale=None, attachment=None, sdf=None, transform_scale=None):
+           topology_rationale=None, attachment=None, sdf=None, transform_scale=None,
+           shape=None):
     """Build a full schema-valid componentTree node with humanoid-friendly defaults.
 
     `attachment` (optional) supplies a validate_sculpt_spec.py-complete attachment contract
@@ -270,6 +271,8 @@ def _cnode(cid, name, primitive, parent, position, scale,
     geometryDescriptor.sdf block for an implicit/concave part (e.g. a recessed eye socket via
     `subtract`); when given, topologyClass is forced to 'implicit' and transform.scale is
     forced to identity since the SDF primitives already encode real world-unit sizes.
+    `shape` (optional) is merged into geometryDescriptor: the unit-sized `latheProfile` or
+    `taperedSweep` of a part whose real dimensions are its `scale`.
     """
     if topology_rationale is None:
         topology_rationale = (
@@ -317,6 +320,7 @@ def _cnode(cid, name, primitive, parent, position, scale,
     }
     if sdf is not None:
         node["geometryDescriptor"]["sdf"] = sdf
+    node["geometryDescriptor"].update(shape or {})
     return node
 
 
@@ -332,6 +336,20 @@ def _hu_ratio(anatomy: dict | None, key: str, default: float) -> float:
             if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
                 return float(value)
     return default
+
+
+# geometry_patterns.md: adjacent parts overlap by at least this much at a seam, in world units.
+_SEAM_OVERLAP = 0.02
+
+
+def _past(start, end, extra: float = _SEAM_OVERLAP) -> tuple:
+    """`end` moved `extra` further along start -> end, so that a segment runs into the next one.
+
+    Two segments that only share a joint have flat ends that meet in a line and gape on one side as
+    soon as their directions differ. The joint itself, which the rig reads, does not move.
+    """
+    length = math.dist(start, end)
+    return tuple(b + (b - a) / length * extra for a, b in zip(start, end))
 
 
 def _limb_attachment(start, end, base_radius, end_radius, socket,
@@ -357,6 +375,23 @@ def _limb_attachment(start, end, base_radius, end_radius, socket,
         "embedDepth": embed_depth,
         "gapTolerance": gap_tolerance,
         "evidenceRefs": evidence or ["full-object"],
+    }
+
+
+def _torso_shape(width: float, rings: list) -> dict:
+    """A torso segment as a closed unit lathe, from (height 0..1, half-width) rings, bottom first.
+
+    A capsule with an attachment is emitted as a round cone, which makes a torso as deep as it is
+    wide. A lathe is scaled by the part's own dimensions, so width and depth are separate. The ring
+    stack states the same surface for a garment that has to stand proud of it.
+    """
+    unit = [[round(half / width, 5), y] for y, half in rings]
+    # The first and last ring are doubled because LatheGeometry averages the normals of a lid and the
+    # wall at a shared ring, which shades a dark line around the waist and the hem.
+    points = [[0.0, rings[0][0]], unit[0], *unit, unit[-1], [0.0, rings[-1][0]]]
+    return {
+        "latheProfile": {"points": points, "segments": 32},
+        "ringStack": {"rings": [[y, radius, radius, 0.0] for radius, y in unit]},
     }
 
 
@@ -457,7 +492,11 @@ def make_character_component_tree(
     # tabletop the figure appears to be sitting on. A front-on human pelvis is roughly as tall as
     # it is wide, so tie the two together and keep the old value as the floor for narrow hips.
     pelvis_half_h = max(0.22 * hu, hip_w * 0.30)
-    hip_joint_y = pelvis_center_y - pelvis_half_h + 0.05 * hu
+    # The hip joint sits INSIDE the pelvis, where a femur's does. It used to be 0.05 hu above the
+    # pelvis's lowest point, but that point is on the centre line: an ellipsoid has already curved
+    # up by the time it reaches hip_x, so the whole top of the thigh hung below it in open air.
+    # At 0.35 of the half-height the thigh's outer rim is still under the surface (see hip_x).
+    hip_joint_y = pelvis_center_y - pelvis_half_h * 0.35
 
     thigh_len = legs_h * 0.53
     shin_len = legs_h * 0.47
@@ -465,7 +504,10 @@ def make_character_component_tree(
     ankle_joint_y = knee_joint_y - shin_len
     foot_y = ankle_joint_y - 0.05 * hu
 
-    hip_x = hip_w * 0.30
+    # Narrow hips: keep the thigh's outer rim within 0.9 of the pelvis's half-width, or a leg that
+    # does not shrink with the hips would come out of the pelvis's side.
+    THIGH_RADIUS = 0.2 * hu
+    hip_x = max(hip_w * 0.2, min(hip_w * 0.30, hip_w * 0.475 * 0.9 - THIGH_RADIUS))
     shoulder_x = shoulder_w * 0.5
 
     # The abdomen/chest division. A single torso cannot bend at the waist, so the spine is two
@@ -480,6 +522,15 @@ def make_character_component_tree(
     neck_top_pt = (0.0, neck_top_y, 0.02 * hu)
     head_world = (0.0, head_y, 0.02 * hu)
     pelvis_world = (0.0, pelvis_center_y, 0.0)
+
+    # Half-widths of the torso. The hem covers the widest line of the pelvis, the ribcage stops
+    # short of the arms, and the waist is the narrower of the two drawn in a little, so that the
+    # abdomen and the chest meet in one outline. The whole torso keeps the pelvis's own depth to
+    # width ratio.
+    hem_half = hip_w * 0.48
+    ribcage_half = shoulder_w * 0.36
+    waist_half = min(hem_half, ribcage_half) * 0.92
+    depth_ratio = 0.75 / 0.95
 
     world_anchor = {"root": (0.0, 0.0, 0.0)}
 
@@ -505,37 +556,49 @@ def make_character_component_tree(
     ))
     world_anchor["pelvis"] = pelvis_world
 
-    # ---- spine and neck: capsule/cylinder primitives trigger validate_sculpt_spec.py's
-    # attachment requirement regardless of role (ATTACHMENT_PRIMITIVES), so each gets a real
-    # spine-line attachment segment instead of a bare scale/rotation capsule. That is a genuine
-    # improvement rather than a validator workaround: base/end radius gives the waist taper and
-    # the neck-to-shoulder taper a uniform capsule could never express.
-    #
-    # Each segment is anchored at its PROXIMAL (lower) end, exactly like a limb. That is what
-    # makes a component's origin its own joint, and it is why derive_character_rig() no longer
-    # needs a torso-specific joint exception: summing offsets lands on a real joint every time.
+    # ---- spine: two closed lathes, so that depth is not tied to width (see _torso_shape). Each
+    # still carries its attachment contract, and each is anchored at its PROXIMAL (lower) end,
+    # exactly like a limb. That is what makes a component's origin its own joint, and it is why
+    # derive_character_rig() no longer needs a torso-specific joint exception: summing offsets
+    # lands on a real joint every time.
+    abdomen_w = hem_half * 2
     tree.append(_cnode(
-        "abdomen", "Abdomen", "capsule", "pelvis", _rel(torso_bottom_pt, "pelvis"),
-        (hip_w * 0.9, waist_y - torso_bottom_y, hip_w * 0.8), material="shirt", role="shell",
-        level="macro", importance=0.95,
+        "abdomen", "Abdomen", "lathe", "pelvis", _rel(torso_bottom_pt, "pelvis"),
+        (abdomen_w, waist_y - torso_bottom_y, abdomen_w * depth_ratio), material="shirt",
+        role="shell", level="macro", importance=0.95,
         attachment=_limb_attachment(_rel(torso_bottom_pt, "pelvis"), _rel(waist_pt, "pelvis"),
-                                    hip_w * 0.40, shoulder_w * 0.34,
+                                    hem_half, waist_half,
                                     socket="pelvis-waist", contact_type="rigid-weld"),
+        shape=_torso_shape(abdomen_w, [
+            (step / 6, (hem_half + waist_half + (hem_half - waist_half) * math.cos(math.pi * step / 6)) / 2)
+            for step in range(7)
+        ]),
     ))
     world_anchor["abdomen"] = torso_bottom_pt
 
+    # The chest tapers INWARD toward the neck instead of being widest at its flat top. Previously
+    # the chest's top radius WAS the shoulder width, so the silhouette jumped from the neck straight
+    # to full torso width in a single profile band -- measured 0.091 -> 0.262 with no intermediate
+    # value, where the reference slopes 0.116 -> 0.229 over ~8% of its height. The shoulder mass
+    # belongs to the clavicles. The taper is all above the armpit: a straight one from the waist up
+    # made the waist the widest line of the body.
+    collar_half = min(0.33 * hu, ribcage_half * 0.9)
+    chest_w = ribcage_half * 2
     tree.append(_cnode(
-        "chest", "Chest", "capsule", "abdomen", _rel(waist_pt, "abdomen"),
-        (shoulder_w * 0.95, torso_top_y - waist_y, hip_w * 0.85), material="shirt", role="shell",
+        "chest", "Chest", "lathe", "abdomen", _rel(waist_pt, "abdomen"),
+        (chest_w, torso_top_y - waist_y, chest_w * depth_ratio), material="shirt", role="shell",
         level="macro", importance=1.0,
-        # The chest now tapers INWARD toward the neck (end radius < base) instead of being widest
-        # at its flat top. Previously the chest's top radius WAS the shoulder width, so the
-        # silhouette jumped from the neck straight to full torso width in a single profile band --
-        # measured 0.091 -> 0.262 with no intermediate value, where the reference slopes
-        # 0.116 -> 0.229 over ~8% of its height. The shoulder mass belongs to the clavicles.
         attachment=_limb_attachment(_rel(waist_pt, "abdomen"), _rel(torso_top_pt, "abdomen"),
-                                    shoulder_w * 0.38, shoulder_w * 0.26,
+                                    waist_half, collar_half,
                                     socket="abdomen-chest", contact_type="rigid-weld"),
+        # Waist to armpit over the lower 0.6, then a quarter round up to the collar.
+        shape=_torso_shape(chest_w, [
+            *((0.6 * step / 4, waist_half + (ribcage_half - waist_half) * math.sin(math.pi / 2 * step / 4))
+              for step in range(4)),
+            *((0.6 + 0.4 * math.sin(math.pi / 2 * step / 8),
+               collar_half + (ribcage_half - collar_half) * math.cos(math.pi / 2 * step / 8))
+              for step in range(9)),
+        ]),
     ))
     world_anchor["chest"] = waist_pt
 
@@ -543,7 +606,10 @@ def make_character_component_tree(
         "neck", "Neck", "cylinder", "chest", _rel(neck_bottom_pt, "chest"),
         (0.55 * hu, neck_top_y - neck_bottom_y, 0.55 * hu), material="skin", role="support",
         level="meso", importance=0.6,
-        attachment=_limb_attachment(_rel(neck_bottom_pt, "chest"), _rel(neck_top_pt, "chest"),
+        # Runs on into the head: the skull curves up from its lowest point, so a neck that
+        # stops at that point leaves an open ring around its rim.
+        attachment=_limb_attachment(_rel(neck_bottom_pt, "chest"),
+                                    _rel(_past(neck_bottom_pt, neck_top_pt), "chest"),
                                     0.26 * hu, 0.2 * hu,
                                     socket="chest-neck-base", contact_type="rigid-weld"),
     ))
@@ -564,10 +630,12 @@ def make_character_component_tree(
         ("hair", "Hair", "ellipsoid", (0, 0.3 * hu, -0.02 * hu),
          (1.0 * hu, 0.78 * hu, 1.02 * hu), "hair", "hair", "meso", (0, 0, 0), 0.8,
          ["short, neutral stylized hairstyle"]),
-        ("brow-l", "Eyebrow L", "box", (0.2 * hu, 0.12 * hu, 0.46 * hu),
-         (0.22 * hu, 0.04 * hu, 0.06 * hu), "hair", "detail", "micro", (0, 0, 0), 0.4, []),
-        ("brow-r", "Eyebrow R", "box", (-0.2 * hu, 0.12 * hu, 0.46 * hu),
-         (0.22 * hu, 0.04 * hu, 0.06 * hu), "hair", "detail", "micro", (0, 0, 0), 0.4, []),
+        # Turned by the slope of the face at the middle of the brow; straight, the outer half of
+        # each brow stands in front of the temple.
+        ("brow-l", "Eyebrow L", "box", (0.2 * hu, 0.12 * hu, 0.415 * hu),
+         (0.22 * hu, 0.04 * hu, 0.06 * hu), "hair", "detail", "micro", (0, 0.487, 0), 0.4, []),
+        ("brow-r", "Eyebrow R", "box", (-0.2 * hu, 0.12 * hu, 0.415 * hu),
+         (0.22 * hu, 0.04 * hu, 0.06 * hu), "hair", "detail", "micro", (0, -0.487, 0), 0.4, []),
         # Ears. Offsets are head-unit multiples like every other feature here, so they scale with
         # the anatomy ratios instead of being pinned to one figure's dimensions. x = 0.43 hu puts
         # them on the skull surface (the head's own half-width is 0.46 hu), y at eye level, z
@@ -578,9 +646,12 @@ def make_character_component_tree(
         ("ear-r", "Ear R", "ellipsoid", (-0.43 * hu, 0.02 * hu, -0.02 * hu),
          (0.09 * hu, 0.26 * hu, 0.17 * hu), "skin", "detail", "micro", (0, 0, 0), 0.45,
          ["outer helix reads as a flattened shell against the skull, not a disc"]),
-        ("nose", "Nose", "ellipsoid", (0, -0.04 * hu, 0.5 * hu),
-         (0.14 * hu, 0.28 * hu, 0.18 * hu), "skin", "detail", "micro", (1.4, 0, 0), 0.4, []),
-        ("mouth", "Mouth", "box", (0, -0.34 * hu, 0.46 * hu),
+        # The face is at z = 0.489 hu here and at 0.389 hu at the mouth: each feature is centred on
+        # that surface, not in front of it. The nose leans its tip out. At 1.4 rad it lay on its
+        # back and its LENGTH pointed forward.
+        ("nose", "Nose", "ellipsoid", (0, -0.05 * hu, 0.47 * hu),
+         (0.14 * hu, 0.26 * hu, 0.18 * hu), "skin", "detail", "micro", (-0.25, 0, 0), 0.4, []),
+        ("mouth", "Mouth", "box", (0, -0.34 * hu, 0.38 * hu),
          (0.24 * hu, 0.04 * hu, 0.05 * hu), "lips", "detail", "micro", (0, 0, 0), 0.4, []),
     ]
     if include_accessories:
@@ -608,14 +679,14 @@ def make_character_component_tree(
                            local_features=feats))
 
     if include_accessories:
-        # Chest decal is parented to torso; its offset was authored relative to torso's OLD
-        # seed position (torso_center_y) back when this template flattened everything, so
-        # convert it into torso's real local frame (anchored at torso_top_pt) here.
-        decal_old_world = (0.0, torso_center_y + 0.1 * hu, 0.78 * hu)
-        decal_local = _rel(decal_old_world, "chest")
+        # The card lies on the front of the ribcage and is never wider than it. A fixed depth put
+        # its middle inside a broad chest and in front of a narrow one.
+        decal_w = min(1.5 * hu, chest_w * 0.9)
+        decal_world = (0.0, torso_center_y + 0.1 * hu, ribcage_half * depth_ratio + 0.03 * hu)
+        decal_local = _rel(decal_world, "chest")
         tree.append(_cnode(
             "shirt-decal", "Chest graphic", "plane-card", "chest", decal_local,
-            (1.5 * hu, 0.9 * hu, 1.0), material="shirt-decal", role="decal", level="micro",
+            (decal_w, decal_w * 0.6, 1.0), material="shirt-decal", role="decal", level="micro",
             importance=0.7,
         ))
 
@@ -627,7 +698,9 @@ def make_character_component_tree(
     # well without that collision. Offsets are already local to head. ----
     for side, eye_x in (("l", 0.19 * hu), ("r", -0.19 * hu)):
         eye_local = (eye_x, 0.03 * hu, 0.40 * hu)
-        cavity_local = (eye_x, 0.03 * hu, 0.43 * hu)
+        # Turned by the slope of the face, so that the rim stands out evenly all round. Facing
+        # straight ahead, its outer edge stood off the temple like goggles.
+        cavity_local = (eye_x * 0.95, 0.03 * hu, 0.42 * hu)
         tree.append(_cnode(
             f"eye-{side}", f"Eye {side.upper()}", "sphere", "head", eye_local,
             (0.11 * hu, 0.11 * hu, 0.11 * hu), material="eye", role="detail", level="micro",
@@ -637,6 +710,7 @@ def make_character_component_tree(
             f"eye-cavity-{side}", f"Eye cavity {side.upper()}", "sphere", "head", cavity_local,
             (0.18 * hu, 0.18 * hu, 0.18 * hu), material="skin", role="cavity", level="micro",
             importance=0.4, sdf=_eye_socket_sdf(hu),
+            rotation=(0, math.copysign(0.45, eye_x), 0),
             topology_rationale=(
                 "The eye reads as a recessed concave cavity carved out of the head volume with a "
                 "boolean subtraction (US-004), not a flat decal or shaded patch."
@@ -650,7 +724,10 @@ def make_character_component_tree(
     arm_total = torso_h * 0.95
     upper_arm_len = arm_total * 0.55
     forearm_len = arm_total * 0.45
-    shoulder_y = torso_top_y - 0.08 * hu
+    # `torso` is measured from the shoulder LINE, which is the top of the shoulder and not its
+    # joint, so the joint is one shoulder radius below it.
+    SHOULDER_RADIUS = 0.17 * hu
+    shoulder_y = torso_top_y - SHOULDER_RADIUS
     for side, sign in (("l", 1), ("r", -1)):
         sx = shoulder_x * sign
         lean = arm_lean * sign
@@ -680,20 +757,34 @@ def make_character_component_tree(
         # the chest, so a shoulder cannot shrug or roll forward and the arm's rotation origin
         # sits inside the chest volume rather than on the joint. It also gives the arm chain a
         # real root that moves with the ribcage, which is what a shoulder does.
-        clavicle_root_pt = (sign * shoulder_x * 0.16, shoulder_y + 0.02 * hu, 0.03 * hu)
+        # It starts INSIDE the neck, where its flat end cannot be seen.
+        clavicle_root_pt = (sign * min(shoulder_x * 0.16, 0.18 * hu), torso_top_y, 0.03 * hu)
+        # The sweep is in units of the shoulder's thickness.
+        thickness = SHOULDER_RADIUS * 2
+        to_joint = [(a - b) / thickness for a, b in zip(shoulder_pt, clavicle_root_pt)]
         tree.append(_cnode(
-            clavicle_id, f"Clavicle {side.upper()}", "capsule", "chest",
+            clavicle_id, f"Clavicle {side.upper()}", "tapered-sweep", "chest",
             _rel(clavicle_root_pt, "chest"),
-            (shoulder_x * 0.84, 0.34 * hu, 0.34 * hu), material="skin", role="support",
-            level="meso", importance=0.6,
+            (shoulder_x * 0.84, thickness, thickness), material="shirt", role="support",
+            level="meso", importance=0.6, transform_scale=(thickness, thickness, thickness),
             # Thick, and tapering OUTWARD to the shoulder joint. This is the trapezius/deltoid
             # mass, and it is what produces the neck-to-shoulder slope: it starts narrow beside
             # the neck and ends wide at the joint. At the old 0.09 hu radius the clavicle was a
             # 0.05-wide stick, invisible inside the chest, and the chest's flat top had to be the
             # shoulder instead -- which is exactly what made the silhouette a cliff.
+            #
+            # It is under the shirt like the parts it joins, and ends in a half ball around the
+            # joint, wider than the arm. The arm's own flat top stays inside that ball as it turns.
             attachment=_limb_attachment(_rel(clavicle_root_pt, "chest"), _rel(shoulder_pt, "chest"),
-                                        0.11 * hu, 0.17 * hu, socket=f"chest-clavicle-{side}",
+                                        0.11 * hu, SHOULDER_RADIUS, socket=f"chest-clavicle-{side}",
                                         contact_type="rigid-weld"),
+            shape={"taperedSweep": {"radialSegments": 20, "stations": [
+                {"position": [0.0, 0.0, 0.0], "rx": 0.32, "rz": 0.32},
+                *({"position": [round(to_joint[0] + sign * 0.5 * math.sin(angle), 5),
+                                round(to_joint[1], 5), round(to_joint[2], 5)],
+                   "rx": round(0.5 * math.cos(angle), 5), "rz": round(0.5 * math.cos(angle), 5)}
+                  for angle in (math.pi / 2 * step / 6 for step in range(7))),
+            ]}},
         ))
         world_anchor[clavicle_id] = clavicle_root_pt
 
@@ -702,7 +793,8 @@ def make_character_component_tree(
             _rel(shoulder_pt, clavicle_id),
             (0.32 * hu, upper_arm_len, 0.32 * hu), material="shirt", role="arm", level="meso",
             importance=0.7,
-            attachment=_limb_attachment(_rel(shoulder_pt, clavicle_id), _rel(elbow_pt, clavicle_id),
+            attachment=_limb_attachment(_rel(shoulder_pt, clavicle_id),
+                                        _rel(_past(shoulder_pt, elbow_pt), clavicle_id),
                                         0.16 * hu, 0.13 * hu, socket=f"clavicle-shoulder-{side}"),
         ))
         world_anchor[upper_arm_id] = shoulder_pt
@@ -710,14 +802,15 @@ def make_character_component_tree(
             forearm_id, f"Forearm {side.upper()}", "capsule", upper_arm_id, _rel(elbow_pt, upper_arm_id),
             (0.26 * hu, forearm_len, 0.26 * hu), material="skin", role="arm", level="meso",
             importance=0.65,
-            attachment=_limb_attachment(_rel(elbow_pt, upper_arm_id), _rel(wrist_pt, upper_arm_id),
-                                        0.12 * hu, 0.09 * hu, socket=f"upper-arm-elbow-{side}",
+            attachment=_limb_attachment(_rel(elbow_pt, upper_arm_id),
+                                        _rel(_past(elbow_pt, wrist_pt), upper_arm_id),
+                                        0.12 * hu, 0.08 * hu, socket=f"upper-arm-elbow-{side}",
                                         contact_type="hinge-joint"),
         ))
         world_anchor[forearm_id] = elbow_pt
         tree.append(_cnode(
             hand_id, f"Hand {side.upper()}", "box", forearm_id, _rel(hand_center, forearm_id),
-            (0.22 * hu, hand_len, 0.13 * hu), material="skin", role="hand", level="meso",
+            (0.22 * hu, hand_len, 0.16 * hu), material="skin", role="hand", level="meso",
             importance=0.55,
         ))
         world_anchor[hand_id] = hand_center
@@ -781,23 +874,23 @@ def make_character_component_tree(
         hip_pt = (lx, hip_joint_y, 0.02 * hu)
         knee_pt = (lx, knee_joint_y, 0.02 * hu)
         ankle_pt = (lx, ankle_joint_y, 0.0)
-        foot_center = (lx, foot_y, 0.16 * hu)
+        foot_center = (lx, foot_y, 0.11 * hu)       # the heel reaches the back of the ankle
         thigh_id = f"thigh-{side}"
         shin_id = f"shin-{side}"
         tree.append(_cnode(
             thigh_id, f"Thigh {side.upper()}", "capsule", "pelvis", _rel(hip_pt, "pelvis"),
-            (0.38 * hu, thigh_len, 0.38 * hu), material="pants", role="leg", level="meso",
+            (THIGH_RADIUS * 2, thigh_len, THIGH_RADIUS * 2), material="pants", role="leg", level="meso",
             importance=0.75,
-            attachment=_limb_attachment(_rel(hip_pt, "pelvis"), _rel(knee_pt, "pelvis"),
-                                        0.2 * hu, 0.16 * hu, socket=f"pelvis-hip-{side}"),
+            attachment=_limb_attachment(_rel(hip_pt, "pelvis"), _rel(_past(hip_pt, knee_pt), "pelvis"),
+                                        THIGH_RADIUS, 0.16 * hu, socket=f"pelvis-hip-{side}"),
         ))
         world_anchor[thigh_id] = hip_pt
         tree.append(_cnode(
             shin_id, f"Shin {side.upper()}", "capsule", thigh_id, _rel(knee_pt, thigh_id),
             (0.28 * hu, shin_len, 0.28 * hu), material="pants", role="leg", level="meso",
             importance=0.7,
-            attachment=_limb_attachment(_rel(knee_pt, thigh_id), _rel(ankle_pt, thigh_id),
-                                        0.14 * hu, 0.1 * hu, socket=f"thigh-knee-{side}",
+            attachment=_limb_attachment(_rel(knee_pt, thigh_id), _rel(_past(knee_pt, ankle_pt), thigh_id),
+                                        0.16 * hu, 0.1 * hu, socket=f"thigh-knee-{side}",
                                         contact_type="hinge-joint"),
         ))
         world_anchor[shin_id] = knee_pt
