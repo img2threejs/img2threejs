@@ -166,6 +166,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instead of failing; both get a short hash of the original id. JSON keeps the original id. Ordinary
   names, including spaces and non-ASCII text, keep the same files. A zone name containing `/` now makes
   one file instead of a subdirectory.
+- Stop the pHash and the Divine Eye luma grids from inventing black cells for small images (#171).
+  An axis shorter than the grid now spreads each pixel over the cells it covers, weighted by overlap;
+  a longer axis is still averaged. Hashes of images with both sides at least 32 px are bit-identical,
+  so stored reference hashes stay valid; every admitted reference is at least 64 px. Divine Eye
+  scores change, in either direction, only when the reference or the render has a side under 96 px
+  (64 px for SSIM, tonal, blowout and flat signals, 32 px for pHash). Without the
+  black cells faults in small renders passed more often, so a pair with a side under 96 px can no longer
+  pass there. A right one comes back as `low-confidence` at best, with the reason in
+  `resolutionWarning`, and `fit_against_divine_eye()` stops with that reason. Capture renders at 96 px
+  or more. With a reference of 64 to 95 px no render can pass: compare by eye or use a larger image.
 - `analyze_texture.py` no longer gives cloth, leather, wood, skin, hair, fur, stone or ceramic a metal,
   coating or plastic finish (#137). It has no class for them, so it exits 2 and leaves the spec
   untouched. The family comes from the new `--family` flag, the material's `materialFamily`, or an

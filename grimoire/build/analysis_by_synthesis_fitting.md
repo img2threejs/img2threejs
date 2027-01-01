@@ -71,6 +71,8 @@ results use their raw Divine Eye fidelity in `[0, 1]`; results with non-empty
 `hardGateFailures` use `-1.0`, below every clean score. The raw fidelity is retained
 unchanged in evaluator results and correction history, so all-gated runs remain
 bounded and auditable without allowing a high raw gated score to displace a clean fit.
+A reference or render with a side under 96 px can never be clean, so the call stops with a
+`FitInputError` that says which image is too small.
 
 The optional evaluator receives `(reference_path, render_path)` and defaults to a
 lazy import of `divine_eye.evaluate`, so importing the fitting module does not load

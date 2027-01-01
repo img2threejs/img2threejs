@@ -29,6 +29,11 @@ edge-overlap signal is computed on those grids. A tear a few pixels wide in a 19
 sub-pixel at 64×64 — it is not scored badly, it is **absent**. No threshold tuning recovers it; the
 information is gone before any comparison happens.
 
+An image smaller than a grid is spread over all of its cells by area, so small captures get no invented
+black cells. That adds no detail, so a pair with a side under 96 px can fail here but never pass: it
+comes back as `low-confidence` with a `resolutionWarning`. Capture the render at 96 px or more on each
+side, and larger for features. When the reference itself is that small, compare the two by eye.
+
 `per_feature.py` cannot compensate: `evaluate_features(feature_targets, feature_scores)` consumes a
 scores dict. It never opens an image. So the tier machinery is sound and starved — it gates
 faithfully on numbers nothing produces at feature scale.

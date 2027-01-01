@@ -75,10 +75,12 @@ def decide(history, target_fidelity=0.85, max_iter=6, min_delta=0.02):
     # 3. PENDING REVIEW — preserve the Divine Eye evaluator's non-continue routing.
     if pending_review:
         route = action if action in ("refine-code", "refine-spec") else "request-input"
+        evidence = last.get("divineEye")
+        small = evidence.get("resolutionWarning") if isinstance(evidence, dict) else None
         return {
             "stop": True,
             "action": route,
-            "reason": f"pending Divine Eye review: {action or verdict}",
+            "reason": f"pending Divine Eye review: {action or verdict}" + (f" ({small})" if small else ""),
         }
 
     # 4. SUCCESS — target met and no open defects.

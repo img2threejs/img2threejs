@@ -167,6 +167,9 @@ def fit_against_divine_eye(
         evaluated = evaluator(reference_path, Path(render_path))
         if not isinstance(evaluated, Mapping):
             raise FitInputError("Divine Eye result", "must be a mapping")
+        if evaluated.get("resolutionWarning"):
+            # No candidate could be approved, so the search would end where it began and not say why.
+            raise FitInputError("images", str(evaluated["resolutionWarning"]))
         result = deepcopy(dict(evaluated))
         result.setdefault("hardGateFailures", [])
         result["fitCandidateParameters"] = list(parameters)
