@@ -47,8 +47,9 @@ For a subject like that the GLB route is the honest one — say so and stop.
 Two things about the overlay, both measured, both worth knowing before you trust it:
   · it divides the IMAGE height, not the figure's bounding box, so every guide is offset by
     whatever margin sits above the head. Re-read the guides against the figure top.
-  · `styleHeads` defaults to 6.0. Measure the head against the figure and set the real value;
-    on a stylized 8-head figure the default puts the "nose base" guide on the eyes.
+  · without `--style-heads` the grid assumes 6 heads and `styleHeads` stays null. Measure the head
+    against the figure and set the real value; the character template sizes the head by it. On a
+    stylized 8-head figure the default grid puts the "nose base" guide on the eyes.
 
 ## Step 2 — Assess. This is YOUR work, not the script's.
 

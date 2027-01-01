@@ -165,6 +165,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   units shorter, which matches its measured ratios. Existing specs keep their parts. `chest` and
   `abdomen` are now `lathe` parts and the clavicles `tapered-sweep`, with the same ids, parents,
   bones and attachments. The figure is still a neutral mannequin and not a likeness.
+- Use the measured head of a character (#74, #116, #126, #163). The contract asks for `styleHeads` and
+  `faceLandmarks`, and the built-in character ignored both without a word: a figure measured at 7.5
+  heads came out at 6.4, with the eyes, nose and mouth always in the same place. The head is now sized
+  to give the measured head count, and `eyeLine`, `noseBase`, `mouthLine` and `eyeSpacing` place the
+  face. The tool names a value that cannot be right, a head count that does not fit `torso` and `legs`,
+  and every filled field it does not read (`headUnit`, `hairline`, ears). An assessment without these
+  fields gives the same spec as before, and existing specs are unchanged. It is still not a likeness.
+  `extract_landmarks.py` no longer writes a guess of 6 heads: `styleHeads` stays null until
+  `--style-heads` or the author gives it.
+- `humanoid_proportions.py` writes `shoulderWidth` and `hipWidth` in head units, as the character
+  contract and the template read them (2.0 and 1.5 at 8 heads). They were fractions of height, so
+  a character authored from that canon had a chest a sixth of a head wide.
 - Keep files named after an id inside the output directory (#103). A `build_detail_inventory.py`
   `--components` name such as `../../x` or `/tmp/x` wrote its crop elsewhere on any system; a material
   `regionId` with backslashes could do so on Windows only. Unsafe characters (path separators, `:`,

@@ -427,6 +427,186 @@ def _eye_socket_sdf(hu: float) -> dict:
     }
 
 
+# The head as an image shows it, from the top of the hair to the chin, in head units from the centre
+# of the skull. `styleHeads` and `faceLandmarks` are both measured against this box.
+_HEAD_TOP, _CHIN, _HEAD_WIDTH = 0.69, -0.56, 1.0
+_HEAD_HEIGHT = _HEAD_TOP - _CHIN
+_SKULL = (0.46, 0.56, 0.49)              # half-axes of the head ellipsoid
+_EYE_X, _EYE_Y, _EYE_RADIUS = 0.19, 0.03, 0.055
+_NOSE_BASE, _MOUTH_Y = -0.18, -0.34
+# The ratios the template reads, and the span outside which one is not likely to be in head units.
+_BODY_RATIOS = {"torso": (0.2, 8), "legs": (0.2, 8), "shoulderWidth": (0.5, 5), "hipWidth": (0.5, 5)}
+# Unmeasured lines keep the template's own place, stated here in the unit of the landmarks.
+_DEFAULT_LINES = {key: (_HEAD_TOP - y) / _HEAD_HEIGHT
+                  for key, y in (("eyeLine", _EYE_Y), ("noseBase", _NOSE_BASE), ("mouthLine", _MOUTH_Y))}
+
+
+def _filled(value) -> bool:
+    """False for what the assessment skeletons hold before anyone measured: 0, null, or empty."""
+    return value is not None and value != 0 and value != "" and value != [] and value != {}
+
+
+def _in_range(value, low: float, high: float) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and low <= value <= high
+
+
+def _shown(value) -> str:
+    """A number as a person would write it (0.528, not 0.5279999999999999), anything else as it is."""
+    return f"{value:g}" if _in_range(value, -1e6, 1e6) else repr(value)
+
+
+def _group(anatomy: dict | None, key: str) -> dict:
+    value = anatomy.get(key) if isinstance(anatomy, dict) else None
+    return value if isinstance(value, dict) else {}
+
+
+def _head_scale(anatomy: dict | None) -> tuple[float | None, str | None]:
+    """(size of the head against the template's own or None, note) from `anatomy.styleHeads`.
+
+    The body comes from the ratios. The head is then sized so that the whole figure is `styleHeads`
+    heads tall, because the ratios alone do not say so: a head drawn at its default size made a figure
+    measured at 7.5 heads come out at 6.4.
+    """
+    heads = anatomy.get("styleHeads") if isinstance(anatomy, dict) else None
+    if not _filled(heads):
+        return None, None
+    if not _in_range(heads, 1.5, 12):
+        return None, f"styleHeads {heads!r} is not a head count from 1.5 to 12, so the head keeps its default size."
+    torso, legs = _hu_ratio(anatomy, "torso", 2.2), _hu_ratio(anatomy, "legs", 3.6)
+    # Sole to chin in make_character_component_tree: the neck and the hips add to torso and legs.
+    below_chin = torso + legs + 0.44 + 0.35 * max(0.22, _hu_ratio(anatomy, "hipWidth", 1.7) * 0.30)
+    scale = below_chin / (heads - 1) / _HEAD_HEIGHT
+    torso_text, legs_text = (f"{key} {value:g}" + ("" if _hu_ratio(anatomy, key, 0.0) else " (not measured, the default)")
+                             for key, value in (("torso", torso), ("legs", legs)))
+    ratios = f"{torso_text} + {legs_text} + head and neck 1.3 = {torso + legs + 1.3:g} heads"
+    if not 0.5 <= scale <= 6:
+        return None, f"styleHeads {heads:g} contradicts {ratios}, so the head keeps its default size. Measure again."
+    if abs((torso + legs + 1.3) / heads - 1) > 0.2:
+        return scale, (f"styleHeads {heads:g} does not fit {ratios}. The head was sized to give {heads:g} heads. "
+                       "Check that styleHeads was measured and is not a guess, then torso and legs, in head heights.")
+    return scale, None
+
+
+# Where a line may be, and how far the nose stays below the eyes and the mouth below the nose.
+_LINE_RANGE, _NOSE_GAP, _MOUTH_GAP = (0.4, 0.92), 0.05, 0.04
+
+
+def _lines_fit(lines: dict) -> bool:
+    eye, nose, mouth = (lines[key] for key in _DEFAULT_LINES)
+    return (all(_in_range(value, *_LINE_RANGE) for value in (eye, nose, mouth))
+            and round(nose - eye, 6) >= _NOSE_GAP and round(mouth - nose, 6) >= _MOUTH_GAP)
+
+
+def _fill_lines(measured: dict) -> dict:
+    """All three lines. An unmeasured one keeps the template's place, or when it does not fit beside the
+    measured ones, the same relative place between its neighbours (the top of the head and the chin end it),
+    moved as little as the gaps and the range ask.
+    """
+    lines = {**_DEFAULT_LINES, **measured}
+    if _lines_fit(lines) or not all(_in_range(value, *_LINE_RANGE) for value in measured.values()):
+        return lines
+    knots = [(0.0, 0.0), *((_DEFAULT_LINES[key], measured[key]) for key in _DEFAULT_LINES if key in measured), (1.0, 1.0)]
+    for key, place in _DEFAULT_LINES.items():
+        if key not in measured:
+            low, high = next((a, b) for a, b in zip(knots, knots[1:]) if a[0] <= place <= b[0])
+            lines[key] = low[1] + (high[1] - low[1]) * (place - low[0]) / (high[0] - low[0])
+
+    def move(key: str, value: float) -> None:
+        if key not in measured:
+            lines[key] = round(value, 6)
+
+    move("mouthLine", min(lines["mouthLine"], _LINE_RANGE[1]))
+    move("noseBase", min(lines["noseBase"], lines["mouthLine"] - _MOUTH_GAP))
+    move("eyeLine", min(lines["eyeLine"], lines["noseBase"] - _NOSE_GAP))
+    move("eyeLine", max(lines["eyeLine"], _LINE_RANGE[0]))
+    move("noseBase", max(lines["noseBase"], lines["eyeLine"] + _NOSE_GAP))
+    move("mouthLine", max(lines["mouthLine"], lines["noseBase"] + _MOUTH_GAP))
+    return lines
+
+
+def _face_lines(anatomy: dict | None) -> tuple[dict, list[str]]:
+    """(measured landmarks the template can place, notes on those it cannot) from `anatomy.faceLandmarks`."""
+    marks = _group(anatomy, "faceLandmarks")
+    lines = {key: marks[key] for key in _DEFAULT_LINES if _filled(marks.get(key))}
+    placed, notes = {}, []
+    given = anatomy.get("faceLandmarks") if isinstance(anatomy, dict) else None
+    if _filled(given) and not isinstance(given, dict):
+        notes.append("faceLandmarks is not an object of named values such as eyeLine, so it was not used.")
+    if lines:
+        filled = _fill_lines(lines)
+        if _lines_fit(filled):
+            placed.update({key: value for key, value in filled.items() if value != _DEFAULT_LINES[key] or key in lines})
+            moved = [f"{key} {value:.2f}" for key, value in placed.items() if key not in lines]
+            if moved:
+                notes.append(f"not measured, placed to fit the measured {', '.join(lines)}: {', '.join(moved)}.")
+        else:
+            shown = ", ".join(f"{key} {_shown(value)}" + ("" if key in lines else " (not measured)")
+                              for key, value in filled.items())
+            notes.append(f"{shown} do not make a face. They run from 0 at the top of the head to 1 at the chin, in that "
+                         f"order, between {_LINE_RANGE[0]} and {_LINE_RANGE[1]}, with the nose at least {_NOSE_GAP} "
+                         f"below the eyes and the mouth at least {_MOUTH_GAP} below the nose. The eyes, nose and mouth keep their default places.")
+    gap = marks.get("eyeSpacing")
+    if _filled(gap):
+        if _in_range(gap, 0.1, 0.5):
+            placed["eyeSpacing"] = gap
+        else:
+            notes.append(f"eyeSpacing {gap!r} is not a gap between 0.1 and 0.5 of the head width, so it was not used.")
+    return placed, notes
+
+
+def _place_face_part(part_id: str, offset, rotation, size, face: dict, hu: float, head_scale: float) -> tuple:
+    """(offset, rotation, size) of a part of the head on a head of the measured size and layout.
+
+    A part keeps its depth in the skull and turns with the slope, or an eye that moves down or out
+    would leave the face. Brows, ears and glasses are not measured: they go where the eyes go.
+    """
+    def surface(x, y):
+        z = _SKULL[2] * math.sqrt(max(0.05, 1 - (x / _SKULL[0]) ** 2 - (y / _SKULL[1]) ** 2))
+        slope = z / _SKULL[2] ** 2
+        return z, math.atan2(-y / _SKULL[1] ** 2, slope), math.atan2(x / _SKULL[0] ** 2, slope)
+
+    def line(key, default):
+        return _HEAD_TOP - face[key] * _HEAD_HEIGHT if key in face else default
+
+    x, y, z = (v / hu for v in offset)
+    width, height, depth = (v / hu for v in size)
+    pitch, yaw, roll = rotation
+    old_x, old_y = x, y
+    side = (x > 0) - (x < 0)
+    eye_dx = face["eyeSpacing"] * _HEAD_WIDTH / 2 + _EYE_RADIUS - _EYE_X if "eyeSpacing" in face else 0.0
+    eye_dy = line("eyeLine", _EYE_Y) - _EYE_Y
+    if part_id == "hair" and eye_dy > 0:
+        # Its edge on the skull has to clear the brows. The edge rises by less than half as much as the
+        # lower end of the cap, whose top stays where it is.
+        height -= 2.2 * eye_dy
+        y += 1.1 * eye_dy
+    elif part_id.startswith("ear-"):
+        y += eye_dy
+        x *= math.sqrt((1 - (y / _SKULL[1]) ** 2) / (1 - (old_y / _SKULL[1]) ** 2))
+    elif part_id.startswith(("glasses-", "lens-")):
+        x, y = x + side * eye_dx, y + eye_dy
+        z += surface(0, y)[0] - surface(0, old_y)[0]    # flat, so they rest on the middle of the face
+        if part_id == "glasses-bridge":
+            width = max(0.04, width + 2 * eye_dx)
+    elif part_id.startswith(("eye-", "brow-", "nose", "mouth")):
+        if part_id == "nose":                   # hangs from the eye line down to its base
+            base = line("noseBase", _NOSE_BASE)
+            # No longer than 1.3 of the template's: it leans, so a longer one stands off the face.
+            height *= min(1.3, (_EYE_Y + eye_dy - base) / (_EYE_Y - _NOSE_BASE))
+            y = base + height / 2
+        elif part_id == "mouth":
+            y = line("mouthLine", _MOUTH_Y)
+        else:
+            x, y = x + side * eye_dx, y + eye_dy
+        (old_z, old_pitch, old_yaw), (new_z, new_pitch, new_yaw) = surface(old_x, old_y), surface(x, y)
+        z += new_z - old_z
+        yaw += new_yaw - old_yaw
+        if not part_id.startswith("brow-"):     # pitched after its yaw, a brow would slant like a frown
+            pitch += new_pitch - old_pitch
+    unit = hu * head_scale
+    return (x * unit, y * unit, z * unit), (pitch, yaw, roll), (width * unit, height * unit, depth * unit)
+
+
 def make_character_component_tree(
     anatomy: dict | None = None,
     include_accessories: bool = False,
@@ -435,7 +615,9 @@ def make_character_component_tree(
     forearm -> hand) and full legs (thigh -> shin -> foot), face features including recessed
     eye sockets, and hair. Head-unit driven; HU ~= 0.28 world units. Reads
     preSpecAssessment.anatomy.proportions (torso/legs/shoulderWidth/hipWidth, in head units)
-    when supplied, else falls back to stylized full-body defaults (~7.5 heads tall).
+    when supplied, else falls back to stylized full-body defaults (~7.5 heads tall). A measured
+    `styleHeads` sizes the head (_head_scale) and measured `faceLandmarks` place the eyes, nose and
+    mouth on it (_face_lines); without them both keep the template's own values.
 
     Glasses, headphones, and a chest decal are NOT part of the baseline -- they were traits of
     one specific reference person, not general humanoid anatomy. Pass include_accessories=True
@@ -464,6 +646,7 @@ def make_character_component_tree(
     legs_h = _hu_ratio(anatomy, "legs", 3.6) * hu
     shoulder_w = _hu_ratio(anatomy, "shoulderWidth", 2.3) * hu
     hip_w = _hu_ratio(anatomy, "hipWidth", 1.7) * hu
+    head_scale = _head_scale(anatomy)[0] or 1.0
 
     # ---- core body-mass landmarks (world Y, root-relative -- see class docstring on _rel()) ----
     torso_center_y = 0.55 * hu
@@ -481,7 +664,7 @@ def make_character_component_tree(
     #
     # A skeleton has to be built in the order the bones actually stack.
     NECK_LENGTH_HU = 0.33          # a neck is about a third of a head unit
-    HEAD_HEIGHT_HU = 1.12          # matches the head ellipsoid's own y scale below
+    HEAD_HEIGHT_HU = 1.12 * head_scale      # matches the head ellipsoid's own y scale below
     neck_bottom_y = torso_top_y - 0.08 * hu
     neck_top_y = neck_bottom_y + NECK_LENGTH_HU * hu
     head_y = neck_top_y + HEAD_HEIGHT_HU * hu * 0.5 - 0.04 * hu
@@ -611,18 +794,21 @@ def make_character_component_tree(
         # stops at that point leaves an open ring around its rim.
         attachment=_limb_attachment(_rel(neck_bottom_pt, "chest"),
                                     _rel(_past(neck_bottom_pt, neck_top_pt), "chest"),
-                                    0.26 * hu, 0.2 * hu,
+                                    # Narrow enough for its rim to stay inside a small head.
+                                    0.26 * hu, min(0.2, 0.29 * head_scale) * hu,
                                     socket="chest-neck-base", contact_type="rigid-weld"),
     ))
     world_anchor["neck"] = neck_bottom_pt
 
     tree.append(_cnode(
         "head", "Head", "ellipsoid", "neck", _rel(head_world, "neck"),
-        (0.92 * hu, 1.12 * hu, 0.98 * hu), material="skin", role="body", level="macro",
+        tuple(v * hu * head_scale for v in (0.92, 1.12, 0.98)), material="skin", role="body", level="macro",
         importance=1.0,
     ))
     world_anchor["head"] = head_world
 
+    face = _face_lines(anatomy)[0]
+    measured = bool(face) or head_scale != 1.0  # else every number below is used as it is written
     # ---- face features and hair: parented to "head". Offsets are already authored local to
     # head (never went through world_pos/flattening even before the un-flatten), so they need
     # no _rel() conversion. ----
@@ -675,6 +861,8 @@ def make_character_component_tree(
              (0.4 * hu, 0.4 * hu, 0.22 * hu), "headphone", "detail", "meso", (0, 0, 0), 0.7, []),
         ])
     for pid, name, prim, off, scale, mat, role, level, rot, imp, feats in face_parts:
+        if measured:
+            off, rot, scale = _place_face_part(pid, off, rot, scale, face, hu, head_scale)
         tree.append(_cnode(pid, name, prim, "head", off, scale,
                            material=mat, role=role, level=level, rotation=rot, importance=imp,
                            local_features=feats))
@@ -698,20 +886,26 @@ def make_character_component_tree(
     # that has no start/end line to attach -- "cavity" trips the recessed-feature gate just as
     # well without that collision. Offsets are already local to head. ----
     for side, eye_x in (("l", 0.19 * hu), ("r", -0.19 * hu)):
-        eye_local = (eye_x, 0.03 * hu, 0.40 * hu)
+        eye_local, eye_size = (eye_x, 0.03 * hu, 0.40 * hu), (0.11 * hu, 0.11 * hu, 0.11 * hu)
         # Turned by the slope of the face, so that the rim stands out evenly all round. Facing
         # straight ahead, its outer edge stood off the temple like goggles.
-        cavity_local = (eye_x * 0.95, 0.03 * hu, 0.42 * hu)
+        cavity_local, cavity_size = (eye_x * 0.95, 0.03 * hu, 0.42 * hu), (0.18 * hu, 0.18 * hu, 0.18 * hu)
+        cavity_turn = (0, math.copysign(0.45, eye_x), 0)
+        if measured:
+            eye_local, _, eye_size = _place_face_part(
+                f"eye-{side}", eye_local, (0, 0, 0), eye_size, face, hu, head_scale)
+            cavity_local, cavity_turn, cavity_size = _place_face_part(
+                f"eye-cavity-{side}", cavity_local, cavity_turn, cavity_size, face, hu, head_scale)
         tree.append(_cnode(
             f"eye-{side}", f"Eye {side.upper()}", "sphere", "head", eye_local,
-            (0.11 * hu, 0.11 * hu, 0.11 * hu), material="eye", role="detail", level="micro",
+            eye_size, material="eye", role="detail", level="micro",
             importance=0.5,
         ))
         tree.append(_cnode(
             f"eye-cavity-{side}", f"Eye cavity {side.upper()}", "sphere", "head", cavity_local,
-            (0.18 * hu, 0.18 * hu, 0.18 * hu), material="skin", role="cavity", level="micro",
-            importance=0.4, sdf=_eye_socket_sdf(hu),
-            rotation=(0, math.copysign(0.45, eye_x), 0),
+            cavity_size, material="skin", role="cavity", level="micro",
+            importance=0.4, sdf=_eye_socket_sdf(hu * head_scale),
+            rotation=cavity_turn,
             topology_rationale=(
                 "The eye reads as a recessed concave cavity carved out of the head volume with a "
                 "boolean subtraction (US-004), not a flat decal or shaded patch."
@@ -1231,13 +1425,33 @@ def apply_character_pose(component_tree: list, anatomy: dict | None) -> list[str
 
 def character_template_notes(anatomy: dict | None) -> list[str]:
     """What the author must hear on starting from the template: it is not a reading of the image."""
-    sized = [key for key in ("torso", "legs", "shoulderWidth", "hipWidth") if _hu_ratio(anatomy, key, 0.0)]
+    head_scale, head_note = _head_scale(anatomy)
+    face, face_notes = _face_lines(anatomy)
+    measured = [key for key in face if _filled(_group(anatomy, "faceLandmarks").get(key))]
+    sized = [key for key in _BODY_RATIOS if _hu_ratio(anatomy, key, 0.0)] + (["styleHeads"] if head_scale else [])
     notes = [
         "the character template is a neutral two-legged adult, not a reading of the image: "
         + (f"sized by {', '.join(sized)}" if sized else "default proportions, because anatomy.proportions is empty")
+        + (f"; face placed by {', '.join(measured)}" if measured else "")
         + ". Face, hair, hands and clothes are placeholders. Replace what differs (every part for an animal or "
           "mascot), then compare and correct over several passes."
     ]
+    notes += ([head_note] if head_note else []) + face_notes
+    proportions = _group(anatomy, "proportions")
+    for key, (low, high) in _BODY_RATIOS.items():
+        value = proportions.get(key)
+        if _filled(value) and not _hu_ratio(anatomy, key, 0.0):
+            notes.append(f"proportions.{key} {value!r} is not a positive number, so the default was used.")
+        elif _filled(value) and not _in_range(value, low, high):
+            notes.append(f"proportions.{key} {value:g} was used as it is, but head units run from {low:g} to {high:g} "
+                         "here. A fraction of the body height times the number of heads gives head units.")
+    unread = [f"{group}.{key}"
+              for group, read in (("proportions", _BODY_RATIOS), ("faceLandmarks", (*_DEFAULT_LINES, "eyeSpacing")))
+              for key, value in _group(anatomy, group).items() if key not in read and _filled(value)]
+    unread += [f"pose.jointAngles.{joint}" for joint, value in _group(_group(anatomy, "pose"), "jointAngles").items()
+               if joint not in _POSE_JOINT_TO_COMPONENT and isinstance(value, list) and any(value)]
+    if unread:
+        notes.append(f"the template does not read {', '.join(unread)}. Apply what matters by hand.")
     angles = ((anatomy or {}).get("pose") or {}).get("jointAngles") or {}
     largest = max((abs(float(v)) for value in angles.values() if isinstance(value, list) for v in value
                    if isinstance(v, (int, float))), default=0.0)
