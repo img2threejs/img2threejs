@@ -28,6 +28,9 @@ import sys
 from pathlib import Path
 from typing import Any, Sequence
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+from console import use_utf8_output  # noqa: E402
+
 GLB_MAGIC = 0x46546C67
 CHUNK_JSON = 0x4E4F534A
 
@@ -315,4 +318,5 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(main())

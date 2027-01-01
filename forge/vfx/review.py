@@ -18,6 +18,9 @@ from forge.stage0_route.storage import RouteError
 from forge.vfx._io import number, protect_inputs, read_json, run, text, write_json
 from forge.vfx.plan import BEATS, TIERS, TIME_TOLERANCE, validate_plan
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+from console import use_utf8_output  # noqa: E402
+
 MAX_SAMPLE_GAP = 1 / 24
 METRIC_VERSION = 5
 REVIEWABLE_FLAGS = frozenset(("subject-obscured", "weak-contact-contrast", "weak-motion",
@@ -731,4 +734,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(run(main))

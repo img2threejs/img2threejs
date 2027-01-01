@@ -24,6 +24,9 @@ import sys
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+from console import use_utf8_output  # noqa: E402
+
 # A contradiction only halts when the objectness signal is confident enough to be trusted.
 CONTRADICTION_CONFIDENCE_MIN = 0.6
 
@@ -113,4 +116,5 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(main(sys.argv[1:]))

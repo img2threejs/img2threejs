@@ -20,6 +20,8 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "stage1_intake"))
 from extract_pbr_evidence import load_image, build_foreground_mask  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+from console import use_utf8_output  # noqa: E402
 
 
 # --------------------------------------------------------------------------- #
@@ -272,4 +274,5 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(main(sys.argv[1:]))

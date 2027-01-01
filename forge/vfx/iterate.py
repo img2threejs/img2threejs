@@ -13,6 +13,9 @@ from forge.vfx._io import parse_json, protect_inputs, read_json, require, run, t
 from forge.vfx.plan import BEATS, TIERS
 from forge.vfx.review import measurement_sha, split_report, verdict, visual_gate
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+from console import use_utf8_output  # noqa: E402
+
 
 def receipt(path: Path) -> dict:
     data = path.read_bytes()
@@ -133,4 +136,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(run(main))

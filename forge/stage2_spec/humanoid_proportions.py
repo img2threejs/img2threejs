@@ -45,6 +45,9 @@ import sys
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+from console import use_utf8_output  # noqa: E402
+
 # Fractions of total height H. Only entries with a stated provenance above appear here.
 #
 # 8 is the only COMPLETE canon. The corpus supplies stylized limb lengths but was asked
@@ -211,4 +214,5 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(main())

@@ -25,6 +25,8 @@ from probe_glb import probe_glb  # noqa: E402
 REVIEW_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(REVIEW_DIR))
 from multi_pass import PASS_IDS, default_pass_records, record_pass, validate_pass_records  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+from console import use_utf8_output  # noqa: E402
 
 
 CAPTURE_PLAN: tuple[dict[str, Any], ...] = (
@@ -553,4 +555,5 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(main(sys.argv[1:]))

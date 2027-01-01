@@ -60,6 +60,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+from console import use_utf8_output  # noqa: E402
+
 # R = 0.006H, `single-subject`: chosen against a control run on ONE figure, so it is a caller
 # overridable default and never a constant. The value actually used is recorded in the BlendReport.
 BLEND_RADIUS = 0.006
@@ -582,7 +585,7 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv)
 
     try:
-        payload = json.loads(args.binding.read_text())
+        payload = json.loads(args.binding.read_text(encoding="utf-8"))
         source = SkinBinding.from_dict(payload)
         height = args.figure_height if args.figure_height is not None else payload.get("figureHeight")
         if height is None:
@@ -604,10 +607,11 @@ def main(argv: list[str]) -> int:
         "gateR2": {"passed": not failures, "failures": failures},
     }
     if args.out:
-        args.out.write_text(json.dumps(result))
+        args.out.write_text(json.dumps(result), encoding="utf-8")
     print(json.dumps(result, indent=2))
     return 1 if failures else 0
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(main(sys.argv[1:]))

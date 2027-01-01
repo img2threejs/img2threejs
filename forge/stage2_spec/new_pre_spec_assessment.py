@@ -39,6 +39,9 @@ from forge.stage2_spec.new_sculpt_spec import (  # noqa: E402
     make_quality_contract,
 )
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+from console import use_utf8_output  # noqa: E402
+
 
 COMPLEXITY_MINIMUMS = {
     "simple": {
@@ -373,4 +376,5 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(main(sys.argv[1:]))

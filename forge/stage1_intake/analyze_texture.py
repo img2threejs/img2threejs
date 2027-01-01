@@ -28,6 +28,8 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from extract_pbr_evidence import build_foreground_mask, load_image  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+from console import use_utf8_output  # noqa: E402
 
 # MeshPhysicalMaterial scalar presets per finish (see grimoire threejs_texture_reference.md)
 RECIPES: dict[str, dict[str, Any]] = {
@@ -391,4 +393,5 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(main())

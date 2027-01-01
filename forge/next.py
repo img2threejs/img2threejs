@@ -20,6 +20,7 @@ from workflow_state import (
     status_payload,
     sync_from_spec,
 )
+from console import use_utf8_output  # noqa: E402
 
 
 def emit_local_state(payload: dict) -> None:
@@ -276,4 +277,5 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(main(sys.argv[1:]))

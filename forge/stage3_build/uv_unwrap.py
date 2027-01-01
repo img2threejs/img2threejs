@@ -43,6 +43,9 @@ import sys
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+from console import use_utf8_output  # noqa: E402
+
 # Measured on a real 4162-vertex organic skull, sweeping the threshold and counting inverted
 # triangles: 50 deg -> 40 flips, 35 -> 2, 25 -> 0, 18 -> 2, 12 -> 13. 25 is the widest setting that
 # folded nothing, and wider charts mean fewer seams, so it is the default. Hard-surface subjects
@@ -603,7 +606,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     try:
-        mesh = json.loads(args.mesh.read_text())
+        mesh = json.loads(args.mesh.read_text(encoding="utf-8"))
         if isinstance(mesh, dict) and isinstance(mesh.get("meshes"), list) and mesh["meshes"]:
             mesh = mesh["meshes"][0]
         result = unwrap(mesh, args.angle)
@@ -611,7 +614,7 @@ def main(argv: list[str]) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     if args.out:
-        args.out.write_text(json.dumps(result))
+        args.out.write_text(json.dumps(result), encoding="utf-8")
     print(json.dumps(result, indent=2) if args.json else _format_summary(result))
     # Fold-overs and non-disk charts are the two states where the layout is unusable rather than
     # merely imperfect, so they are the only ones that fail the run.
@@ -619,4 +622,5 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(main(sys.argv[1:]))

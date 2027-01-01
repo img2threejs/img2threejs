@@ -122,6 +122,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `geometryDescriptor.subdivide` on such a part is now a validation error, as it already was on an
   unattached curve; before, it subdivided the cylinder. Remove `subdivide` there. Parts without an
   authored path are unchanged.
+- Print on a console or pipe that is not UTF-8 (#107, #139). On a default Windows pipe the mandatory spec
+  search ended with `UnicodeEncodeError` on its own Vietnamese and Chinese snippets, other scripts could
+  not even print `--help`, and most of the pipeline stopped when a name or the folder was not Latin, such
+  as a Windows user name with accents. Every script under `forge/` that prints, and the
+  Playwright capture, now sends UTF-8, also when
+  `PYTHONIOENCODING` or the console asks for something else, and reads and writes its JSON as UTF-8.
 - Make the built-in character path work as it is written (#74, #116, #126, #163). For
   `--profile procedural-character` the checklist printed an authoring command that needs
   `spec-augmentation.json`. No step writes that file for the built-in character, so the command

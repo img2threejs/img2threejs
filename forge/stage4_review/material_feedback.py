@@ -15,6 +15,8 @@ sys.path.insert(0, str(ROOT / "forge" / "stage4_review"))
 from correction_loop import decide  # noqa: E402
 sys.path.insert(0, str(ROOT / "forge"))
 from materials.reference import load_reference  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+from console import use_utf8_output  # noqa: E402
 
 
 def _prior_bounds(material: dict[str, Any], property_name: str, registry: dict[str, Any]) -> tuple[float, float]:
@@ -140,4 +142,5 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(main(sys.argv[1:]))

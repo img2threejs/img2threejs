@@ -41,6 +41,9 @@ import sys
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+from console import use_utf8_output  # noqa: E402
+
 # Vocabulary for "this component IS a worn/held/hung attachment" -- deliberately small and
 # disjoint from ATTACHMENT_ROLES in validate_sculpt_spec.py, which flags a component that
 # needs an EMBEDDING contract (a limb welding into its parent's geometry). This gate is about
@@ -346,4 +349,5 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(main(sys.argv[1:]))

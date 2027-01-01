@@ -22,6 +22,7 @@ sys.path[:0] = [str(FORGE), str(FORGE / '_shared')]
 from glb_container import parse_glb
 from route_parent import _decode, _encode, _read, _write
 from stage0_route.images import _exif_orientation, decode, png
+from console import use_utf8_output  # noqa: E402
 
 
 class StaticMeasurementError(ValueError):
@@ -484,4 +485,5 @@ def main():
 
 
 if __name__=='__main__':
+    use_utf8_output()
     raise SystemExit(main())

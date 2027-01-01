@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from feature_acceptance_policy import feature_gate_failures
 from orchestrate_passes import completed_passes, current_pass, pass_order, sync_pipeline
 from status_banner import emit_status
+from console import use_utf8_output  # noqa: E402
 
 
 def _review_scene_fixture_id(scene_path: Path) -> object:
@@ -348,4 +349,5 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(main(sys.argv[1:]))

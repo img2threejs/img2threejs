@@ -11,6 +11,8 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from forge.vfx._io import number, only_fields, protect_inputs, read_json, require, run, text, write_json
 from forge.vfx.brief import identifier
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+from console import use_utf8_output  # noqa: E402
 
 BEATS = ("anticipation", "commitment", "contact", "consequence", "aftermath")
 MODULES = frozenset(("lightning", "fire", "smoke", "weapon-trail", "shockwave", "destruction",
@@ -259,4 +261,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(run(main))

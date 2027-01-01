@@ -151,6 +151,7 @@ def write_cli_fixture(
     shared.mkdir(parents=True, exist_ok=True)
     intake.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(SPEC_SEARCH_PATH, shared / "spec_search.py")
+    shutil.copyfile(SPEC_SEARCH_PATH.with_name("console.py"), shared / "console.py")
     if SEARCH_SPECS_CLI.is_file():
         shutil.copyfile(SEARCH_SPECS_CLI, intake / "search_specs.py")
 
@@ -227,6 +228,7 @@ def run_cli_fixture(
     malformed_profile=False,
     include_raw_roots=True,
     cache_path=".cache/spec-search/cs2.json",
+    console_encoding=None,
 ):
     cli = write_cli_fixture(
         root,
@@ -241,6 +243,8 @@ def run_cli_fixture(
     # and this fixture defines its own "cs2" collection, which then collides with the CS2 plugin's.
     # Machine-dependent test outcomes are worse than the coupling they reveal.
     environment["IMG2_HOME"] = str(root / ".img2-empty")
+    if console_encoding:
+        environment["PYTHONIOENCODING"] = console_encoding
     # This fixture's profile defines only the "cs2" collection, and these tests are about snippets,
     # caching and error shapes -- not about which collection the CLI defaults to. Name it explicitly
     # so they stop depending on that default, which is now "core_3d".
@@ -251,7 +255,7 @@ def run_cli_fixture(
         cwd=root,
         env=environment,
         capture_output=True,
-        text=True,
+        encoding="utf-8",
         check=False,
     )
 
@@ -1005,6 +1009,19 @@ class CliOutputTest(unittest.TestCase):
         self.assertEqual(repeated.returncode, 0, repeated.stderr)
         self.assertTrue(cached.stdout.strip())
         self.assertEqual(cached.stdout, repeated.stdout)
+
+    def test_a_console_that_cannot_hold_the_text_still_gets_the_whole_answer(self):
+        """The packs are bilingual, so on a default Windows pipe the mandatory search ended with exit 1 (#107, #139)."""
+        for extra in ((), ("--json",)):
+            for encoding in ("cp1252", "ascii", "cp932"):
+                with self.subTest(extra=extra, encoding=encoding), tempfile.TemporaryDirectory() as folder:
+                    root = Path(folder)
+                    run_cli_fixture(root, "roughness", "nhám", *extra)
+                    expected = run_cli_fixture(root, "roughness", "nhám", *extra, console_encoding="utf-8")
+                    result = run_cli_fixture(root, "roughness", "nhám", *extra, console_encoding=encoding)
+                    self.assertEqual((result.returncode, result.stderr), (0, ""))
+                    self.assertEqual(result.stdout, expected.stdout)
+                    self.assertIn("nhám", result.stdout)
 
     def test_validation_and_profile_errors_have_documented_codes(self):
         scenarios = (
