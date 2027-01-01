@@ -1,27 +1,27 @@
 {
-  "generated_at": "2026-12-31T02:30:57Z",
+  "generated_at": "2027-01-01T02:31:04Z",
   "totals": {
-    "npm_downloads": 16085,
-    "clones": 88512,
-    "clone_uniques": 25491,
-    "views": 39525,
-    "view_uniques": 26208
+    "npm_downloads": 16204,
+    "clones": 96738,
+    "clone_uniques": 26857,
+    "views": 41582,
+    "view_uniques": 27524
   },
   "tracked_since": {
     "npm_downloads": "2026-10-01",
-    "npm_downloads_days": 91,
+    "npm_downloads_days": 92,
     "clones": "2026-12-04",
-    "clones_days": 26,
+    "clones_days": 27,
     "clone_uniques": "2026-12-04",
-    "clone_uniques_days": 26,
+    "clone_uniques_days": 27,
     "views": "2026-12-04",
-    "views_days": 26,
+    "views_days": 27,
     "view_uniques": "2026-12-04",
-    "view_uniques_days": 26
+    "view_uniques_days": 27
   },
   "latest": {
     "release_asset_downloads": 0,
-    "stars": 24301,
-    "forks": 2081
+    "stars": 24439,
+    "forks": 2093
   }
 }
