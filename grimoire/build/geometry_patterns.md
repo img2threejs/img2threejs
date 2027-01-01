@@ -310,9 +310,11 @@ Strict quality reports an unusable path, a path resized by `dimensions`, and a p
 **Blockout must contain every silhouette-defining macro part.** A bike blockout with the frame but no wheels does not read as a bike, and coarse silhouette-IoU won't catch the omission. Put wheels/blade/major masses in at `level: macro`.
 
 **Keep dimensions separate from pivot transforms.** The factory bakes shape scale into vertices;
-children inherit parent-local position and rotation, not the parent's baked vertex scale. Set
-`transform.scale` to `[1,1,1]` for a descriptor already in finished spec units; it takes precedence
-over `dimensions` for mesh scaling. A non-rendering container uses a transparent material, not a
+children inherit parent-local position and rotation, not the parent's baked vertex scale. Give
+the size of a plain primitive in `dimensions`; the `[1,1,1]` that a new spec writes into
+`transform.scale` does not override it. For a shape drawn in its descriptor (`profile2D`, `latheProfile`,
+`taperedSweep`, a path, an SDF) in finished spec units, `[1,1,1]` keeps the drawn size. Any other
+`transform.scale` takes precedence over `dimensions`. A non-rendering container uses a transparent material, not a
 tiny visibility scale.
 
 **Cloned components inherit `actionProfile.animationRole` — reset it.** Cloning a seeded root carries `animationRole:"root"`, and `root` ∈ ATTACHMENT_ROLES, so every part trips the structural attachment gate. Set a sensible per-part `animationRole` (e.g. `"static-part"`); keep roles like `handle` off non-appendage parts.
