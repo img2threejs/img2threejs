@@ -24,10 +24,16 @@ from new_sculpt_spec import (  # noqa: E402
 )
 
 HU = 0.28
-HEAD_HEIGHT = 1.12
 SEAM = 0.02 / HU                 # geometry_patterns.md: 0.02 world units
 FACE_REACH = 0.08                # how far a face feature may stand out, as a share of head height
 MEASURED_HEADS = 6.78            # the reference behind the "narrow" ratios, from the silhouette test
+
+
+def measured(heads, ratios, face):
+    return {"styleHeads": heads,
+            "proportions": dict(zip(("torso", "legs", "shoulderWidth", "hipWidth"), ratios)),
+            "faceLandmarks": dict(zip(("eyeLine", "noseBase", "mouthLine", "eyeSpacing"), face))}
+
 
 FIGURES = {                      # torso, legs, shoulderWidth, hipWidth
     "default": None,
@@ -37,6 +43,15 @@ FIGURES = {                      # torso, legs, shoulderWidth, hipWidth
     "wide hips": (2.2, 3.4, 1.8, 2.3),
     "broad shoulders": (2.6, 3.8, 3.0, 1.6),
     "narrow": (1.584, 3.384, 1.552, 1.712),
+    # With a measured head: heads tall, then where the eyes, nose and mouth are and how far apart the eyes.
+    "measured, two heads": measured(2.2, (0.5, 0.45, 1.1, 0.9), (0.66, 0.76, 0.84, 0.4)),
+    "measured, three heads": measured(3, (1.0, 0.85, 1.2, 1.0), (0.62, 0.74, 0.82, 0.36)),
+    "measured, adult": measured(7.5, (2.6, 3.6, 2.0, 1.4), (0.47, 0.68, 0.80, 0.24)),
+    "measured, small head": measured(10, (2.2, 3.6, 2.3, 1.7), (0.4, 0.6, 0.75, 0.2)),
+    "measured, big head": measured(3, (2.2, 3.6, 2.3, 1.7), (0.5, 0.75, 0.85, 0.3)),
+    "measured, low wide eyes": measured(4, (1.4, 1.3, 1.3, 1.1), (0.75, 0.83, 0.92, 0.5)),
+    "measured, long face": measured(6, (2.0, 2.7, 1.8, 1.4), (0.4, 0.8, 0.92, 0.5)),
+    "measured, short face": measured(6, (2.0, 2.7, 1.8, 1.4), (0.5, 0.55, 0.59, 0.1)),
 }
 
 
@@ -53,8 +68,8 @@ class Figure:
     """The parts of one tree in model space, in head units."""
 
     def __init__(self, ratios=None, accessories=False):
-        anatomy = None
-        if ratios:
+        anatomy = ratios if isinstance(ratios, dict) else None
+        if isinstance(ratios, tuple):
             anatomy = {"proportions": dict(zip(("torso", "legs", "shoulderWidth", "hipWidth"), ratios))}
         self.tree = make_character_component_tree(anatomy, accessories)
         self.parts = {c["id"]: c for c in self.tree}
@@ -130,7 +145,7 @@ class TemplateJoins(unittest.TestCase):
         def check(figure: Figure) -> None:
             for part_id in ("nose", "mouth", "brow-l", "brow-r", "ear-l", "ear-r",
                             "eye-l", "eye-r", "eye-cavity-l", "eye-cavity-r"):
-                off = [figure.outside("head", p) / HEAD_HEIGHT for p in figure.surface(part_id)]
+                off = [figure.outside("head", p) / figure.size("head")[1] for p in figure.surface(part_id)]
                 self.assertLess(min(off), -0.01, f"{part_id} does not reach into the head")
                 self.assertLess(max(off), FACE_REACH, f"{part_id} stands out of the face")
 

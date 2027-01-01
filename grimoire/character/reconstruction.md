@@ -10,23 +10,31 @@ Measure everything in head-units (HU): total body height divided by head height.
 - stylized / anime-adjacent: ~5-6 HU
 - chibi / figurine: ~2-3 HU
 
-Record measured ratios, not assumed ones:
+Record measured ratios, not assumed ones. Leave a field at 0 when it was not measured:
 
-- `headUnit`: head height as a fraction of total image height
+- `styleHeads`: total height divided by head height, both with the hair. `extract_landmarks.py` leaves it null unless you pass `--style-heads`; a number given there counts as measured
+- `headUnit`: head height as a fraction of total image height. It depends on the crop and is a note for the reviewer
 - `torso`: shoulder line to hip line in HU, without the head and neck
 - `legs`: hip-to-floor distance in HU
 - `shoulderWidth`: in HU (roughly 1.5-2 HU realistic, wider for stylized heroic builds)
 - `hipWidth`: in HU
 
-Check the sum: head (1) + neck (about 0.3) + `torso` + `legs` should come close to the total height in HU.
+Check the sum: head (1) + neck (about 0.3) + `torso` + `legs` should come close to `styleHeads`.
 
-`new_sculpt_spec.py --character` starts from a neutral two-legged adult. It reads `torso`, `legs`, `shoulderWidth`, `hipWidth` and the joint angles below, and nothing else: the head size, face, hair, hands and clothes are placeholders to replace from the image. An animal or mascot needs its own parts. Plan for several compare-and-correct passes.
+`new_sculpt_spec.py --character` starts from a neutral two-legged adult. It reads:
+
+- `torso`, `legs`, `shoulderWidth`, `hipWidth`: the body
+- `styleHeads`: the head is sized so that the whole figure is that many heads tall. When the sum above is more than 20% off, the tool says so, because one of the measurements is wrong
+- `eyeLine`, `noseBase`, `mouthLine`, `eyeSpacing`: where the eyes, nose and mouth sit. Brows and ears move with the eyes. A line you leave at 0 keeps the default place, or makes room for the measured ones
+- the joint angles below
+
+It does not read `headUnit`, `hairline`, `earTop`, `earBottom` or any other field, and prints the ones you filled. A value that cannot be right is named and not used. The shapes of the face, hair, hands and clothes are placeholders to replace from the image, so measured numbers give the right layout and not a likeness. An animal or mascot needs its own parts. Plan for several compare-and-correct passes.
 
 If the image crops the legs or feet, mark `legs` and `hipWidth` as inferred and lower confidence rather than guessing a stock adult ratio.
 
 ## Facial Landmark Layout
 
-Store landmarks as normalized coordinates (0-1) relative to head bounding box, not the full image, so they survive scale changes:
+Store landmarks as normalized coordinates (0-1) relative to head bounding box, not the full image, so they survive scale changes. The box runs from the top of the hair (0) to the chin (1), and across the hair at its widest:
 
 - `hairline`: ~0.0-0.15 from crown depending on hairstyle bulk
 - `eyeLine`: ~0.45-0.55 (near vertical mid-head; lower for chibi, higher forehead for stylized)

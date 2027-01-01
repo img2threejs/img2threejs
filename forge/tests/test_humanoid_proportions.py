@@ -56,6 +56,12 @@ class CanonTest(unittest.TestCase):
         # head (1) + torso (3) + legs (4) == styleHeads
         self.assertEqual(1 + proportions["torso"] + proportions["legs"], 8)
 
+    def test_the_widths_the_template_reads_are_in_head_units(self) -> None:
+        """The table states them as fractions of height: 0.25 and 0.1875 of an 8-head figure."""
+        proportions = derive_anatomy(8)["proportions"]
+        self.assertEqual((proportions["shoulderWidth"], proportions["hipWidth"]), (2.0, 1.5))
+        self.assertEqual(proportions["waistWidth"], CANON_BY_HEADS[8]["waistWidth"])
+
     def test_canon_is_labelled_as_canon_not_as_reference(self) -> None:
         self.assertEqual(derive_anatomy(8)["source"], "canon-table")
 
