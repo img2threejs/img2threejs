@@ -21,6 +21,7 @@ import sys
 import tempfile
 import zlib
 from collections import Counter
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +32,21 @@ from console import use_utf8_output  # noqa: E402
 
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+
+# A background mask that dropped more than this share of the picture always says so.
+NOTABLE_DISCARD = 0.1
+# Where a doubtful mask stops the evidence from passing. A whole image is only warned about: a small subject
+# on a plain backdrop looks the same as a crop that lost its colour, and stopping it refused many right ones.
+MASK_DOUBT_STOPS = {"region"}
+# Below the default 0.70 target: evidence that may be the background's leftovers must not pass alone.
+AMBIGUOUS_MASK_CONFIDENCE_CAP = 0.6
+TINY_COVERAGE = 0.035
+# With more transparent pixels than this, transparency and not the corner colour says what is background.
+CUT_OUT_SHARE = 0.03
+# A mask under TINY_COVERAGE is given up and everything is measured. One connected mark of at least this share
+# of the picture (and this many pixels) may have been the subject; less is grain or dust.
+SMALL_SUBJECT_SHARE = 0.0005
+SMALL_SUBJECT_PIXELS = 9
 
 
 def slugify(value: str) -> str:
@@ -242,18 +258,123 @@ def sample_corner_background(
     return background, noise
 
 
+def outline_rings(width: int, height: int, kept: list[bool]) -> Iterator[tuple[list[int], bytearray]]:
+    """The outer outline of what is kept, then the outline one pixel further in, and so on.
+
+    With each ring comes a marker for every pixel: 1 on the ring and outside it, 0 inside.
+    """
+    seen = bytearray(len(kept))
+
+    def reach(index: int, found: list[int]) -> None:
+        x = index % width
+        for near, exists in (
+            (index - width, index >= width), (index + width, index + width < len(kept)),
+            (index - 1, x > 0), (index + 1, x < width - 1),
+        ):
+            if exists and not seen[near]:
+                seen[near] = 1
+                found.append(near)
+
+    last_row = (height - 1) * width
+    front = list({*range(width), *range(last_row, last_row + width), *range(0, last_row, width), *range(width - 1, last_row, width)})
+    for index in front:
+        seen[index] = 1
+    while front:
+        ring = []
+        while front:
+            index = front.pop()
+            if kept[index]:
+                ring.append(index)
+            else:
+                reach(index, front)
+        if ring:
+            yield ring, seen
+        for index in ring:
+            reach(index, front)
+
+
+def background_threshold(background_noise: float) -> float:
+    return max(24.0, background_noise * 2.4)
+
+
+def visible(pixels: list[tuple[int, int, int, int]]) -> list[bool]:
+    return [pixel[3] > 24 for pixel in pixels]
+
+
+def solid(pixels: list[tuple[int, int, int, int]]) -> list[bool]:
+    return [pixel[3] >= 245 for pixel in pixels]
+
+
+def transparent_share(pixels: list[tuple[int, int, int, int]]) -> float:
+    return sum(1 for pixel in pixels if pixel[3] < 245) / max(1, len(pixels))
+
+
+def largest_mark(width: int, mask: list[bool]) -> int:
+    """Pixels in the largest connected mark of a mask, diagonal neighbours included."""
+    left = {index for index, keep in enumerate(mask) if keep}
+    largest = 0
+    while left:
+        stack = [left.pop()]
+        size = 0
+        while stack:
+            index = stack.pop()
+            size += 1
+            x = index % width
+            for row in (index - width, index, index + width):
+                for near in range(row - (x > 0), row + (x < width - 1) + 1):
+                    if near in left:
+                        left.remove(near)
+                        stack.append(near)
+        largest = max(largest, size)
+    return largest
+
+
+def without_margin(width: int, height: int, mask: list[bool]) -> list[bool]:
+    """The mask less the lines along each side that it fills, up to a tenth: they are a margin of a tight box."""
+    def depth(lines: list[list[bool]]) -> int:
+        limit = int(NOTABLE_DISCARD * len(lines))
+        return next((count for count, line in enumerate(lines[:limit]) if sum(line) < 0.9 * len(line)), limit)
+
+    rows = [mask[y * width : (y + 1) * width] for y in range(height)]
+    columns = [mask[x::width] for x in range(width)]
+    top, bottom, left, right = depth(rows), depth(rows[::-1]), depth(columns), depth(columns[::-1])
+    return [
+        keep and left <= index % width < width - right and top <= index // width < height - bottom
+        for index, keep in enumerate(mask)
+    ]
+
+
+def may_be_a_subject(mark: int, total: int) -> bool:
+    return mark >= max(SMALL_SUBJECT_PIXELS, SMALL_SUBJECT_SHARE * total)
+
+
 def build_foreground_mask(
     width: int,
     height: int,
     pixels: list[tuple[int, int, int, int]],
+    interior_crop: bool = False,
+    region: bool = False,
 ) -> tuple[list[bool], dict[str, Any], list[str]]:
+    """Separate the subject from its background.
+
+    An opaque image is masked by distance from its corner colour, which assumes the corners show
+    background. A crop taken from inside a material has none: its corners ARE the material, so that
+    test discards the material and keeps the creases and stains. Pass `interior_crop` for such an
+    image; every opaque pixel is then material.
+
+    A `region` can hold a backdrop and see-through pixels at once, such as a picture with rounded corners.
+    See-through pixels then count as black background beside the corner test, and are never material.
+    """
     warnings: list[str] = []
-    alpha_values = [pixel[3] for pixel in pixels]
-    transparent_fraction = sum(1 for alpha in alpha_values if alpha < 245) / max(1, len(alpha_values))
+    transparent_fraction = transparent_share(pixels)
+    by_alpha = interior_crop or (transparent_fraction > CUT_OUT_SHARE and not region)
+    seen = visible(pixels)
+    if region and not by_alpha and transparent_fraction:
+        pixels = [(*pixel[:3], 255) if pixel[3] >= 16 else (0, 0, 0, 255) for pixel in pixels]
     background, background_noise = sample_corner_background(width, height, pixels)
-    threshold = max(24.0, background_noise * 2.4)
+    threshold = background_threshold(background_noise)
     mask: list[bool] = []
-    if transparent_fraction > 0.03:
+    if by_alpha:
         for red, green, blue, alpha in pixels:
             mask.append(alpha > 24)
     else:
@@ -263,12 +384,20 @@ def build_foreground_mask(
             sat = saturation(rgb)
             luma = srgb_luma(rgb)
             mask.append(alpha > 16 and (distance > threshold or (sat > 0.16 and luma < 0.94)))
+    if region:
+        mask = [keep and shown for keep, shown in zip(mask, seen)]
+    mode = "interior-crop" if interior_crop else ("alpha" if by_alpha else "corner-background")
     coverage = sum(1 for value in mask if value) / max(1, len(mask))
-    if coverage < 0.035:
+    small_subject = 0.0
+    if coverage < TINY_COVERAGE:
+        if mode == "corner-background":
+            mark = largest_mark(width, without_margin(width, height, mask))
+            if may_be_a_subject(mark, len(mask)):
+                small_subject = mark / len(mask)
         warnings.append("foreground mask is tiny; material extraction is likely unreliable")
-        mask = [pixel[3] > 16 for pixel in pixels]
+        mask = seen if region else [pixel[3] > 16 for pixel in pixels]
         coverage = sum(1 for value in mask if value) / max(1, len(mask))
-    if coverage > 0.9:
+    if coverage > 0.9 and not interior_crop:
         warnings.append("image is not clearly isolated from background; using most pixels as material evidence")
     return (
         mask,
@@ -277,9 +406,177 @@ def build_foreground_mask(
             "backgroundNoise": round(background_noise, 3),
             "transparentPixelFraction": round(transparent_fraction, 4),
             "foregroundCoverage": round(coverage, 4),
+            "smallSubjectShare": round(small_subject, 6),
+            "mode": mode,
         },
         warnings,
     )
+
+
+def discarded_the_dominant_colour(
+    pixels: list[tuple[int, int, int, int]], diagnostics: dict[str, Any]
+) -> bool:
+    """The signature of the corner test running on an image that has no background.
+
+    A small subject on a plain backdrop looks the same from here, and a crop that lost its colour but
+    kept over half its pixels does not show it. `review_mask` states what was dropped in every case.
+    """
+    background = hex_to_rgb(diagnostics["backgroundColor"])
+    if diagnostics["foregroundCoverage"] > 0.5:
+        return False
+    return color_distance(mean_color(pixels), background) <= background_threshold(diagnostics["backgroundNoise"])  # type: ignore[arg-type]
+
+
+def mean_color(pixels: list[tuple[int, int, int, int]]) -> tuple[float, float, float]:
+    count = max(1, len(pixels))
+    return tuple(sum(pixel[channel] for pixel in pixels) / count for channel in range(3))  # type: ignore[return-value]
+
+
+def even_edge_colour(width: int, height: int, pixels: list[tuple[int, int, int, int]]) -> str | None:
+    """The colour that runs round at least 90% of the edge when the middle is clearly another one, else None.
+
+    A backdrop looks like this. So does a plain panel with one large mark in its middle, so the answer
+    is worth a line to the reader and nothing more. A backdrop with a strong gradient is not noticed.
+    """
+    edge = [p[:3] for p in pixels[:width] + pixels[-width:] + pixels[::width] + pixels[width - 1 :: width]]
+    colour = median_color(edge)
+    if sum(color_distance(p, colour) <= 24.0 for p in edge) < 0.9 * len(edge):
+        return None
+    middle = median_color([
+        pixels[y * width + x][:3]
+        for y in range(height * 2 // 5, height * 3 // 5 + 1)
+        for x in range(width * 2 // 5, width * 3 // 5 + 1)
+    ])
+    return rgb_to_hex(colour) if color_distance(middle, colour) > 40.0 else None
+
+
+def enclosing_colour(
+    width: int, height: int, pixels: list[tuple[int, int, int, int]], mask: list[bool]
+) -> str | None:
+    """The even colour round the visible outline when a measured mark of another colour lies within, else None.
+
+    It finds a backdrop that the mask kept: one with a colour of its own, which the mask takes for material,
+    or one whose corners are see-through, so that black was taken for the background.
+    """
+    edge = next(([pixels[index][:3] for index in ring] for ring, _ in outline_rings(width, height, solid(pixels))), None)
+    if not edge:
+        return None
+    colour = median_color(edge)
+    distances = [color_distance(value, colour) for value in edge]
+    if sum(distance <= 24.0 for distance in distances) >= 0.9 * len(edge):
+        limit = 40.0
+    elif 0 < transparent_share(pixels) <= CUT_OUT_SHARE:
+        # Rounded corners, not a cut-out: the outline stands in for the corners, uneven or not.
+        limit = background_threshold(percentile(distances, 0.75, 0.0))
+    else:
+        return None
+    other = [keep and color_distance(pixel[:3], colour) > limit for keep, pixel in zip(mask, pixels)]
+    mark = largest_mark(width, without_margin(width, height, other))
+    return rgb_to_hex(colour) if may_be_a_subject(mark, len(pixels)) else None
+
+
+def inside_margin(
+    width: int, height: int, pixels: list[tuple[int, int, int, int]], mask: list[bool]
+) -> tuple[int, int, list[tuple[int, int, int, int]]] | None:
+    """The region less the thin margin all round it, or None when it has none.
+
+    A tight box leaves an even line of backdrop round the subject. Under a tenth of what was measured has its
+    colour, so it changes the result little. It ends, soft edge included, at the first ring of another colour
+    that the next ring shares.
+    """
+    measured = sum(mask)
+    if sum(keep and pixel[3] < 245 for keep, pixel in zip(mask, pixels)) > NOTABLE_DISCARD * measured:
+        return None  # Beside a translucent backdrop the outline of what is solid is the subject's own.
+    margin = previous = None
+    passed = 0
+    for depth, (ring, seen) in enumerate(outline_rings(width, height, solid(pixels))):
+        edge = [pixels[index][:3] for index in ring]
+        colour = median_color(edge)
+        if margin is None:
+            margin = colour
+            if sum(color_distance(value, margin) <= 24.0 for value in edge) < 0.9 * len(edge):
+                return None
+            same = sum(keep and color_distance(pixel[:3], margin) <= 24.0 for keep, pixel in zip(mask, pixels))
+            if same > NOTABLE_DISCARD * measured:
+                return None
+        elif color_distance(previous, colour) <= 12.0 and color_distance(colour, margin) > 24.0:  # type: ignore[arg-type]
+            for index in ring:
+                seen[index] = 0
+            rest = [(0, 0, 0, 0) if out else pixel for pixel, out in zip(pixels, seen)]
+            return width - 2 * depth, height - 2 * depth, [
+                pixel for y in range(depth, height - depth) for pixel in rest[y * width + depth : (y + 1) * width - depth]
+            ]
+        previous = colour
+        passed += len(ring)
+        if passed > 2 * NOTABLE_DISCARD * len(pixels):
+            return None
+    return None
+
+
+def review_mask(
+    width: int,
+    height: int,
+    pixels: list[tuple[int, int, int, int]],
+    mask: list[bool],
+    diagnostics: dict[str, Any],
+    scope: str = "image",
+    whole: int = 0,
+) -> tuple[str, bool]:
+    """One line on what the mask may have got wrong ("" when there is nothing to say), and whether it is a doubt.
+
+    The line is information. A doubt means that the material itself may be what was dropped, that hardly any
+    of it is visible, or that it was too small to be told from the background and both were measured.
+    `extract` decides from MASK_DOUBT_STOPS whether that stops the evidence. `scope` is "image" for a whole
+    file and "region" for a manifest bbox, which is meant to show one material, so there any notable loss is
+    a doubt. A region with a thin margin is judged by what lies within it, as if the box had been drawn there;
+    `whole` is then the size of the region with its margins, which may take a fifth of it together.
+    """
+    closer = "draw a tighter bbox" if scope == "region" else "crop closer to the subject"
+    # Counted again: the diagnostics hold a rounded share, which lets a region just under the limit through.
+    if sum(mask) < TINY_COVERAGE * len(mask):
+        return f"under {TINY_COVERAGE:.1%} of the {scope} is visible, which is little to measure; {closer}", True
+    way_out = 'set "interiorCrop": true' if scope == "region" else "use --interior-crop"
+    if diagnostics["mode"] == "interior-crop":
+        edge = even_edge_colour(width, height, pixels) if diagnostics["transparentPixelFraction"] <= CUT_OUT_SHARE else None
+        # Not "drop the mark": without it the same picture can be stopped, with the advice to set it.
+        keep = 'keep "interiorCrop": true and draw the bbox' if scope == "region" else "keep --interior-crop and crop"
+        return (
+            f"{edge} runs round the edge of the {scope} and the middle is another colour; "
+            f"if that is a backdrop, it was measured as material: {keep} fully inside the material"
+        ) if edge else "", False
+    share = 1.0 - diagnostics["foregroundCoverage"]
+    notable = share > NOTABLE_DISCARD
+    if scope == "region" and diagnostics["transparentPixelFraction"]:
+        # See-through pixels, soft edges and shadows are no loss, unless over three quarters of what is visible is translucent.
+        kept = [keep for keep, seen in zip(mask, visible(pixels)) if seen]
+        opaque = [keep for keep, full in zip(mask, solid(pixels)) if full]
+        share = 1.0 - sum(kept) / len(kept)
+        measured = opaque if len(opaque) >= 0.25 * len(kept) else kept
+        notable = sum(measured) < (1.0 - NOTABLE_DISCARD) * len(measured)
+    if diagnostics["mode"] != "corner-background" or not notable:
+        inside = inside_margin(width, height, pixels, mask) if scope == "region" else None
+        whole = whole or len(pixels)
+        if inside and len(inside[2]) >= (1.0 - 2 * NOTABLE_DISCARD) * whole:
+            inner_mask, inner, _ = build_foreground_mask(*inside, region=True)
+            note, doubt = review_mask(*inside, inner_mask, inner, scope, whole)
+            return f"without its thin margin: {note}" if note else "", doubt
+        if diagnostics["smallSubjectShare"]:
+            colour = rgb_to_hex(tuple(round(value) for value in mean_color(pixels)))  # type: ignore[arg-type]
+            return (
+                f"a mark on {diagnostics['smallSubjectShare']:.2%} of the {scope} was too small to be measured alone, so everything "
+                f"was, average colour {colour}; if the {scope} shows only this material, {way_out}, otherwise {closer}"
+            ), True
+        backdrop = enclosing_colour(width, height, pixels, mask) if scope == "region" else None
+        return (
+            f"{backdrop} runs round the edge of the region and a mark of another colour lies within, so one "
+            f"of them may be a backdrop; if the region shows only this material, {way_out}, otherwise {closer}"
+        ) if backdrop else "", bool(backdrop)
+    dropped = mean_color([pixel for pixel, keep in zip(pixels, mask) if not keep and pixel[3] > 16])
+    colour = rgb_to_hex(tuple(round(value) for value in dropped))  # type: ignore[arg-type]
+    note = f"{share:.0%} of the {scope} was dropped as background, average colour {colour}"
+    if scope == "region" or discarded_the_dominant_colour(pixels, diagnostics):
+        return f"{note}; if the {scope} shows only this material, {way_out}, otherwise {closer}", True
+    return f"{note}; if that is the material, {way_out}", False
 
 
 def mask_bbox(width: int, height: int, mask: list[bool]) -> tuple[int, int, int, int]:
@@ -558,9 +855,9 @@ def estimate_confidence(
     min_dim = min(width, height)
     resolution_score = clamp(min_dim / 1024.0, 0.35, 1.0)
     coverage = float(mask_diagnostics.get("foregroundCoverage", 1.0))
-    if 0.08 <= coverage <= 0.82:
+    if 0.08 <= coverage <= 0.82 or (coverage > 0.82 and mask_diagnostics.get("mode") == "interior-crop"):
         mask_score = 1.0
-    elif 0.035 <= coverage < 0.08:
+    elif TINY_COVERAGE <= coverage < 0.08:
         mask_score = 0.55
         confidence_notes.append("foreground mask is very small")
     elif coverage > 0.9:
@@ -731,7 +1028,13 @@ def extract(args: argparse.Namespace) -> tuple[dict[str, Any], dict[str, Any]]:
     out_dir = args.out_dir.expanduser().resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     width, height, source_pixels, load_warnings = load_image(image)
-    mask, mask_diag, mask_warnings = build_foreground_mask(width, height, source_pixels)
+    interior_crop = bool(getattr(args, "interior_crop", False))
+    mask_scope = getattr(args, "mask_scope", "image")
+    mask, mask_diag, mask_warnings = build_foreground_mask(
+        width, height, source_pixels, interior_crop, mask_scope == "region")
+    if not any(mask):
+        raise ValueError(f"{image.name} has no visible pixels to measure")
+    mask_note, mask_doubtful = review_mask(width, height, source_pixels, mask, mask_diag, mask_scope)
     bbox = mask_bbox(width, height, mask)
     sampled_pixels, sampled_mask = resample_crop(width, height, source_pixels, mask, bbox, size)
     samples = representative_samples(sampled_pixels, sampled_mask)
@@ -762,6 +1065,11 @@ def extract(args: argparse.Namespace) -> tuple[dict[str, Any], dict[str, Any]]:
         warnings,
         single_image=not args.multi_view_reference,
     )
+    if mask_doubtful:
+        # Added after the score, which takes points off for each warning: only the cap below may stop a pass.
+        warnings.append(mask_note)
+    if mask_doubtful and mask_scope in MASK_DOUBT_STOPS:
+        confidence = min(confidence, AMBIGUOUS_MASK_CONFIDENCE_CAP)
     warnings.extend(confidence_notes)
     threshold = clamp01(args.target_threshold)
     verdict = "pass" if confidence >= threshold else ("conditional" if confidence >= threshold - 0.12 else "reject")
@@ -791,6 +1099,7 @@ def extract(args: argparse.Namespace) -> tuple[dict[str, Any], dict[str, Any]]:
         "palette": palette,
         "maps": patch["referencePbr"]["maps"],
         "diagnostics": diagnostics,
+        "maskNote": mask_note,
         "warnings": warnings,
         "limitation": "single-image PBR extraction is an estimate; 70%+ extraction confidence still needs render screenshot review",
     }
@@ -812,10 +1121,13 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--report", type=Path, help="Write extraction report JSON")
     parser.add_argument("--allow-low-confidence", action="store_true", help="Patch/write even when confidence is below threshold")
     parser.add_argument("--multi-view-reference", action="store_true", help="Raise confidence cap when image belongs to a multi-view reference set")
+    parser.add_argument("--interior-crop", action="store_true", help="The image is a crop of one material with no background in it; use every opaque pixel")
     args = parser.parse_args(argv)
 
     try:
         report, patch = extract(args)
+        if report["maskNote"]:
+            print(f"mask: {report['maskNote']}", file=sys.stderr)
         if args.report:
             args.report.expanduser().resolve().parent.mkdir(parents=True, exist_ok=True)
             args.report.expanduser().resolve().write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
