@@ -65,6 +65,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Let a component declare its width at stations along its length (`sectionWidths`), and check the
+  exported meshes against it with `forge/stage4_review/section_width_gate.py`. A car body with one
+  constant width from axle to axle passed the existing checks, because a side or three-quarter view
+  hardly shows the plan view (#38). Without a declaration the gate checks nothing.
+  `make_comparison_sheet.py --top-render` adds a top-down panel. New generic specs name both in the
+  `form-refinement` acceptance text. The field is optional, existing specs keep their verdicts, and
+  this is not a vehicle adapter.
 - A component can declare `hinge: {axisStart, axisEnd, restAngleDeg}`, an axis line in its parent's
   frame, so lids, doors, covers and carton panels turn about an edge instead of their own centre
   (#118). The factory exposes the fold as `sculptRuntime.hinges[id].rotation.y`, in radians;

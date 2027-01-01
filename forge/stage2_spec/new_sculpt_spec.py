@@ -1911,6 +1911,7 @@ def make_spec(target_name: str, image: str | None, assessment_payload: dict | No
                 "acceptance": [
                     "Important visible forms are represented in component geometryDescriptor, deformations, localFeatures, or repetitionSystems.",
                     "Endpoint-based child parts are rooted at their attachment sockets and do not visibly float away from parents.",
+                    "A long body whose width changes seen from above (vehicle, boat, shoe) declares sectionWidths, passes section_width_gate.py, and is reviewed from the top.",
                     "AI vision comparison score meets selfCorrectLoop.visualAcceptance.threshold.",
                 ],
             },

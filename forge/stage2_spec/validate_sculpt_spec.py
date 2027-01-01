@@ -1073,6 +1073,45 @@ def validate_dimensions(component_id: str, dimensions: Any, errors: list[str]) -
         validate_unit_interval(confidence, f"component {component_id!r} dimensions.confidence", errors)
 
 
+SECTION_WIDTH_FIELDS = {"along", "across", "confidence", "evidenceRefs", "meshes", "stations"}
+
+
+def validate_section_widths(component_id: str, value: Any, errors: list[str]) -> None:
+    """Shape of the optional width-by-station declaration that section_width_gate.py measures."""
+    if value is None:
+        return
+    label = f"component {component_id!r} sectionWidths"
+    if not isinstance(value, dict):
+        errors.append(f"{label} must be an object")
+        return
+    # Refused, not ignored: a misspelt `meshes` would measure one mesh and pass.
+    unknown = sorted(str(key) for key in set(value) - SECTION_WIDTH_FIELDS)
+    if unknown:
+        errors.append(f"{label} has unknown field(s) {', '.join(unknown)}; use {', '.join(sorted(SECTION_WIDTH_FIELDS))}")
+    along, across = value.get("along"), value.get("across")
+    if along not in ("x", "y", "z") or across not in ("x", "y", "z") or along == across:
+        errors.append(f"{label}.along and .across must be two different axes out of x, y and z")
+    # Required, not optional like dimensions.confidence: these numbers are usually inferred.
+    validate_unit_interval(value.get("confidence"), f"{label}.confidence", errors)
+    validate_string_array(value.get("evidenceRefs"), f"{label}.evidenceRefs", errors)
+    meshes = value.get("meshes")
+    if meshes is not None and (
+        not isinstance(meshes, list) or not meshes or not all(isinstance(name, str) and name.strip() for name in meshes)
+    ):
+        errors.append(f"{label}.meshes must be a non-empty array of mesh names")
+    stations = value.get("stations")
+    if not isinstance(stations, list) or len(stations) < 3 or not all(
+        isinstance(station, dict) and set(station) == {"at", "width"}
+        and is_number(station["at"]) and 0 < station["at"] < 1
+        and is_number(station["width"]) and 0 < station["width"] <= 1e6
+        for station in stations
+    ):
+        errors.append(f"{label}.stations needs at least 3 entries with only at, between 0 and 1 (exclusive), "
+                      "and width, above 0 and at most 1e6")
+    elif any(later["at"] <= earlier["at"] for earlier, later in zip(stations, stations[1:])):
+        errors.append(f"{label}.stations must be in increasing order of at")
+
+
 def validate_geometry_descriptor(component_id: str, descriptor: Any, errors: list[str]) -> None:
     if descriptor is None:
         return
@@ -1973,6 +2012,7 @@ def validate_components(
                 for field in ("macroRoughness", "microRoughness", "bumpAmplitude"):
                     if field in surface and not is_number(surface[field]):
                         errors.append(f"component {component_id!r} surfaceDetail.{field} must be numeric")
+        validate_section_widths(component_id, component.get("sectionWidths"), errors)
         evidence_refs = component.get("evidenceRefs")
         if evidence_refs is not None:
             validate_string_array(evidence_refs, f"component {component_id!r} evidenceRefs", errors)
