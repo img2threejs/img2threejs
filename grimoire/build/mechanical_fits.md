@@ -93,8 +93,9 @@ candidate with the prior at identical crop, camera, light and exposure. Keep a s
 reserved RMS ≤2 px at 512; otherwise require RMS improvement both ≥1 px at 512 and ≥20%, IoU loss
 ≤0.01 and no previously passing gate broken. Without independent held marks, keep the prior.
 Pin the near end when testing an axial change; check the rebuilt world landmarks and dependent
-sockets. Any `attachment` object on a non-implicit cylinder, cone, capsule, tube or curve-sweep
-selects endpoint handling: height alone is not a length edit. Abstain on absent, malformed or
+sockets. Any `attachment` object on a non-implicit cylinder, cone or capsule, or on a tube or
+curve-sweep without its own `tubePath`/`curveSweep`, selects endpoint handling: height alone is not a
+length edit. Abstain on absent, malformed or
 degenerate `localStart`/`localEnd`. Do not scale both lathe stations and height for the same edit.
 Keep both spec hashes, renders, world dimensions, held-point errors and the decision in the run
 note. If the check fails or cannot run, keep the unchanged prior.

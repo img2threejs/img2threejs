@@ -27,10 +27,11 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "forge" / "stage1_intake"))
-from analyze_texture import analyze  # noqa: E402
+from analyze_texture import analyze, finish_refusal  # noqa: E402
 from extract_pbr_evidence import extract, load_image, write_png_rgb  # noqa: E402
 
 sys.path.insert(0, str(ROOT / "forge"))
+from _shared.artifact_names import safe_file_part  # noqa: E402
 from materials.reference import build_assignment, load_reference  # noqa: E402
 
 
@@ -117,10 +118,14 @@ def analyze_manifest(
             source = (manifest_path.parent / source).resolve()
         if not source.exists():
             raise ValueError(f"region {region_id!r} source image does not exist: {source}")
-        crop_path = out_dir / f"{index:02d}-{region_id.replace('/', '-').replace(' ', '-')}.png"
+        region_name = safe_file_part(region_id.replace("/", "-").replace(" ", "-"))
+        crop_path = out_dir / f"{index:02d}-{region_name}.png"
         crop_info = crop_region(source, region.get("bbox"), crop_path)
         texture_report = analyze(crop_path)
-        pbr_dir = out_dir / f"pbr-{index:02d}-{region_id.replace('/', '-').replace(' ', '-')}"
+        refusal = finish_refusal(region.get("family"))
+        if refusal:
+            texture_report.update(finishClass=None, recipe=None, finishRefusal=refusal)
+        pbr_dir = out_dir / f"pbr-{index:02d}-{region_name}"
         args = Namespace(
             image=crop_path,
             out_dir=pbr_dir,
@@ -215,7 +220,9 @@ def main(argv: list[str]) -> int:
         )
         result["artifact"] = str(args.out.resolve())
         args.out.parent.mkdir(parents=True, exist_ok=True)
-        args.out.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        # Encode before opening: an id UTF-8 cannot hold must not leave an existing report truncated.
+        encoded = (json.dumps(result, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+        args.out.write_bytes(encoded)
         print(json.dumps({"status": result["status"], "regions": len(result["regions"]), "out": str(args.out.resolve())}, indent=2))
         return 0 if result["status"] == "proceed" else 2
     except Exception as exc:

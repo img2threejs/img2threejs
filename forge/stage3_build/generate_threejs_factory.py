@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import re
@@ -36,7 +37,18 @@ from subdivision import (
     TORUS_RADIAL_SEGMENTS,
     TORUS_TUBULAR_SEGMENTS,
 )
-from validate_sculpt_spec import ATTACHMENT_PRIMITIVES, VALID_PRIMITIVES, validate_spec
+from validate_sculpt_spec import (
+    ATTACHMENT_PRIMITIVES,
+    CAPSULE_MIDDLE,
+    CAPSULE_RADIUS,
+    TORUS_RING_RADIUS,
+    VALID_PRIMITIVES,
+    authored_attachment_path,
+    scale_triple,
+    size_from_dimensions,
+    torus_tube_radius,
+    validate_spec,
+)
 from vertex_paint import VertexPaintError, normalize_vertex_paint
 from visual_hull import MAX_VISUAL_HULL_TRIANGLES
 
@@ -269,45 +281,58 @@ def vector(values: Any, fallback: list[float]) -> str:
     return ", ".join(str(item) for item in fallback)
 
 
-def scale_triple(component: dict[str, Any], transform: dict[str, Any]) -> tuple[float, float, float]:
-    """The numeric factors `scale_vector` renders, for callers that must do arithmetic with them.
-
-    This exists because `geometry.scale(...)` bakes the factors into the VERTEX DATA and leaves the
-    pivot at scale 1. Anything that describes a component's surface analytically -- a ring stack to
-    stand proud of, say -- therefore has to apply the same factors itself, because no matrix in the
-    scene graph carries them. Reading the surface from the unit form instead put the skull's radius
-    at 0.5 where the geometry actually sits at 0.2.
-    """
-    if "scale" in transform:
-        values = transform.get("scale")
-        if isinstance(values, list) and len(values) == 3 and all(
-            isinstance(item, (int, float)) for item in values
-        ):
-            return (float(values[0]), float(values[1]), float(values[2]))
-        return (1.0, 1.0, 1.0)
-    dimensions = component.get("dimensions")
-    if isinstance(dimensions, dict):
-        radius = dimensions.get("radius")
-        fallback = radius * 2 if isinstance(radius, (int, float)) else 1
-        width = dimensions.get("width", fallback)
-        height = dimensions.get("height", dimensions.get("length", 1))
-        depth = dimensions.get("depth", fallback)
-        if all(isinstance(item, (int, float)) for item in (width, height, depth)):
-            return (float(width), float(height), float(depth))
-    return (1.0, 1.0, 1.0)
-
-
 def scale_vector(component: dict[str, Any], transform: dict[str, Any]) -> str:
-    if "scale" in transform:
-        return vector(transform.get("scale"), [1, 1, 1])
-    dimensions = component.get("dimensions")
-    if isinstance(dimensions, dict):
-        width = dimensions.get("width", dimensions.get("radius", 0.5) * 2 if isinstance(dimensions.get("radius"), (int, float)) else 1)
-        height = dimensions.get("height", dimensions.get("length", 1))
-        depth = dimensions.get("depth", dimensions.get("radius", 0.5) * 2 if isinstance(dimensions.get("radius"), (int, float)) else 1)
-        if all(isinstance(item, (int, float)) for item in (width, height, depth)):
-            return vector([width, height, depth], [1, 1, 1])
-    return vector(None, [1, 1, 1])
+    return vector(list(scale_triple(component, transform)), [1, 1, 1])
+
+
+def hinge_frame_quaternion(hinge: dict[str, Any]) -> tuple[float, float, float, float]:
+    """Unit quaternion (x, y, z, w) turning local +Y onto the axisStart -> axisEnd direction."""
+    start, end = hinge["axisStart"], hinge["axisEnd"]
+    delta = [float(end[i]) - float(start[i]) for i in range(3)]
+    length = math.hypot(*delta)
+    x, y, z = (value / length for value in delta)
+    across = x * x + z * z
+    # 1 + y cancels to noise for an axis pointing almost straight down; the second form is the
+    # same number without the subtraction.
+    w = 1.0 + y if y >= 0 else across / (1.0 - y)
+    norm = math.hypot(z, x, w)
+    if norm == 0.0:
+        return (1.0, 0.0, 0.0, 0.0)
+    return (z / norm, 0.0, -x / norm, w / norm)
+
+
+def hinge_lines(component: dict[str, Any], name: str, parent: str, node_var: str, index: int) -> list[str]:
+    """Parent `node_var` through a pivot chain standing on the component's hinge axis.
+
+    parent -> frame -> hinge -> mount -> node. `frame` stands at axisStart with local Y along the
+    axis, `hinge` carries only the fold angle, and `mount` undoes `frame`. The node therefore keeps
+    its authored parent-frame transform, and at angle 0 the chain is the identity.
+    """
+    component_id = str(component.get("id") or f"component-{index}")
+    hinge = component["hinge"]
+    frame_var = local_var("hingeFrame", component_id, index)
+    hinge_var = local_var("hinge", component_id, index)
+    mount_var = local_var("hingeMount", component_id, index)
+    return [
+        f"  // Hinge: rotate hinges[{json.dumps(component_id)}].rotation.y to fold; +Y runs axisStart -> axisEnd.",
+        f"  const {frame_var} = new THREE.Group();",
+        f"  {frame_var}.name = {json.dumps(name + '__hingeFrame')};",
+        f"  {frame_var}.position.set({vector(hinge['axisStart'], [0, 0, 0])});",
+        f"  {frame_var}.quaternion.set({', '.join(map(str, hinge_frame_quaternion(hinge)))});",
+        f"  const {hinge_var} = new THREE.Group();",
+        f"  {hinge_var}.name = {json.dumps(name + '__hinge')};",
+        f"  {hinge_var}.rotation.y = {math.radians(hinge.get('restAngleDeg', 0))};",
+        f"  {hinge_var}.userData.hinge = {json.dumps(hinge)};",
+        f"  const {mount_var} = new THREE.Group();",
+        f"  {mount_var}.name = {json.dumps(name + '__hingeMount')};",
+        f"  {mount_var}.quaternion.copy({frame_var}.quaternion).invert();",
+        f"  {mount_var}.position.copy({frame_var}.position).negate().applyQuaternion({mount_var}.quaternion);",
+        f"  (nodes[{json.dumps(parent)}] ?? root).add({frame_var});",
+        f"  {frame_var}.add({hinge_var});",
+        f"  {hinge_var}.add({mount_var});",
+        f"  {mount_var}.add({node_var});",
+        f"  hinges[{json.dumps(component_id)}] = {hinge_var};",
+    ]
 
 
 class GeometryNotImplementedError(Exception):
@@ -1776,7 +1801,7 @@ def stand_proud_ring_stack(component: dict[str, Any]) -> list[list[float]] | Non
             rings.sort(key=lambda r: r[0])
             return rings
 
-    if component.get("primitive") in {"ellipsoid", "sphere", "capsule"}:
+    if component.get("primitive") in {"ellipsoid", "sphere"}:
         # A unit sphere of radius 0.5, sliced into rings. The march runs in the TARGET's local
         # space, and `geometry.scale` has already been applied to the target's own vertices, so the
         # stack has to describe the unit form and let the caller's matrix carry the scale.
@@ -1786,6 +1811,17 @@ def stand_proud_ring_stack(component: dict[str, Any]) -> list[list[float]] | Non
             t = index / slices
             y = -0.5 + t
             radius = math.sqrt(max(0.0, 0.25 - y * y))
+            rings.append([round(y, 6), round(max(radius, 1e-4), 6), round(max(radius, 1e-4), 6), 0.0])
+        return rings
+
+    if component.get("primitive") == "capsule":
+        # The same for the unit capsule: a straight middle between two half spheres.
+        slices, half = 12, CAPSULE_MIDDLE / 2 + CAPSULE_RADIUS
+        rings = []
+        for index in range(slices + 1):
+            y = -half + 2 * half * index / slices
+            cap = max(0.0, abs(y) - CAPSULE_MIDDLE / 2)
+            radius = math.sqrt(max(0.0, CAPSULE_RADIUS ** 2 - cap ** 2))
             rings.append([round(y, 6), round(max(radius, 1e-4), 6), round(max(radius, 1e-4), 6), 0.0])
         return rings
 
@@ -1818,14 +1854,10 @@ def geometry_for(
             return f"new THREE.CylinderGeometry(0.5, {CONE_SUBDIVISION_TOP_RADIUS}, 1, {seg['CYLINDER_RADIAL_SEGMENTS']}, {seg['CYLINDER_HEIGHT_SEGMENTS']})"
         return f"new THREE.ConeGeometry(0.5, 1, {seg['CYLINDER_RADIAL_SEGMENTS']}, {seg['CONE_HEIGHT_SEGMENTS']})"
     if primitive == "capsule":
-        return f"buildWatertightCapsule(0.35, 0.7, {seg['CAPSULE_CAP_SEGMENTS']}, {seg['CAPSULE_RADIAL_SEGMENTS']}, 1)"
+        return f"buildWatertightCapsule({CAPSULE_RADIUS}, {CAPSULE_MIDDLE}, {seg['CAPSULE_CAP_SEGMENTS']}, {seg['CAPSULE_RADIAL_SEGMENTS']}, 1)"
     if primitive == "torus":
-        # Tube thickness is ring-relative (fraction of the 0.45 base radius) so a
-        # component can be a slim bike tyre or a fat donut without changing scale.
         desc = component.get("geometryDescriptor") if isinstance(component, dict) and isinstance(component.get("geometryDescriptor"), dict) else {}
-        tube_ratio = desc.get("torusTubeRatio")
-        tube = 0.45 * float(tube_ratio) if isinstance(tube_ratio, (int, float)) and tube_ratio > 0 else 0.08
-        return f"new THREE.TorusGeometry(0.45, {round(tube, 4)}, {seg['TORUS_TUBULAR_SEGMENTS']}, {seg['TORUS_RADIAL_SEGMENTS']})"
+        return f"new THREE.TorusGeometry({TORUS_RING_RADIUS}, {torus_tube_radius(desc)}, {seg['TORUS_TUBULAR_SEGMENTS']}, {seg['TORUS_RADIAL_SEGMENTS']})"
     if primitive == "plane-card":
         return f"new THREE.PlaneGeometry(1, 1, {seg['PLANE_WIDTH_SEGMENTS']}, {seg['PLANE_HEIGHT_SEGMENTS']})"
     descriptor = component.get("geometryDescriptor") if isinstance(component, dict) and isinstance(component.get("geometryDescriptor"), dict) else {}
@@ -1932,9 +1964,9 @@ def rig_is_bone_track(spec: dict[str, Any]) -> bool:
 def emit_rig_hierarchy(spec: dict[str, Any]) -> list[str]:
     """Emit the bone hierarchy from `spec["rig"]` — PLAN_1.5 WS-C.
 
-    Emits the bones, one shared `THREE.Skeleton`, exactly one vertex-weight helper, and binds every
-    skinned component as a `THREE.SkinnedMesh`. `root.userData.rig.bound` is COMPUTED — it is true
-    only when every skinned mesh actually bound — rather than asserted, so a partial bind reports
+    Emits the bones, one shared `THREE.Skeleton`, exactly one distance-based vertex-weight helper (plus
+    a short rule for bones that set `skin`), and binds every skinned component as a
+    `THREE.SkinnedMesh`. `root.userData.rig.bound` is COMPUTED — it is true only when every skinned mesh actually bound — rather than asserted, so a partial bind reports
     itself instead of reading as success.
 
     On the pivot track this emits nothing at all, so an object spec's output is byte-identical to
@@ -2067,9 +2099,8 @@ def _posed_bone_rotations(
 ) -> list[tuple[str, str, list[float]]]:
     """Every bone whose component carries an authored pose, as `(bone id, component id, euler)`.
 
-    One source for the three places that need it: resting the pivots for the bake, restoring them
-    afterwards, and rotating the bones. Deriving it three times is how the pose ends up applied
-    twice in one of them.
+    One source for the two places that need it: resting the pivots for the bake, and rotating the
+    bones. Deriving it twice is how the pose ends up applied twice, or not at all.
     """
     by_component = {c.get("id"): c for c in spec.get("componentTree", []) if isinstance(c, dict)}
     posed: list[tuple[str, str, list[float]]] = []
@@ -2088,7 +2119,8 @@ def _rig_weight_function_lines(spec: dict[str, Any], ordered: list[dict[str, Any
     Ported from `forge/stage5_rig/emit_rig.py`, which measured `max |Σw − 1| = 2.98e-8` on real
     executed geometry. Ported rather than rewritten on purpose: a second implementation of a
     weight function is exactly what WS-C's "a grep must find no second weight function"
-    acceptance criterion exists to prevent.
+    acceptance criterion exists to prevent. `ruledWeights` is not one: it does not weigh distances, it
+    carries out what a bone's own `skin` says, and is emitted only when some bone says it.
 
     Two things are deliberate:
 
@@ -2109,8 +2141,10 @@ def _rig_weight_function_lines(spec: dict[str, Any], ordered: list[dict[str, Any
     envelope: dict[str, float] = {}
     for bone in ordered:
         component = by_component.get(bone.get("component") or bone["id"]) or {}
-        scale = (component.get("transform") or {}).get("scale") or [0.0, 0.0, 0.0]
-        width, depth = float(scale[0]), float(scale[2])
+        transform = component.get("transform") or {}
+        width = depth = 0.0
+        if "scale" in transform or {"width", "depth", "radius"} & set(component.get("dimensions") or {}):
+            width, _, depth = size_from_dimensions(component, transform) or scale_triple(component, transform)
         if width <= 0 or depth <= 0:
             width = depth = 0.05
         envelope[bone["id"]] = round(derive_envelope_radius(width, depth), 6)
@@ -2121,8 +2155,8 @@ def _rig_weight_function_lines(spec: dict[str, Any], ordered: list[dict[str, Any
     # The bake below reads `mesh.matrixWorld`, and by this point the pivots already carry the
     # authored pose -- so baking as-is would freeze the POSE into the geometry while the bones sit
     # at rest, and the two would disagree by exactly the pose. The pivots are therefore returned to
-    # rest for the duration of the bake and restored afterwards, so that what lands in the vertex
-    # data is the rest pose the skeleton's inverse bind matrices were computed from.
+    # rest before the bake, so that what lands in the vertex data is the rest pose the skeleton's
+    # inverse bind matrices were computed from. From then on the pose lives on the bones alone.
     posed = _posed_bone_rotations(spec, ordered)
     if posed:
         rest_pose_comment = (
@@ -2133,28 +2167,40 @@ def _rig_weight_function_lines(spec: dict[str, Any], ordered: list[dict[str, Any
             f"  nodes[{json.dumps(component_id)}]?.rotation.set(0, 0, 0);"
             for _bone_id, component_id, _values in posed
         ]
-        restore_pose_lines = [
-            "",
-            "  // Pose restored on the pivots. The skinned meshes no longer hang off them -- they",
-            "  // were reparented to `root` -- so this drives only the non-skinned descendants",
-            "  // (ear shells, eye cavities), which have no bone of their own and would otherwise",
-            "  // stay at rest while the head they sit on turns. The bones get the same rotations",
-            "  // applied separately, so nothing is posed twice.",
-            *[
-                f"  nodes[{json.dumps(component_id)}]?.rotation.set("
-                f"{vector(values, [0.0, 0.0, 0.0])});"
-                for _bone_id, component_id, values in posed
-            ],
-            "  root.updateMatrixWorld(true);",
-        ]
     else:
         rest_pose_comment = "  // No component carries an authored pose, so there is nothing to rest."
         rest_pose_lines = []
-        restore_pose_lines = []
+
+    # A bone may be named differently from the component it moves.
+    renamed = {bone["id"]: bone["component"] for bone in ordered if bone.get("component") not in (None, "", bone["id"])}
+    pivot_of = f"({json.dumps(renamed)} as Record<string, string>)[boneId] ?? boneId" if renamed else "boneId"
+    skin_rules = {bone["id"]: [bone["skin"], str(bone.get("parent") or bone["id"])]
+                  for bone in ordered if bone.get("skin") in ("whole", "from-parent")}
+    skin_rule_lines = [
+        "  // Parts that say how they follow the bones (rig.bones[].skin): \"whole\" moves as one piece",
+        "  // with its bone; \"from-parent\" goes from the parent bone at the joint to its own bone.",
+        f"  const SKIN_RULE: Record<string, string[]> = {json.dumps(skin_rules)};",
+        "  const alongBone = (p: THREE.Vector3, id: string): number => {",
+        "    const s = BONE_JOINT[id], e = BONE_TIP[id];",
+        "    const ab = [e[0] - s[0], e[1] - s[1], e[2] - s[2]];",
+        "    return ((p.x - s[0]) * ab[0] + (p.y - s[1]) * ab[1] + (p.z - s[2]) * ab[2])",
+        "      / (Math.hypot(ab[0], ab[1], ab[2]) || 1);",
+        "  };",
+        "  const ruledWeights = (p: THREE.Vector3, id: string, reach: number) => {",
+        "    const [kind, parent] = SKIN_RULE[id];",
+        "    // All its own from three quarters of the way, so that what sits on its end moves with it.",
+        "    const t = kind === 'whole' ? 1 : THREE.MathUtils.clamp(alongBone(p, id) / (0.75 * reach), 0, 1);",
+        "    const own = t * t * (3 - 2 * t);",
+        "    return {",
+        "      indices: [boneIndexOf.get(id) ?? 0, boneIndexOf.get(parent) ?? 0, 0, 0],",
+        "      weights: [own, 1 - own, 0, 0],",
+        "    };",
+        "  };",
+    ] if skin_rules else []
 
     return [
         "",
-        "  // ---- PLAN_1.5 §4 weight function: ONE function over the complete bone set. No",
+        "  // ---- PLAN_1.5 §4 weight function: one function over the complete bone set. No",
         "  // mesh-id or vertex-index branching -- only positions, segment endpoints and the",
         "  // envelope radius derived per §4.3. Ported from forge/stage5_rig/emit_rig.py, which",
         "  // measured max |sum(w) - 1| = 2.98e-8 on executed geometry.",
@@ -2205,6 +2251,7 @@ def _rig_weight_function_lines(spec: dict[str, Any], ordered: list[dict[str, Any
         "    weights[0] = 1;",
         "    return { indices, weights, fallback: true };",
         "  };",
+        *skin_rule_lines,
         "",
         "  // ---- Bake to model space, weight, and bind.",
         "  //",
@@ -2259,9 +2306,18 @@ def _rig_weight_function_lines(spec: dict[str, Any], ordered: list[dict[str, Any
         "    const skinIndices = new Uint16Array(count * 4);",
         "    const skinWeights = new Float32Array(count * 4);",
         "    const vertex = new THREE.Vector3();",
+        *([
+            "    let reach = 1e-6;                       // how far the part goes along its bone",
+            "    for (let v = 0; SKIN_RULE[boneId] && v < count; v++) {",
+            "      reach = Math.max(reach, alongBone(vertex.fromBufferAttribute(position, v), boneId));",
+            "    }",
+        ] if skin_rules else []),
         "    for (let v = 0; v < count; v++) {",
         "      vertex.fromBufferAttribute(position, v);",
-        "      const { indices, weights } = computeVertexWeights(vertex);",
+        *([
+            "      const { indices, weights } = SKIN_RULE[boneId]",
+            "        ? ruledWeights(vertex, boneId, reach) : computeVertexWeights(vertex);",
+        ] if skin_rules else ["      const { indices, weights } = computeVertexWeights(vertex);"]),
         "      for (let slot = 0; slot < 4; slot++) {",
         "        skinIndices[v * 4 + slot] = indices[slot];",
         "        skinWeights[v * 4 + slot] = weights[slot];",
@@ -2287,8 +2343,61 @@ def _rig_weight_function_lines(spec: dict[str, Any], ordered: list[dict[str, Any
         "    skinned.frustumCulled = false;",
         "    boundCount += 1;",
         "  }",
-        *restore_pose_lines,
+        "",
+        "  // Hang every pivot on its own bone. What has no bone of its own (a nose, an ear, a socket, a",
+        "  // collider, a repeated part) is a child of a pivot, and the pivots stood still when a bone",
+        "  // turned: an animated head left its face behind. attach() keeps the place it has at rest;",
+        "  // the authored pose then reaches it through the bone.",
+        "  for (const boneId of boneOrder) {",
+        f"    const pivot = nodes[{pivot_of}];",
+        "    if (pivot && pivot !== root) bones[boneId].attach(pivot);  // a bone may be called root too",
+        "  }",
     ]
+
+
+STAMP = "// generated, unedited while this matches the text above: sha256 "
+
+
+def stamped(text: str) -> str:
+    """End a factory with a digest of itself, so that a later `--force` can tell whether anyone edited it."""
+    body = text.rstrip("\n")
+    return f"{body}\n{STAMP}{hashlib.sha256(body.encode('utf-8')).hexdigest()}\n"
+
+
+def _realised_part_ids(components: list[dict[str, Any]]) -> set[str]:
+    """Ids that already exist as built geometry: components in their own right, plus the SDF
+    primitives that make up an implicit component. A repetition system naming these is describing
+    parts that have already been authored, not asking for new ones."""
+    realised_ids = {str(c.get("id")) for c in components if isinstance(c, dict)}
+    for component in components:
+        if not isinstance(component, dict):
+            continue
+        descriptor = component.get("geometryDescriptor")
+        sdf = descriptor.get("sdf") if isinstance(descriptor, dict) else None
+        for primitive in (sdf or {}).get("primitives", []) or []:
+            if isinstance(primitive, dict) and primitive.get("id"):
+                realised_ids.add(str(primitive["id"]))
+    return realised_ids
+
+
+def _repetition_already_built(system: dict[str, Any], realised_ids: set[str]) -> bool:
+    element_ids = [str(e) for e in (system.get("elementComponentIds") or []) if e]
+    return bool(element_ids) and all(e in realised_ids for e in element_ids)
+
+
+def _instanced_repetition_primitive(
+    system: dict[str, Any], allowed_levels: set[str], realised_ids: set[str]
+) -> str | None:
+    """The primitive a repetition system is instanced with in this pass, or None if it is skipped.
+
+    Shared by the helper gate and the emitter in generate(), so they cannot disagree about which
+    build*() helpers the output calls."""
+    if _repetition_already_built(system, realised_ids):
+        return None
+    if str(system.get("level") or "meso") not in allowed_levels or int(system.get("count") or 0) <= 0:
+        return None
+    primitive = str(system.get("primitive") or "box")
+    return primitive if primitive in VALID_PRIMITIVES else "box"
 
 
 def generate(spec: dict[str, Any], pass_id: str) -> str:
@@ -2316,6 +2425,8 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
     }
     all_components = [item for item in spec.get("componentTree", []) if isinstance(item, dict)]
     components = filter_components_for_pass(spec, all_components, pass_id)
+    # Over every component, not this pass's, so the runtime type is the same at every pass.
+    has_hinges = any(component.get("hinge") is not None for component in all_components)
 
     lines: list[str] = [
         "import * as THREE from 'three';",
@@ -2341,6 +2452,7 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
         "  sockets: Record<string, THREE.Object3D>;",
         "  colliders: Record<string, unknown>;",
         "  destructionGroups: Record<string, THREE.Object3D[]>;",
+        *(["  hinges: Record<string, THREE.Object3D>;"] if has_hinges else []),
         "};",
         "",
         "type SculptMaterialSpec = Record<string, any>;",
@@ -2369,9 +2481,27 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
         is_visual_hull = isinstance(geometry_descriptor.get("visualHull"), dict)
         return not is_implicit and not is_visual_hull
 
+    def _emitted_primitive(component: dict[str, Any]) -> str:
+        # An instanced-cluster emits its baseGeometry's call (see geometry_for()), so the
+        # helper that call needs is the base primitive's, not the cluster's.
+        descriptor = component.get("geometryDescriptor")
+        return resolve_instanced_cluster_base(
+            str(component.get("primitive")),
+            descriptor if isinstance(descriptor, dict) else {},
+            VALID_PRIMITIVES,
+        )
+
     used_primitives = {
-        str(component.get("primitive")) for component in components if _calls_geometry_for(component)
+        _emitted_primitive(component) for component in components if _calls_geometry_for(component)
     }
+    # Repetition systems call geometry_for() too, without being components.
+    allowed_levels = PASS_LEVELS.get(pass_id, {"macro"})
+    realised_ids = _realised_part_ids(all_components)
+    for system in spec.get("repetitionSystems", []):
+        if isinstance(system, dict):
+            repetition_primitive = _instanced_repetition_primitive(system, allowed_levels, realised_ids)
+            if repetition_primitive is not None:
+                used_primitives.add(repetition_primitive)
     implicit_components = [
         component
         for component in components
@@ -3481,6 +3611,7 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
             "  const sockets: Record<string, THREE.Object3D> = {};",
             "  const colliders: Record<string, unknown> = {};",
             "  const destructionGroups: Record<string, THREE.Object3D[]> = {};",
+            *(["  const hinges: Record<string, THREE.Object3D> = {};"] if has_hinges else []),
         ]
     )
 
@@ -3523,6 +3654,15 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
         visual_hull = descriptor.get("visualHull") if isinstance(descriptor, dict) else None
         is_implicit = component.get("topologyClass") == "implicit" and isinstance(sdf, dict)
         is_visual_hull = isinstance(visual_hull, dict)
+        # Whether the attachment's two endpoints ARE this part's shape. True for a straight member
+        # (cylinder, cone, capsule, or a tube / curve-sweep with no path of its own). False once an
+        # attached tube or curve-sweep authors its centreline: strict quality demands an attachment on
+        # every such child, so honouring the endpoints there made an authored curve impossible to build.
+        derives_from_endpoints = (
+            primitive in ATTACHMENT_PRIMITIVES
+            and not is_implicit
+            and (attachment is None or authored_attachment_path(primitive, geometry_descriptor) is None)
+        )
         iterations = subdivision_iterations(component)
         effective_primitive = resolve_instanced_cluster_base(primitive, geometry_descriptor, VALID_PRIMITIVES)
         if is_visual_hull:
@@ -3588,7 +3728,7 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
                 "",
                 *(
                     [f"  const {attachment_var} = {json.dumps(attachment, ensure_ascii=False)};"]
-                    if primitive in ATTACHMENT_PRIMITIVES and not is_implicit
+                    if derives_from_endpoints
                     else []
                 ),
                 # Endpoint-DERIVED GEOMETRY only for primitives that are attachment shapes.
@@ -3602,19 +3742,19 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
                 # wrong shape shipped. That is the same failure mode `GeometryNotImplementedError`
                 # exists to prevent one step earlier.
                 #
-                # So the branch is gated on ATTACHMENT_PRIMITIVES. Every other primitive keeps the
-                # geometry it declared and uses the attachment as what it is: a contract the
-                # anchor gate reads.
+                # So the branch is gated on `derives_from_endpoints`. Every other part keeps the
+                # geometry it declared, is placed by its own transform, and uses the attachment as
+                # what it is: a contract the anchor gate reads.
                 (
                     f"  const {endpoint_var} = makeAttachmentEndpoint({attachment_var});"
-                    # `not is_implicit` as well as the primitive test. An implicit component's
+                    # Never true for an implicit component, whatever its primitive. Its
                     # geometry comes from the SDF and its placement from its own transform, but it
                     # still has to declare SOME `primitive` -- the shipped fixture uses "capsule" --
                     # and that lands it in ATTACHMENT_PRIMITIVES. Taking the endpoint branch then
                     # moved the node to `attachment.localStart`: a head authored at y 0.705 was
                     # emitted at y -0.195, inside the body, and the model rendered with no head at
                     # all.
-                    if primitive in ATTACHMENT_PRIMITIVES and not is_implicit
+                    if derives_from_endpoints
                     # `makeAttachmentEndpoint(null)` rather than a bare `null`, so the
                     # binding keeps its `AttachmentEndpoint | null` type. A literal null narrows to
                     # `never` and every later `endpoint.start` stops compiling.
@@ -3644,7 +3784,11 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
                 "  }",
                 f"  {node_var}.userData.sculptComponent = {json.dumps(component, ensure_ascii=False)};",
                 f"  {node_var}.userData.actionProfile = {json.dumps(action_profile, ensure_ascii=False)};",
-                f"  (nodes[{json.dumps(str(parent))}] ?? root).add({node_var});",
+                *(
+                    hinge_lines(component, name, str(parent), node_var, index)
+                    if component.get("hinge") is not None
+                    else [f"  (nodes[{json.dumps(str(parent))}] ?? root).add({node_var});"]
+                ),
                 f"  nodes[{json.dumps(component_id)}] = {node_var};",
                 *geometry_lines,
                 # Attachment geometry (the endpoint branch above) already derives its exact
@@ -3755,21 +3899,7 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
     # as a count + placement + instanceScale rather than N hand-authored components.
     # They are emitted here, parented to the referenced node, and pass-gated by the
     # same macro/meso/micro levels as componentTree so blockout stays clay-macro.
-    allowed_levels = PASS_LEVELS.get(pass_id, {"macro"})
     known_ids = {str(c.get("id")) for c in all_components if isinstance(c, dict)}
-    # Ids that already exist as built geometry: components in their own right, plus the SDF
-    # primitives that make up an implicit component. A repetition system naming these is describing
-    # parts that have already been authored, not asking for new ones.
-    realised_ids = set(known_ids)
-    for component in all_components:
-        if not isinstance(component, dict):
-            continue
-        descriptor = component.get("geometryDescriptor")
-        sdf = descriptor.get("sdf") if isinstance(descriptor, dict) else None
-        for primitive in (sdf or {}).get("primitives", []) or []:
-            if isinstance(primitive, dict) and primitive.get("id"):
-                realised_ids.add(str(primitive["id"]))
-
     for rep_index, system in enumerate(spec.get("repetitionSystems", [])):
         if not isinstance(system, dict):
             continue
@@ -3791,27 +3921,23 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
         #
         # Skipping requires ALL members to be realised, so a genuine instancing system — whose
         # members are deliberately not authored one by one — still emits.
-        element_ids = [str(e) for e in (system.get("elementComponentIds") or []) if e]
-        if element_ids and all(e in realised_ids for e in element_ids):
+        if _repetition_already_built(system, realised_ids):
+            element_ids = [str(e) for e in system["elementComponentIds"] if e]
             lines.append(
                 f"  // repetition system {json.dumps(str(system.get('id') or f'rep_{rep_index}'))} "
                 f"describes {len(element_ids)} parts that are already built individually; "
                 "not instanced."
             )
             continue
-        level = str(system.get("level") or "meso")
-        if level not in allowed_levels:
+        primitive = _instanced_repetition_primitive(system, allowed_levels, realised_ids)
+        if primitive is None:
             continue
+        level = str(system.get("level") or "meso")
         parent_id = str(system.get("parent") or "root")
         if parent_id not in known_ids and parent_id != "root":
             parent_id = "root"
         placement = system.get("placement", {}) if isinstance(system.get("placement"), dict) else {}
-        count = int(system.get("count") or 0)
-        if count <= 0:
-            continue
-        primitive = str(system.get("primitive") or "box")
-        if primitive not in VALID_PRIMITIVES:
-            primitive = "box"
+        count = int(system["count"])
         rep_material = str(system.get("material") or next(iter(materials.keys()), "base"))
         scale = system.get("instanceScale", [0.1, 0.1, 0.1])
         axis = placement.get("axis", [0, 0, 1])
@@ -3889,17 +4015,21 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
                 "  }",
             ])
 
-    lines.extend(emit_rig_hierarchy(spec))
+    rig_lines = emit_rig_hierarchy(spec)
+    lines.extend(rig_lines)
 
     look_dev_targets = spec.get("lookDevTargets", {})
     lighting_from_photo = spec.get("lightingFromPhoto", [])
     lines.extend(
         [
             "",
-            "  root.userData.sculptRuntime = { nodes, meshes, sockets, colliders, destructionGroups } satisfies ProceduralModelRuntime;",
+            "  root.userData.sculptRuntime = { nodes, meshes, sockets, colliders, destructionGroups"
+            f"{', hinges' if has_hinges else ''} }} satisfies ProceduralModelRuntime;",
             f"  root.userData.lookDevTargets = {json_literal(look_dev_targets)};",
             "  root.userData.actionReadiness = {",
-            "    note: 'Use root.userData.sculptRuntime.nodes for transforms, sockets for attachments, colliders for physics proxies, and destructionGroups for breakable sets.',",
+            "    note: 'Use root.userData.sculptRuntime.nodes for transforms, sockets for attachments, colliders for physics proxies, and destructionGroups for breakable sets."
+            f"{' Fold a hinged part with hinges[id].rotation.y, in radians.' if has_hinges else ''}"
+            f"{' Turn a part that has a bone with userData.rig.bones[id] instead of its node.' if rig_lines else ''}',",
             "  };",
             "  return root;",
             "}",
@@ -4043,7 +4173,24 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
             "",
         ]
     )
-    return "\n".join(lines)
+    return stamped("\n".join(lines))
+
+
+def keep_replaced(output: Path) -> Path | None:
+    """Copy the factory `--force` is about to replace, unless it is still exactly what was generated."""
+    if not output.is_file():
+        return None
+    existing = output.read_bytes()
+    text = existing.replace(b"\r\n", b"\n").decode("utf-8", "replace")
+    if not text.strip() or stamped(text.rpartition(STAMP)[0]) == text:
+        return None
+    number = 1
+    while (kept := output.with_name(f"{output.name}.{number}.bak")).exists():
+        if kept.read_bytes() == existing:
+            return kept
+        number += 1
+    kept.write_bytes(existing)
+    return kept
 
 
 def main(argv: list[str]) -> int:
@@ -4054,7 +4201,11 @@ def main(argv: list[str]) -> int:
         "--pass-id",
         help="Build pass to generate. Defaults to the current unlocked sculptPipeline pass.",
     )
-    parser.add_argument("--force", action="store_true")
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Replace an existing --out. If it was edited since it was generated, the old file stays as <out>.<n>.bak.",
+    )
     parser.add_argument(
         "--allow-nonstrict",
         action="store_true",
@@ -4102,7 +4253,10 @@ def main(argv: list[str]) -> int:
             f"implementation yet in geometry_for() — refine-spec to a supported primitive "
             f"or implement it before generating this component"
         )
+    kept = keep_replaced(output)
     output.write_text(rendered, encoding="utf-8")
+    if kept:
+        print(f"kept the replaced file as {kept}; its hand edits are not in the new file", file=sys.stderr)
     print(output)
     return 0
 

@@ -959,6 +959,14 @@ class HostModelRoutingTests(unittest.TestCase):
         core = export_core(FROZEN_CORE_COMMIT, directory.name)
         if core is None:
             self.skipTest(f"frozen Core {FROZEN_CORE_COMMIT} is not reachable in this Git checkout")
+        # The route card pins the sha256 of the generic producers into the context digest, so a
+        # frozen Core only replays under the current reader if those producer bytes match. They are
+        # not what is frozen here (the reader is), so use the current bytes: otherwise any edit to
+        # a producer breaks these tests for a reason unrelated to the host-usage disclosure.
+        for relative in ("stage3_build/generate_threejs_factory.py",
+                         "stage3_build/run_gates.py",
+                         "stage4_review/geometry_integrity.py"):
+            (core / "forge" / relative).write_bytes((FORGE / relative).read_bytes())
         return core
 
     def test_host_usage_template_note_preserves_v1(self):

@@ -187,6 +187,11 @@ class HumanoidSilhouetteProfile(unittest.TestCase):
         default shoulderWidth of 2.3 HU the chest is broad enough that band 3 lands between head
         and torso anyway. The cliff only manifested at the regret reference's measured 1.552 HU.
         A test has to exercise the configuration that produced the bug.
+
+        The shoulder band is found from the neck, the narrowest band under the head. It was band 3,
+        which depends on how tall the rest of the figure is: once the legs start inside the pelvis
+        the same head, neck and shoulders sit one band lower. That makes this check too coarse for the
+        cliff itself; test_character_template_joins.py measures the slope from neck to shoulder.
         """
         profile = self._profile_for({
             "applies": True,
@@ -195,8 +200,9 @@ class HumanoidSilhouetteProfile(unittest.TestCase):
                             "shoulderWidth": 1.552, "hipWidth": 1.712},
         })
         head = max(w for w in profile[0:3] if w is not None)
-        torso = max(w for w in profile[4:7] if w is not None)
-        shoulder = profile[3]
+        neck = min(range(2, 5), key=lambda band: profile[band] or 0)
+        torso = max(w for w in profile[neck + 2:neck + 5] if w is not None)
+        shoulder = profile[neck + 1]
         self.assertIsNotNone(shoulder)
         self.assertGreater(shoulder, head,
                            "the shoulder band is no wider than the head — no shoulder mass")

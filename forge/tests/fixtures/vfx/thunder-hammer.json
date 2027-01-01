@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "duration": 1.5,
+  "beats": [
+    {"id":"anticipation","at":0,"sample":0.27,"intent":"Slow charge uphill to the hammer head"},
+    {"id":"commitment","at":0.4,"sample":0.5,"intent":"Short grip-led arc; head catches up late"},
+    {"id":"contact","at":0.6,"sample":0.64,"intent":"Flat strike on the floor; compressed light at the face"},
+    {"id":"consequence","at":0.68,"sample":0.84,"intent":"Rock ejects first, dust catches up after it"},
+    {"id":"aftermath","at":1.15,"sample":1.28,"intent":"Falloff reveals the face; view returns to rest"}
+  ],
+  "sceneAnchors": {"ground":{"space":"world","placement":"Floor point touched by the striking socket"}},
+  "hits": [{"at":0.42,"strength":0.25},{"at":0.6,"strength":0.95}],
+  "cues": [
+    {"id":"charge","at":0.1,"module":"energy","anchor":"head:strike","params":{"shape":"vein"},"cost":{"mobile":{"particles":180},"desktop":{"particles":480},"cinematic":{"particles":900}}},
+    {"id":"branch","at":0.6,"module":"lightning","anchor":"ground","params":{"branches":6,"color":"#aaddff"},"cost":{"mobile":{"particles":1000,"lights":1},"desktop":{"particles":2600,"lights":2},"cinematic":{"particles":7000,"lights":3}}},
+    {"id":"fracture","at":0.68,"module":"destruction","anchor":"ground","params":{},"cost":{"mobile":{"particles":100,"debris":30},"desktop":{"particles":500,"debris":130},"cinematic":{"particles":1800,"debris":300}}},
+    {"id":"dust","at":0.74,"module":"smoke","anchor":"ground","params":{"duration":0.65,"billow":true},"cost":{"mobile":{"particles":500},"desktop":{"particles":2200},"cinematic":{"particles":5500}}},
+    {"id":"crack","at":0.6,"module":"sound","anchor":"ground","params":{"gain":0.62}},
+    {"id":"thunder","at":0.73,"module":"sound","anchor":"ground","params":{"duration":0.5,"gain":0.48}},
+    {"id":"swing","at":0.45,"module":"weapon-trail","anchor":"head:strike","trailSockets":{"base":"head:neck","tip":"head:crown"},"params":{"duration":0.15},"cost":{"mobile":{},"desktop":{},"cinematic":{}}}
+  ],
+  "soundLayers": [{"cue":"crack","role":"transient"},{"cue":"thunder","role":"tail"}],
+  "camera": {"anticipation":"Hold three-quarter silhouette","commitment":"Follow the grip; keep head in frame","contact":"Hold strike point steady","consequence":"One short decay away from strike","aftermath":"Return to home shot"},
+  "hitStop": {"at":0.6,"duration":0.045},
+  "budgets": {
+    "mobile":{"particles":1600,"lights":2,"debris":30,"postScale":0.25},
+    "desktop":{"particles":7200,"lights":4,"debris":135,"postScale":0.5},
+    "cinematic":{"particles":21000,"lights":7,"debris":400,"postScale":1}
+  }
+}

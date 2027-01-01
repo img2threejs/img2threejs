@@ -34,7 +34,8 @@ scores dict. It never opens an image. So the tier machinery is sound and starved
 faithfully on numbers nothing produces at feature scale.
 
 `make_comparison_sheet.py` composites whole reference beside whole render. At sheet scale a
-few-pixel tear is invisible to a human reviewer and to a VLM alike.
+few-pixel tear is invisible to a human reviewer and to a VLM alike. `--feature` adds an enlarged crop
+of one box from both pictures; it cannot show detail the screenshot does not contain.
 
 ## Tier structure
 

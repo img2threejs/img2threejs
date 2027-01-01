@@ -64,12 +64,18 @@ material-pass locality, lighting-pass real lights). Fix per `intake/quality_cont
 ## stage3_build/orchestrate_passes.py
 - `status spec.json` — current unlocked pass + required evidence.
 - `check spec.json --pass-id <pass>` — non-zero unless that pass is unlocked or already done.
-- `sync spec.json --in-place` — recompute `sculptPipeline` from `reviewHistory`.
+- `sync spec.json --in-place` — recompute `sculptPipeline` from `reviewHistory`. Exits 1 when a
+  `continue` review is not credited; it then writes only to remove passes the ledger does not credit.
+
+`sculptPipeline` is a cache. `reviewHistory` is the evidence, and the `STATUS` line is computed from
+it. If `completedPasses` lists a pass that `reviewHistory` does not credit, `--strict-quality` fails
+and the generator refuses to run until `sync`.
 
 Ordered passes: `blockout → structural-pass → form-refinement → material-pass → lighting-pass →
 interaction-pass → optimization-pass`. A pass unlocks only after the prior pass has a review with
 `action=continue` backed by a render screenshot, a comparison sheet, a global AI-vision score ≥
-threshold (default 0.7), and every critical feature ≥ its own threshold.
+threshold (default 0.7), and every critical feature ≥ its own threshold. `append_review.py` reads the
+same ledger, so both always name the same current pass.
 
 ## stage3_build/generate_threejs_factory.py
 `stage3_build/generate_threejs_factory.py spec.json --out src/createObjectModel.ts [--pass-id PASS] [--force]`
@@ -77,7 +83,8 @@ First enforces `strict-quality`; if that gate fails it prints a machine-readable
 optionally writes it with `--blocked-report`, and does not create or overwrite the factory. It emits
 a TypeScript Three.js `Group` factory for the **current unlocked pass only**. Passing a
 future `--pass-id` fails until earlier passes are reviewed `continue`. Output exposes
-`root.userData.sculptRuntime` (nodes/meshes/sockets/colliders/destructionGroups) — hand-refine it.
+`root.userData.sculptRuntime` (nodes/meshes/sockets/colliders/destructionGroups,
+plus hinges when the spec declares one) — hand-refine it.
 `--allow-nonstrict` is reserved for legacy test fixtures and must not be used for production output.
 
 ### Executed geometry gates before browser capture
@@ -190,19 +197,46 @@ IMG2THREEJS_SHOWCASE_ROOT=/path/to/img2threejs-showcase python3 forge/tests/test
 Use `--force` for the next pass only after preserving valid hand refinements in the spec.
 Do not regenerate after `refine-code`; edit the existing artifact. Regenerate with `--force` after
 `refine-spec` or when advancing to a new pass.
+When `--force` replaces a file that was edited since it was generated, the old one stays beside it as
+`<out>.<n>.bak` and stderr names it. Carry the edits over from there, then delete it. The digest in the
+file's last line shows whether it was edited; leave that line alone.
+
+## stage4_review/diagnose_render.py
+`stage4_review/diagnose_render.py --reference IMG --render SHOT [--spec spec.json --pass-id PASS --in-place | --out-spec p.json] [--map-stripped-render STRIPPED] [--json]`
+Tier 1: silhouette IoU, proportion, symmetry and per-part colour. Record a passing result for each visual
+pass, or `orchestrate_passes.py check` keeps it locked. `--pass-id blockout` fails without
+`--map-stripped-render`, the same view with every material map off
+([how to capture it](feedback/render_capture.md#map-stripped-blockout-render)).
+`--map-stripped-scene scene.json` is separate: it rewrites that scene JSON in place with its maps removed.
 
 ## stage4_review/make_comparison_sheet.py
-`stage4_review/make_comparison_sheet.py --reference IMG --render SHOT --out cmp.png [--panel-width N] [--panel-height N] [--gutter N] [--json]`
+`stage4_review/make_comparison_sheet.py --reference IMG --render SHOT --out cmp.png [--panel-width N] [--panel-height N] [--gutter N] [--feature ID=X,Y,WIDTH,HEIGHT ...] [--json]`
 Aligns + packages one side-by-side sheet. It does **not** compute an acceptance score — inspect
 `cmp.png` with agent vision and write the score back via `stage4_review/append_review.py`.
+`--feature` also writes `cmp.<ID>.png`, that box of the reference beside the same place of the render,
+enlarged. Give the box in reference pixels, or as fractions like `viewEvidence.imageRegion`. Do not cut
+crops by hand: the sheet fills its panels and cuts off what does not fit, so other maths shows two
+different places. The JSON lists both source boxes and `renderCoverage` (below 1, part of the box is
+outside the render). A crop is only as aligned as the two framings; it does not correct a camera.
 
 ## stage4_review/append_review.py
 `stage4_review/append_review.py spec.json --pass-id PASS --fidelity 0-1 --action continue|refine-spec|refine-code|request-input|stop --summary "..." [evidence flags] --in-place`
 Evidence flags: `--matched --mismatches --spec-fixes --code-fixes --evidence --reference-screenshot
 --render-screenshot --comparison-image --ai-vision-score 0-1 --layer-scores-json '{...}'
---feature-reviews-json f.json --ai-vision-notes "..." --visual-threshold 0-1 --camera-view NAME
---require-screenshot-files`. Layer keys: `silhouetteProportion, componentStructure, formDetail,
+--feature-reviews-json f.json --ai-vision-notes "..." --visual-threshold 0-1 --camera-view NAME --visual-notes "..."
+--require-screenshot-files --map-stripped-render STRIPPED --force-out-of-order
+--review-viewpoints-json '[...]' --domain-review-json r.json --review-scene-json s.json`, and `--out p.json`
+in place of `--in-place`. Layer keys: `silhouetteProportion, componentStructure, formDetail,
 materialSurface, lightingCamera`. Records one self-correction entry into `reviewHistory`.
+
+- `blockout` with `--action continue` is refused without `--map-stripped-render`.
+- `--action continue` on a visual pass also needs `--render-screenshot`, `--comparison-image`,
+  `--ai-vision-score` at or above the threshold, a `--feature-reviews-json` entry
+  (`{"id", "score", "visible"}`) for each critical feature of the pass, and `--layer-scores-json`
+  when the spec requires layer scores.
+- Reviews are recorded in pass order: a `--pass-id` other than the current unlocked pass is refused.
+  `--force-out-of-order` is for deliberately re-reviewing an earlier pass. It marks the entry
+  `outOfSequence` and does not unlock a pass whose predecessors are not credited.
 
 ## GLB-mediated v2 render profile
 

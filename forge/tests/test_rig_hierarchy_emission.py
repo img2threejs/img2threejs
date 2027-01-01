@@ -104,8 +104,8 @@ class RigHierarchyEmission(unittest.TestCase):
         spec = json.loads(json.dumps(self.spec))
         applied = apply_character_pose(
             spec["componentTree"],
-            {"pose": {"jointAngles": {"leftShoulder": [0.05, 0.0, -0.2],
-                                      "rightElbow": [-0.34, 0.0, 0.05]}}},
+            {"pose": {"jointAngles": {"leftShoulder": [3.0, 0.0, -12.0],
+                                      "rightElbow": [-20.0, 0.0, 3.0]}}},
         )
         self.assertEqual(len(applied), 2)
         source = generate(spec, "blockout")

@@ -54,6 +54,127 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   generic authoring behavior above is from #210; the detail guide's missing-augmentation workaround
   applies only to release 2.0.1.
 
+### Optional vision adapters
+
+- Security: `integrations/vision` now needs `transformers>=5.10.1,<6` (locked at 5.10.1) instead of `>=4.56,<5`. 4.57.6 is
+  listed in six advisories, four of them code execution. `forge/` is unchanged and still stdlib-only. If you already have
+  `integrations/vision/.venv`, run `uv sync --project integrations/vision --python 3.11` again. That moves huggingface-hub
+  to 1.x; models you already downloaded keep working, so no new `prefetch` is needed.
+- Tests: `test_optional_vision_adapter_smoke.py` runs `health`, `segment` and `depth` against the real weights when
+  `IMG2THREEJS_VISION_SMOKE=1` is set. It skips otherwise.
+
+### Added
+
+- A component can declare `hinge: {axisStart, axisEnd, restAngleDeg}`, an axis line in its parent's
+  frame, so lids, doors, covers and carton panels turn about an edge instead of their own centre
+  (#118). The factory exposes the fold as `sculptRuntime.hinges[id].rotation.y`, in radians;
+  children of a hinged part swing with it, so hinges chain. The authored transform is the angle-0
+  pose. Specs without a hinge generate the same source as before. Validation refuses a hinge
+  without a usable axis, and one that would have to move a skinned mesh.
+  Contract: `grimoire/readiness/joint_attachment.md`.
+- Zoomed feature crops of reference and render now line up. `make_comparison_sheet.py --feature
+  ID=X,Y,WIDTH,HEIGHT` cuts that box out of the reference and the same place out of the render, with the
+  scale and centre crop the sheet itself uses, and writes `<out>.<ID>.png` (#165). Sheets are unchanged.
+
+### Changed
+
+- New specs state how to judge `surface-pass` on dark, rough materials (#120). There a normal map moves
+  the lit band by only a few levels out of 255, so detail is compared relative to that band's brightness
+  and to a relief-free patch of the reference, and relief the map cannot show needs displacement or
+  geometry. `grimoire/feedback/shading_realism.md` explains the steps. No gate or threshold changed, and
+  existing specs keep their acceptance text.
+- `generate_threejs_factory.py --force` no longer destroys a factory that was edited by hand. The
+  edited file stays beside the new one as `<out>.<n>.bak` and stderr names it (#165). A written factory
+  now ends with one comment line that holds a digest of its text; that is how an edit is recognised. A
+  factory from an earlier version has no such line, so it is kept once. Stdout and exit codes are unchanged.
+
+### Fixed
+
+- `blockout` can be credited by following the documentation. `SKILL.md`, `grimoire/scripts.md` and the
+  checklist rows that `forge/next.py` prints now name `--map-stripped-render`, which `diagnose_render.py` and
+  `append_review.py` already required, and `grimoire/feedback/render_capture.md` says how to capture it. The
+  refusals say what to capture and which flag to add. `append_review.py` now reads completed passes with the
+  same rule as `orchestrate_passes.py`, so a run whose `blockout` was reviewed before the flag existed goes on
+  instead of being told two different current passes. A new `blockout` review still needs the flag, and
+  `--require-screenshot-files` now checks that file too (#33).
+- Build parts at the size in `dimensions` (#108). `new_sculpt_spec.py` writes `transform.scale: [1, 1, 1]`
+  into every component, and that key won over `dimensions` by being there: every box, sphere or cylinder
+  came out one unit wide, and `--strict-quality` passed. `[1, 1, 1]` now gives way to usable
+  `dimensions` on those primitives. A torus and a capsule, whose unit shapes are not 1 x 1 x 1, now measure
+  what `dimensions` say. A ball given by `radius` alone stays round, a card may have `depth: 0`, and skin
+  weights and the surface that hair stands proud of follow the size that is built. Shapes drawn in
+  finished units (profiles, lathe, sweeps, paths, SDF, visual hull) and any other scale stay as they were.
+  **Your model can change when you generate its factory again.** Factories you have already generated stay
+  as they are. These change: a plain part with `[1, 1, 1]` and other `dimensions`, which is how every new
+  spec starts; without a `scale`, a torus, a capsule, a ball given by `radius`, a card with `depth: 0` and
+  how far a bone reaches; hair on a capsule. Compare after regenerating: positions, attachments and painted regions may
+  have been tuned to the old parts. Set the size you want in `dimensions`; 1, 1, 1 keeps the unit shape
+  (a torus is then 1.06 x 1.06 x 0.16, a capsule 0.7 x 1.4 x 0.7). `units` is a label and is not
+  converted, so 520 with `"mm"` is 520 scene units.
+- An attached `curve-sweep` or `tube` that authors its own path (`geometryDescriptor.curveSweep.spine`
+  or `geometryDescriptor.tubePath.points`) is now built along it. Before, the attachment that strict
+  quality requires on such a part replaced the curve with a straight cylinder between its endpoints
+  (#111, and the tube case left in #91). The part is placed by its own `transform`, like every other
+  authored shape, so output changes for specs with this combination. Strict quality now reports a
+  path that cannot be built (too few points, coincident points, a section with no area, tube radius 0;
+  the part stays a straight cylinder), a path that `dimensions` resize because `transform.scale` is not
+  set (use `[1, 1, 1]` for finished units), and a path placed away from `attachment.localStart`.
+  `geometryDescriptor.subdivide` on such a part is now a validation error, as it already was on an
+  unattached curve; before, it subdivided the cylinder. Remove `subdivide` there. Parts without an
+  authored path are unchanged.
+- Make the built-in character path work as it is written (#74, #116, #126, #163). For
+  `--profile procedural-character` the checklist printed an authoring command that needs
+  `spec-augmentation.json`. No step writes that file for the built-in character, so the command
+  stopped with exit 2. It now prints `--character`, also for a run saved before this fix. Plugin
+  domains and the `state.json` a new run starts with are unchanged.
+- Read `anatomy.pose.jointAngles` as degrees, the unit `grimoire/character/reconstruction.md` asks for.
+  They were used as radians, so a shoulder recorded as 15 degrees turned 139 degrees. Existing specs
+  keep their rotations. An assessment that held radians needs converting before a new spec is authored
+  from it, and the tool says so when the angles look like radians.
+- Turn the head of the built-in character in one piece (#74, #116, #126, #163). Skin weights came from
+  distance alone, so the lower half of the head followed the chest: a `neck` angle in the assessment
+  stretched the head by up to a quarter of its size and left the mouth in the air. A bent wrist did the
+  same to the palm and fingers. New character specs carry `rig.bones[].skin`; a spec without it, and the
+  rest pose, stay as they were.
+- Take the face along when a bone of a character turns at runtime. Parts without a bone of their own
+  (eyes, nose, ears, sockets, colliders, repeated parts) hung on pivots that stood still, so turning
+  `userData.rig.bones.head` left the face behind. The pivots now hang on their bones. Nothing moves at
+  rest or in the authored pose of a template character. Turn the bone alone: `nodes[id]` of a part with
+  a bone is now placed relative to that bone. Generate the factory again to get it.
+- Define `torso` in the character contract as shoulder line to hip line, which is what the template
+  builds. Say on starting from the template that it is a neutral two-legged adult and not a reading of
+  the image, and in the README that one photo is not one pass.
+- Tell the agent to turn OrbitControls back on after capture and to hand over a served page. The capture
+  rules turned them off and nothing turned them on again, so a page could stay a still picture.
+- `sculptPipeline.completedPasses` can no longer pass for review evidence (#119). It is a cache of
+  `reviewHistory`: when it lists a pass the ledger does not credit, `--strict-quality` now fails and
+  the generator refuses to write; plain validation still passes with a warning. The `STATUS` line of
+  the pipeline scripts is computed from the ledger instead of repeating the stored values.
+  `orchestrate_passes.py sync` removes false claims even when it exits 1 for a ledger disagreement.
+- Make the built-in character hold together (#74, #116, #126, #163). The mouth and the outer half of
+  the brows hung in front of the face, the nose stuck out by 13% of head height, the legs started
+  below the pelvis, the shoulders were bare skin outside the shirt, and the chest was as deep as it
+  was wide. Every part now runs into the next one, for child, adult and three-heads proportions and
+  with accessories, and a raised arm no longer twists at the shoulder. The figure is about 0.3 head
+  units shorter, which matches its measured ratios. Existing specs keep their parts. `chest` and
+  `abdomen` are now `lathe` parts and the clavicles `tapered-sweep`, with the same ids, parents,
+  bones and attachments. The figure is still a neutral mannequin and not a likeness.
+- Keep files named after an id inside the output directory (#103). A `build_detail_inventory.py`
+  `--components` name such as `../../x` or `/tmp/x` wrote its crop elsewhere on any system; a material
+  `regionId` with backslashes could do so on Windows only. Unsafe characters (path separators, `:`,
+  other characters Windows forbids, control characters) become `-`, and names over 240 bytes are cut
+  instead of failing; both get a short hash of the original id. JSON keeps the original id. Ordinary
+  names, including spaces and non-ASCII text, keep the same files. A zone name containing `/` now makes
+  one file instead of a subdirectory.
+- `analyze_texture.py` no longer gives cloth, leather, wood, skin, hair, fur, stone or ceramic a metal,
+  coating or plastic finish (#137). It has no class for them, so it exits 2 and leaves the spec
+  untouched. The family comes from the new `--family` flag, the material's `materialFamily`, or an
+  unambiguous textile or leather word in its id or name. When a recipe is applied, each authored
+  scalar it replaces is printed and kept in `finishAnalysis.replaced`, one set by hand between two
+  runs included. A material with no declared family, or with a declared word the command does not
+  know, is still patched, with a warning. Region analysis reports no finish class for the refused
+  families.
+
 ### Earlier changes
 
 - Make named host-model likeness review and candidate comparison available without installing or
@@ -212,6 +333,73 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   produce measurements or independently authorise delivery.
 - These are internal foundation APIs. Automatic profile selection, plugin adapters, pass hooks,
   scene composition and live Jev qualification are not implied by these modules or their tests.
+
+## [2.6.1] — 2026-12-29
+
+### Added
+
+- [Wind effects](docs/vfx/wind.md) for the optional [weapon VFX library](docs/weapon-vfx.md): flying wind
+  blades, a tornado and a sweeping gust, with petals or leaves, dust and stones. The library now has 13
+  effects and 7 ready-made ultimates.
+- Gale Dance, a new preset on a simple folding fan: three cuts, a tornado, a short pause, then a gust across
+  the arena. It is in the weapon demo next to the six hammer presets.
+- The demo shows when its effects are ready. Playing or seeking early only delays the preparation, which
+  continues when the player is at rest.
+- A preset can list a weapon trail in a cue's `optional` field, so it is left out when the page has no blade
+  sampler. That field is now reserved for this list.
+
+### Changed
+
+- A custom effect module can ask for the particles and debris that are still free with `budgeted: true`. Such
+  a module fills and returns a borrowed stats object. Modules and presets made for 2.6.0 keep working,
+  unless they already use the newly reserved fields `optional` or `budgeted`.
+- Set the core version to `2.6.1` in the skill, README badge and new routing records.
+
+### Known limits
+
+- Some older transparent effects (lightning, weapon trails, energy, fire and destruction) can blend slightly
+  differently after a different first frame. The demo's preparation does not count as one. Wind does not do this.
+- Pressing Play before the demo says "Effects ready" works, but the first run can stutter.
+- Not measured on a physical phone or in Safari. The budgets are resource limits, not frame rates.
+- The limit of 2.6.0 still holds: with three or more overlapping fires on one anchor in a custom preset, a
+  returning fire can light the floor twice for about half a second. The bundled presets do not do this.
+
+## [2.6.0] — 2026-12-29
+
+### Added
+
+- The optional [weapon VFX library](docs/weapon-vfx.md): twelve independent effects, six authored
+  presets, shared mobile-to-cinematic budgets, exact seek/replay, and gesture-enabled sound.
+- A procedural warhammer viewer with touch orbit, reduced camera motion, quality selection and
+  playback controls. The offline [VFX director](docs/vfx-director.md) briefs sockets, validates cue
+  plans and requires capture-bound desktop/mobile review before retaining a revision.
+
+### Changed
+
+- Test and draw the runtime and its examples with Three.js 0.188.0. The VFX library was also drawn
+  on r160, r164, r165, r170 and r186. The character route stays on 0.186.1.
+- Set the core version to `2.6.0` in the skill, README badge and new routing records.
+
+### Known limits
+
+- With three or more overlapping fires on one anchor in a custom preset, a returning fire can light
+  the floor twice for about half a second. The bundled presets do not do this.
+- Not tested on a physical phone or in Safari. The budgets are resource limits, not frame rates.
+
+## [2.5.1] — 2026-12-28
+
+### Added
+
+- Opt-in [Three.js action runtime](docs/action-runtime.md): count ordinary visible mesh triangle
+  submissions, cache one capped procedural LOD with hysteresis and exact near geometry, and
+  synchronize pooled socket-following rings with explicitly enabled Web Audio transients or
+  caller-owned buffers. Includes a runnable example and WebGL/OfflineAudioContext checks. No
+  changes to generated defaults, offline budgets, or Forge gates.
+- A copyable [weapon ultimate prompt](README.md#create-a-weapon-with-an-epic-ultimate) in the README.
+
+### Changed
+
+- Set the core version to `2.5.1` in the skill, README badge and new routing records.
 
 ## npm CLI 0.3.0 — 2026-12-19
 
@@ -829,6 +1017,9 @@ and harness improvements to the underlying code generator.
 - Action-ready runtime hierarchy exposing pivots, sockets, and colliders.
 - Token-efficient, code-only output (diffable TypeScript + JSON spec, no binaries).
 
+[2.6.1]: https://github.com/img2threejs/img2threejs/compare/v2.6.0...v2.6.1
+[2.6.0]: https://github.com/img2threejs/img2threejs/compare/v2.5.1...v2.6.0
+[2.5.1]: https://github.com/img2threejs/img2threejs/compare/v2.5.0...v2.5.1
 [1.5.1]: https://github.com/img2threejs/img2threejs/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/img2threejs/img2threejs/compare/v1.4.3...v1.5.0
 [1.4.1]: https://github.com/hoainho/img2threejs/compare/v1.4.0...4e9fbecae0e63b370581737c89991d4dca84c287

@@ -24,3 +24,6 @@ DOMAIN: Final[dict[str, Any]] = {
     ),
     "setupAnchorBefore": "local-spec-search",
 }
+
+# The humanoid template is in new_sculpt_spec.py, so this domain publishes no spec augmentation.
+SPEC_TEMPLATE_FLAG: Final = "--character"

@@ -16,7 +16,29 @@ Create a side-by-side review image after capture:
   --json
 ```
 
+To look closer at one feature, add `--feature ring=1410,749,230,230` (its box in the reference). It
+writes `comparison.ring.png` with the same place of both pictures. Do not cut such crops by hand.
+
 The script only aligns and packages evidence. It must not calculate the acceptance score. your agent's vision must inspect `comparison.png`.
+
+## Map-stripped blockout render
+
+`blockout` is judged on form alone. Besides the normal shot it needs a second one of the same view, at the
+same size, drawn unlit with every material map off. Pass the file as `--map-stripped-render` to both
+`diagnose_render.py` and `append_review.py`; both refuse to pass `blockout` without it. Later passes do not need it.
+
+Let the preview page switch it on from the URL, then capture `?stripped=1` with the tool you already use:
+
+```javascript
+if (new URLSearchParams(location.search).get('stripped') === '1') {
+  scene.overrideMaterial = new THREE.MeshBasicMaterial({ color: 0x777777, side: THREE.DoubleSide });
+}
+```
+
+On a page that is already open, set `scene.overrideMaterial` the same way, render, take the screenshot, then set it
+back to `null`. With `scripts/capture_threejs_playwright.py`, give `render_bridge.py init` the `?stripped=1` address
+and another `--out` and `--output-dir`; with the same ones the second run replaces the first. Hide shadow floors
+and use a plain background, because the override paints them too. The scripts record the path only: open the image and check that no texture shows.
 
 ---
 
@@ -26,8 +48,10 @@ The script only aligns and packages evidence. It must not calculate the acceptan
 
 **Rule:** For review screenshots, the viewer must be deterministic:
 - Disable interactive controls before capture: `window.__interactive = false; controls.enabled = false`
-- Only enable controls when the user explicitly opts into interaction (e.g., `controls.addEventListener('start', () => { window.__interactive = true; })`)
+- Keep them off only while you capture; `controls.addEventListener('start', () => { window.__interactive = true; })` marks when the user takes over
 - In the render loop, only call `controls.update()` when `window.__interactive` is true
+- Turn them back on before you hand the page over: `controls.enabled = true`, then drag once to check. Disabled OrbitControls never fire `start`, so with the pattern below the model stays a still picture
+- Give the user a served URL (`http://localhost:...`). Browsers refuse the page's module scripts when it is opened from disk (`file://`)
 - Emulate the exact reference viewport (e.g., 1600×900×1) so the screenshot equals the canvas
 - A browser restart resets emulation — be aware of this when comparing across sessions
 

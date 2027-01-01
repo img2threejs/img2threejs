@@ -64,14 +64,16 @@ def write_spec(path: Path, spec: dict[str, Any]) -> None:
 
 def pass_order(spec: dict[str, Any]) -> list[str]:
     ids: list[str] = []
-    for item in spec.get("buildPasses", []):
+    build_passes = spec.get("buildPasses")
+    for item in build_passes if isinstance(build_passes, list) else []:
         if isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"].strip():
             ids.append(item["id"])
     return ids or DEFAULT_PASS_ORDER.copy()
 
 
 def pass_acceptance(spec: dict[str, Any], pass_id: str) -> list[str]:
-    for item in spec.get("buildPasses", []):
+    build_passes = spec.get("buildPasses")
+    for item in build_passes if isinstance(build_passes, list) else []:
         if isinstance(item, dict) and item.get("id") == pass_id:
             acceptance = item.get("acceptance", [])
             if isinstance(acceptance, list):
@@ -114,6 +116,18 @@ def completed_passes(spec: dict[str, Any], ids: list[str]) -> list[str]:
         else:
             break
     return completed
+
+
+def uncredited_claims(spec: dict[str, Any], credited: list[str]) -> list[str]:
+    """Passes the stored `sculptPipeline.completedPasses` lists but the ledger does not credit.
+
+    The stored array is a cache of `completed_passes`; nothing may read it as evidence.
+    """
+    pipeline = spec.get("sculptPipeline")
+    claimed = pipeline.get("completedPasses") if isinstance(pipeline, dict) else None
+    if not isinstance(claimed, list):
+        return [f"a malformed value ({type(claimed).__name__})"] if claimed else []
+    return [str(pass_id) for pass_id in claimed if pass_id not in credited]
 
 
 def current_pass(ids: list[str], completed: list[str]) -> str:
@@ -443,6 +457,11 @@ def lighting_pass_gaps(spec: dict[str, Any]) -> list[str]:
 
 
 def pass_specific_evidence(pass_id: str) -> list[str]:
+    if pass_id == "blockout":
+        return [
+            "map-stripped render of the review view, passed as --map-stripped-render to diagnose_render.py and "
+            "append_review.py (grimoire/feedback/render_capture.md)",
+        ]
     if pass_id in {"structural-pass", "form-refinement"}:
         return [
             "attachment contracts for child appendages/connectors",
@@ -555,9 +574,12 @@ def check_pass(spec: dict[str, Any], requested_pass: str) -> tuple[bool, str, di
         if gaps:
             return False, f"pass {requested_pass!r} needs spec refinement: {'; '.join(gaps)}", pipeline
         if requested_pass in VISUAL_PASS_IDS and not has_passing_tier1_result(spec, requested_pass):
+            stripped = " --map-stripped-render <stripped-shot>" if requested_pass == "blockout" else ""
             return (
                 False,
-                f"Tier 1 diagnostics have not passed for this render — run diagnose_render.py first",
+                "Tier 1 diagnostics have not passed for this render — run diagnose_render.py first: "
+                "forge/stage4_review/diagnose_render.py --reference <img> --render <shot> --spec <spec> "
+                f"--pass-id {requested_pass} --in-place{stripped}",
                 pipeline,
             )
         return True, f"pass {requested_pass!r} is the current unlocked pass", pipeline
@@ -630,13 +652,19 @@ def main(argv: list[str]) -> int:
         ids = pass_order(spec)
         completed = completed_passes(spec, ids)
         disagreements = ledger_disagreements(spec, completed)
+        output = spec_path if args.in_place else (args.out.expanduser().resolve() if args.out else None)
         if disagreements:
             print("ledger disagreement: review history contains uncredited passes", file=sys.stderr)
             for item in disagreements:
                 print(f"- {item}", file=sys.stderr)
+            # Refusing outright would leave a false claim on disk with no command able to remove it.
+            claims = uncredited_claims(spec, completed)
+            if claims and output:
+                sync_pipeline(spec)
+                write_spec(output, spec)
+                print(f"removed uncredited completedPasses from {output}: {', '.join(claims)}", file=sys.stderr)
             return 1
         payload = status_payload(spec)
-        output = spec_path if args.in_place else (args.out.expanduser().resolve() if args.out else None)
         if output:
             write_spec(output, spec)
         if args.json:

@@ -296,12 +296,25 @@ A procedural object is usually failing when:
 
 **Tube-network > single sweep for framed/tubular subjects.** A bike frame, knife-handle grip, fork, handlebar are *networks of straight members*. Model each member as a component with `attachment.localStart`/`localEnd` (+`baseRadius`) — the generator emits an oriented cylinder (quaternion Y→dir). A single closed `curve-sweep` CatmullRom-smooths into a teardrop blob. (BMX frame was a teardrop until rebuilt as a tube-network.)
 
+**A curved member keeps its curve only if it authors one.** An attached `curve-sweep` with
+`geometryDescriptor.curveSweep.spine`, or an attached `tube` with `geometryDescriptor.tubePath.points`,
+is built along that path and placed by its own `transform`: put `transform.position` at the joint and
+write the path from there. `attachment.localStart`/`localEnd` stay the contact contract and no longer
+move or shape it. Set `transform.scale` to `[1,1,1]` when the path is in finished spec units: without a
+scale, `dimensions` multiply the path and its section, as on any authored shape. `subdivide` is not
+available on such a part. Without an authored path, or with one that has no extent (coincident points,
+a section on one line, radius 0), the same primitives are straight members between the two endpoints.
+Strict quality reports an unusable path, a path resized by `dimensions`, and a path placed away from
+`attachment.localStart`.
+
 **Blockout must contain every silhouette-defining macro part.** A bike blockout with the frame but no wheels does not read as a bike, and coarse silhouette-IoU won't catch the omission. Put wheels/blade/major masses in at `level: macro`.
 
 **Keep dimensions separate from pivot transforms.** The factory bakes shape scale into vertices;
-children inherit parent-local position and rotation, not the parent's baked vertex scale. Set
-`transform.scale` to `[1,1,1]` for a descriptor already in finished spec units; it takes precedence
-over `dimensions` for mesh scaling. A non-rendering container uses a transparent material, not a
+children inherit parent-local position and rotation, not the parent's baked vertex scale. Give
+the size of a plain primitive in `dimensions`; the `[1,1,1]` that a new spec writes into
+`transform.scale` does not override it. For a shape drawn in its descriptor (`profile2D`, `latheProfile`,
+`taperedSweep`, a path, an SDF) in finished spec units, `[1,1,1]` keeps the drawn size. Any other
+`transform.scale` takes precedence over `dimensions`. A non-rendering container uses a transparent material, not a
 tiny visibility scale.
 
 **Cloned components inherit `actionProfile.animationRole` — reset it.** Cloning a seeded root carries `animationRole:"root"`, and `root` ∈ ATTACHMENT_ROLES, so every part trips the structural attachment gate. Set a sensible per-part `animationRole` (e.g. `"static-part"`); keep roles like `handle` off non-appendage parts.

@@ -18,6 +18,7 @@ else:
 SKILL_ROOT = Path(__file__).resolve().parents[2]
 IMPLICIT_FIXTURE = SKILL_ROOT / "forge" / "tests" / "fixtures" / "implicit_character_torso_limb.json"
 VISUAL_HULL_FIXTURE = SKILL_ROOT / "forge" / "tests" / "fixtures" / "visual_hull_two_views.json"
+HINGE_FIXTURE = SKILL_ROOT / "forge" / "tests" / "fixtures" / "hinged_carton.json"
 
 
 def run(script: str, *args: object) -> subprocess.CompletedProcess[str]:
@@ -103,6 +104,18 @@ class ShowcaseTscSmokeTest(unittest.TestCase):
         self.assertFalse(self.showcase_source.exists())
         try:
             generate_result = run("stage3_build/generate_threejs_factory.py", VISUAL_HULL_FIXTURE, "--out", self.showcase_source)
+            self.assertEqual(generate_result.returncode, 0, generate_result.stderr)
+            self.assertEqual(self._run_tsc().returncode, 0)
+        finally:
+            if self.showcase_source.exists():
+                self.showcase_source.unlink()
+
+        self.assertFalse(self.showcase_source.exists())
+
+    def test_hinged_factory_typechecks_and_is_removed(self) -> None:
+        self.assertFalse(self.showcase_source.exists())
+        try:
+            generate_result = run("stage3_build/generate_threejs_factory.py", HINGE_FIXTURE, "--out", self.showcase_source)
             self.assertEqual(generate_result.returncode, 0, generate_result.stderr)
             self.assertEqual(self._run_tsc().returncode, 0)
         finally:

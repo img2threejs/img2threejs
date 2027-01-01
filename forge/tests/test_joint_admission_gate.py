@@ -93,6 +93,16 @@ class JointAdmissionGate(unittest.TestCase):
         _, tags, _ = self._run(lambda s: s["rig"]["bones"][7].update(parent="ghost"))
         self.assertIn("NAME_UNIQUENESS", tags)
 
+    # ---- SKIN_RULE ----
+    def test_a_mistyped_skin_rule_is_refused_and_a_missing_one_is_fine(self) -> None:
+        for value, expected in (("hole", {"SKIN_RULE"}), (True, {"SKIN_RULE"}), ("whole", set()), (None, set())):
+            _, tags, _ = self._run(lambda s: s["rig"]["bones"][7].update(skin=value))
+            self.assertEqual(tags, expected, value)
+        # Without a direction a part cannot go from one bone to the other: it would never follow its own.
+        for value, expected in (("from-parent", {"SKIN_RULE"}), ("whole", set())):
+            _, tags, _ = self._run(lambda s: s["rig"]["bones"][-1].update(skin=value, tipPos=s["rig"]["bones"][-1]["jointPos"]))
+            self.assertEqual(tags & {"SKIN_RULE"}, expected, value)
+
     # ---- POOL_FLOOR ----
     def test_pool_floor_rejects_a_skeleton_below_four_bones(self) -> None:
         _, tags, _ = self._run(

@@ -10,8 +10,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "stage3_build"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from feature_acceptance_policy import feature_gate_failures
+from orchestrate_passes import completed_passes, current_pass, pass_order, sync_pipeline
 from status_banner import emit_status
 
 
@@ -40,16 +42,6 @@ VISUAL_PASS_IDS = {
     "lighting-pass",
     "interaction-pass",
 }
-DEFAULT_PASS_ORDER = [
-    "blockout",
-    "structural-pass",
-    "form-refinement",
-    "material-pass",
-    "surface-pass",
-    "lighting-pass",
-    "interaction-pass",
-    "optimization-pass",
-]
 
 
 def split_items(value: str | None) -> list[str]:
@@ -111,117 +103,6 @@ def visual_acceptance_config(spec: dict) -> dict:
     return acceptance if isinstance(acceptance, dict) else {}
 
 
-def pass_order(spec: dict) -> list[str]:
-    ids: list[str] = []
-    for item in spec.get("buildPasses", []):
-        if isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"].strip():
-            ids.append(item["id"])
-    return ids or DEFAULT_PASS_ORDER.copy()
-
-
-def pass_acceptance(spec: dict, pass_id: str) -> list[str]:
-    for item in spec.get("buildPasses", []):
-        if isinstance(item, dict) and item.get("id") == pass_id:
-            acceptance = item.get("acceptance", [])
-            if isinstance(acceptance, list):
-                return [str(value) for value in acceptance if str(value).strip()]
-    return []
-
-
-def pass_specific_evidence(pass_id: str) -> list[str]:
-    if pass_id in {"structural-pass", "form-refinement"}:
-        return [
-            "attachment contracts for child appendages/connectors",
-            "no floating child roots/joints in the browser screenshot",
-        ]
-    if pass_id == "material-pass":
-        return [
-            "reference-derived albedo palette with dominant, secondary, and accent colors",
-            "independent albedo, roughness, height/normal, and AO maps",
-            "macro, meso, and micro surface-frequency response at 1024px or higher",
-            "local material masks: AO, dirt, wear, stains, moss, chips, scratches, wetness, or equivalent",
-            "neutral, grazing-light close-up, and reference-matched browser screenshots",
-        ]
-    if pass_id == "surface-pass":
-        return [
-            "component surfaceDetail for tactile normal/bump/displacement and locality",
-        ]
-    if pass_id == "lighting-pass":
-        return [
-            "lightingFromPhoto with key/fill/rim or environment light",
-            "exposure, tone mapping, background, shadow softness, and contact shadow behavior",
-        ]
-    return []
-
-
-def review_completes_pass(spec: dict, entry: dict, pass_id: str) -> bool:
-    if entry.get("passId") != pass_id or entry.get("action") != "continue":
-        return False
-    visual = entry.get("visualEvidence")
-    if pass_id == "blockout" and not entry.get("mapStrippedRender"):
-        return False
-    viewpoints = entry.get("reviewViewpoints")
-    if isinstance(viewpoints, list) and pass_id in VISUAL_PASS_IDS:
-        if not {"thickness-axis", "long-axis"}.issubset(set(viewpoints)):
-            return False
-    if pass_id in VISUAL_PASS_IDS and not (isinstance(visual, dict) and visual.get("renderScreenshot")):
-        return False
-    if pass_id in VISUAL_PASS_IDS:
-        score = entry.get("aiVisionScore")
-        threshold = entry.get("visualAcceptanceThreshold", 0.7)
-        if not isinstance(score, (int, float)) or not isinstance(threshold, (int, float)):
-            return False
-        if float(score) < float(threshold):
-            return False
-        if not (isinstance(visual, dict) and visual.get("comparisonImage")):
-            return False
-        if feature_gate_failures(spec, entry, pass_id):
-            return False
-    return True
-
-
-def sync_pipeline(spec: dict) -> None:
-    ids = pass_order(spec)
-    history = spec.get("reviewHistory", [])
-    completed: list[str] = []
-    if isinstance(history, list):
-        for pass_id in ids:
-            if any(
-                isinstance(entry, dict) and review_completes_pass(spec, entry, pass_id)
-                for entry in history
-            ):
-                completed.append(pass_id)
-            else:
-                break
-    current = "complete" if len(completed) >= len(ids) else ids[len(completed)]
-    required = [] if current == "complete" else pass_acceptance(spec, current)
-    required.extend(pass_specific_evidence(current))
-    if current in VISUAL_PASS_IDS:
-        required.extend(
-            [
-                "browser render screenshot from your agent's browser/screenshot tool",
-                "single side-by-side full reference/render comparison sheet",
-                "all critical semantic feature scores at or above their thresholds",
-                "self-correction review appended with action=continue before the next pass",
-            ]
-        )
-    pipeline = spec.setdefault("sculptPipeline", {})
-    if not isinstance(pipeline, dict):
-        pipeline = {}
-        spec["sculptPipeline"] = pipeline
-    pipeline.update(
-        {
-            "passGateMode": "locked-sequential",
-            "passOrder": ids,
-            "currentPass": current,
-            "completedPasses": completed,
-            "lastCompletedPass": completed[-1] if completed else "",
-            "blockedReason": "" if current != "complete" else "all build passes completed",
-            "nextRequiredEvidence": required,
-        }
-    )
-
-
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("spec", type=Path)
@@ -270,6 +151,7 @@ def main(argv: list[str]) -> int:
         validate_optional_file(args.reference_screenshot, "--reference-screenshot")
         validate_optional_file(args.render_screenshot, "--render-screenshot")
         validate_optional_file(args.comparison_image, "--comparison-image")
+        validate_optional_file(args.map_stripped_render, "--map-stripped-render")
     if args.pass_id in VISUAL_PASS_IDS and args.action == "continue" and not args.render_screenshot:
         raise ValueError(
             "visual pass cannot use action=continue without --render-screenshot; "
@@ -283,20 +165,18 @@ def main(argv: list[str]) -> int:
     if not isinstance(history, list):
         raise ValueError("reviewHistory must be an array")
     ids = pass_order(spec)
-    completed: list[str] = []
-    for pass_id in ids:
-        if any(isinstance(item, dict) and review_completes_pass(spec, item, pass_id) for item in history):
-            completed.append(pass_id)
-        else:
-            break
-    expected_pass = "complete" if len(completed) == len(ids) else ids[len(completed)]
+    expected_pass = current_pass(ids, completed_passes(spec, ids))
     if args.pass_id != expected_pass and not args.force_out_of_order:
         raise ValueError(
             f"cannot record submitted pass {args.pass_id!r}; current unlocked pass is {expected_pass!r}. "
             f"Complete {expected_pass!r} before recording {args.pass_id!r}, or use --force-out-of-order for deliberate re-review."
         )
     if args.pass_id == "blockout" and args.action == "continue" and not args.map_stripped_render:
-        raise ValueError("blockout cannot be credited without --map-stripped-render (unlit, map-stripped evidence)")
+        raise ValueError(
+            "blockout cannot be credited without --map-stripped-render (unlit, map-stripped evidence); capture the "
+            "same view with every material map disabled (grimoire/feedback/render_capture.md) and re-run with "
+            "--map-stripped-render <stripped-shot>"
+        )
     threshold = clamp_score(args.visual_threshold) if args.visual_threshold is not None else visual_acceptance_threshold(spec)
     layer_scores = None
     if args.layer_scores_json:
