@@ -306,6 +306,7 @@ def create_sheet(
     width: int,
     height: int,
     gutter: int,
+    top_render: Path | None = None,
     features: list[tuple[str, tuple[float, float, float, float]]] | None = None,
 ) -> dict:
     features = features or []
@@ -316,6 +317,12 @@ def create_sheet(
     panel_w = width
     panel_h = height
     canvas_w = panel_w * 2 + gutter * 3
+    if top_render is not None:
+        top_w, top_h, top_pixels = load_image(top_render)
+        # The panel takes the capture's own shape, so neither end of a long body is cropped away.
+        top_panel_w = max(1, round(panel_h * top_w / top_h))
+        top_x = canvas_w
+        canvas_w += top_panel_w + gutter
     header_h = 28
     canvas_h = panel_h + gutter * 2 + header_h
     canvas = [(246, 242, 236)] * (canvas_w * canvas_h)
@@ -328,13 +335,17 @@ def create_sheet(
     blit(canvas, canvas_w, ref_panel, panel_w, gutter, gutter + header_h)
     blit(canvas, canvas_w, ren_panel, panel_w, gutter * 2 + panel_w, gutter + header_h)
     fill_rect(canvas, canvas_w, panel_w + gutter + gutter // 2, gutter, max(2, gutter // 5), canvas_h - gutter * 2, (170, 146, 92))
+    if top_render is not None:
+        fill_rect(canvas, canvas_w, top_x, gutter, top_panel_w, header_h, (40, 45, 48))
+        top_panel = resize_cover(top_w, top_h, top_pixels, top_panel_w, panel_h)
+        blit(canvas, canvas_w, top_panel, top_panel_w, top_x, gutter + header_h)
     write_png_rgb(out, canvas_w, canvas_h, canvas)
     crops = [
         write_feature_crop(out, feature_id, box, (ref_w, ref_h, ref_pixels), (ren_w, ren_h, ren_pixels),
                            panel_w, panel_h, gutter)
         for feature_id, box in features
     ]
-    return {
+    payload = {
         "comparisonImage": str(out.resolve()),
         "referenceImage": str(reference.resolve()),
         "renderScreenshot": str(render.resolve()),
@@ -344,12 +355,18 @@ def create_sheet(
         "note": "Send this image to AI vision for global, layer, and semantic feature scores; this script does not score.",
         **({"featureCrops": crops} if crops else {}),
     }
+    if top_render is not None:
+        payload["topRender"] = str(top_render.resolve())
+        payload["layout"] = "left=reference,middle=render,right=top-down render"
+    return payload
 
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reference", type=Path, required=True)
     parser.add_argument("--render", type=Path, required=True)
+    parser.add_argument("--top-render", type=Path,
+                        help="top-down render added as a third panel, for bodies whose width changes along their length")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--panel-width", type=int, default=720)
     parser.add_argument("--panel-height", type=int, default=720)
@@ -369,6 +386,7 @@ def main(argv: list[str]) -> int:
             max(128, args.panel_width),
             max(128, args.panel_height),
             max(6, args.gutter),
+            args.top_render.expanduser().resolve() if args.top_render else None,
             args.feature,
         )
     except Exception as exc:

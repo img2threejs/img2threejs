@@ -64,6 +64,11 @@ only the executable order and one-line summary; this file defines the mandatory 
   coverage shortfall never authorises widening the masses on its own** — doing so took closure from
   42.2% to 40.9%, worse on all six views, with crown exposure up 14.9 points on the worst view,
   because the widened masses slid off the skull. Full record: `docs/HAIR_PIPELINE.md`.
+- **Section widths (declared bodies only)**: `forge/stage4_review/section_width_gate.py` compares the
+  built meshes with the widths a component declares in `sectionWidths`. Run it for vehicles and other
+  long bodies: a body with one constant width from axle to axle passes every silhouette gate that does
+  not look from above. A declaration without evidence is the author's inference, so a pass means "built
+  as declared", never "matches the subject".
 - **Procedural rig contract**: for humanoid/character builds, validate the authored
   `joints`/`parents`/`names`/`matrix_local`/packed skin payload with
   `forge/stage5_rig/validate_rig_payload.py` before binding `THREE.Skeleton`. The gate proves

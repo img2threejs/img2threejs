@@ -388,7 +388,8 @@ Before any visual review or `continue` decision, MUST read the full gate-by-gate
 - Gate flat, hard-edged identity regions (blaze/bib/socks, livery stripe) on geometry with
   `vertex_region_gate.py`, not a texture; predicates live in `_shared/vertex_paint.py`. Match a
   photographed patterned finish by projection instead (step 2c).
-- A curve claim ("curled into a hook") needs `swept_arc_gate.py`: silhouette IoU passes a straight cone.
+- Silhouette IoU passes a straight "hook" (run `swept_arc_gate.py`) and a constant-width car body
+  (`sectionWidths`, `section_width_gate.py`).
 - Character builds validate the rig payload (`stage5_rig/validate_rig_payload.py`) before binding a
   `THREE.Skeleton`; it proves payload integrity only, never pose stress or likeness.
 - A rig that must MOVE runs the animation gates too (`grimoire/readiness/animation_contract.md`;

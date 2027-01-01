@@ -210,9 +210,11 @@ pass, or `orchestrate_passes.py check` keeps it locked. `--pass-id blockout` fai
 `--map-stripped-scene scene.json` is separate: it rewrites that scene JSON in place with its maps removed.
 
 ## stage4_review/make_comparison_sheet.py
-`stage4_review/make_comparison_sheet.py --reference IMG --render SHOT --out cmp.png [--panel-width N] [--panel-height N] [--gutter N] [--feature ID=X,Y,WIDTH,HEIGHT ...] [--json]`
+`stage4_review/make_comparison_sheet.py --reference IMG --render SHOT --out cmp.png [--top-render TOP] [--panel-width N] [--panel-height N] [--gutter N] [--feature ID=X,Y,WIDTH,HEIGHT ...] [--json]`
 Aligns + packages one side-by-side sheet. It does **not** compute an acceptance score — inspect
 `cmp.png` with agent vision and write the score back via `stage4_review/append_review.py`.
+`--top-render` adds a top-down capture as a third panel, uncropped. Use it for long bodies such as
+vehicles, whose plan view the reference angle hides.
 `--feature` also writes `cmp.<ID>.png`, that box of the reference beside the same place of the render,
 enlarged. Give the box in reference pixels, or as fractions like `viewEvidence.imageRegion`. Do not cut
 crops by hand: the sheet fills its panels and cuts off what does not fit, so other maths shows two
@@ -390,6 +392,17 @@ Gates a swept component's SHAPE — bend radius, angular span and taper — on e
 other gate can hold it: a silhouette IoU passes a straight cone that happens to occupy roughly the
 right cells, and `self_intersection.py` asks whether a mesh crosses itself rather than what shape it
 is. `--component` takes a mesh id or name.
+
+### stage4_review/section_width_gate.py
+`stage4_review/section_width_gate.py --spec spec.json --geometry meshes.json [--tolerance 0.05] [--yaw DEG] [--json]`
+Compares the widths a component declares in `sectionWidths` with the meshes that were built, by
+cutting them at each station. It fails when a width differs by more than the tolerance (a fraction of
+the widest declared width), when the build follows less than half of any declared change larger than
+that, and when a declared body is not in the export. Exit codes are `0`/`1`/`2` as above. A spec that
+declares nothing exits `0` with `NOTHING DECLARED`. Wheels and mirrors in the body's own mesh widen the
+cut, and an instanced body (`hull#0`) must be listed in `meshes`. `--yaw` undoes a turn about +Y in the exported scene.
+It proves that the model has the declared widths, not that the subject does. The tolerance is a
+starting value, not calibrated. Fields: `grimoire/build/geometry_patterns.md`.
 
 ## Reference comparison and baselines
 

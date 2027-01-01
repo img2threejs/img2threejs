@@ -39,6 +39,9 @@ this protocol IS the raw material for `new_pre_spec_assessment.py` and `build_de
 - **Vocabulary:** primitives (*cuboid, cylinder, sphere, cone, extruded profile, lofted curve*);
   symmetry (*bilateral, radial, asymmetric*); shape language (*geometric* vs *organic*);
   aspect/proportion relative to a named reference dimension.
+- **Long bodies (vehicle, boat, shoe):** say how the width seen from above changes from end to end,
+  and whether any view shows it; see
+  [`sectionWidths`](../build/geometry_patterns.md#long-bodies-whose-width-changes-along-their-length).
 - **Avoid:** emotive shape words; "large/small" with no reference; forcing an organic form into
   one primitive when it is a blend.
 
