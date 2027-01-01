@@ -73,6 +73,12 @@ class CorrectionLoopTest(unittest.TestCase):
         self.assertTrue(d["stop"])
         self.assertEqual(d["action"], "request-input")
 
+    def test_a_pair_too_small_to_pass_is_named_in_the_reason(self):
+        entry = {"fidelity": 0.95, "defectTags": [], "reverted": False, "divineEye": {
+            "fidelity": 0.95, "verdict": "low-confidence", "action": "probe", "hardGateFailures": [],
+            "resolutionWarning": "render 80x80: under 96 px"}}
+        self.assertIn("render 80x80", decide([entry])["reason"])
+
     def test_nested_divine_eye_provenance_drives_pending_routing(self):
         history = [{"fidelity": 0.95, "defectTags": [], "reverted": False, "divineEye": {"fidelity": 0.95, "action": "probe", "verdict": "low-confidence"}}]
 
