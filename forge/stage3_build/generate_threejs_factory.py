@@ -1964,9 +1964,9 @@ def rig_is_bone_track(spec: dict[str, Any]) -> bool:
 def emit_rig_hierarchy(spec: dict[str, Any]) -> list[str]:
     """Emit the bone hierarchy from `spec["rig"]` — PLAN_1.5 WS-C.
 
-    Emits the bones, one shared `THREE.Skeleton`, exactly one vertex-weight helper, and binds every
-    skinned component as a `THREE.SkinnedMesh`. `root.userData.rig.bound` is COMPUTED — it is true
-    only when every skinned mesh actually bound — rather than asserted, so a partial bind reports
+    Emits the bones, one shared `THREE.Skeleton`, exactly one distance-based vertex-weight helper (plus
+    a short rule for bones that set `skin`), and binds every skinned component as a
+    `THREE.SkinnedMesh`. `root.userData.rig.bound` is COMPUTED — it is true only when every skinned mesh actually bound — rather than asserted, so a partial bind reports
     itself instead of reading as success.
 
     On the pivot track this emits nothing at all, so an object spec's output is byte-identical to
@@ -2099,9 +2099,8 @@ def _posed_bone_rotations(
 ) -> list[tuple[str, str, list[float]]]:
     """Every bone whose component carries an authored pose, as `(bone id, component id, euler)`.
 
-    One source for the three places that need it: resting the pivots for the bake, restoring them
-    afterwards, and rotating the bones. Deriving it three times is how the pose ends up applied
-    twice in one of them.
+    One source for the two places that need it: resting the pivots for the bake, and rotating the
+    bones. Deriving it twice is how the pose ends up applied twice, or not at all.
     """
     by_component = {c.get("id"): c for c in spec.get("componentTree", []) if isinstance(c, dict)}
     posed: list[tuple[str, str, list[float]]] = []
@@ -2120,7 +2119,8 @@ def _rig_weight_function_lines(spec: dict[str, Any], ordered: list[dict[str, Any
     Ported from `forge/stage5_rig/emit_rig.py`, which measured `max |Σw − 1| = 2.98e-8` on real
     executed geometry. Ported rather than rewritten on purpose: a second implementation of a
     weight function is exactly what WS-C's "a grep must find no second weight function"
-    acceptance criterion exists to prevent.
+    acceptance criterion exists to prevent. `ruledWeights` is not one: it does not weigh distances, it
+    carries out what a bone's own `skin` says, and is emitted only when some bone says it.
 
     Two things are deliberate:
 
@@ -2155,8 +2155,8 @@ def _rig_weight_function_lines(spec: dict[str, Any], ordered: list[dict[str, Any
     # The bake below reads `mesh.matrixWorld`, and by this point the pivots already carry the
     # authored pose -- so baking as-is would freeze the POSE into the geometry while the bones sit
     # at rest, and the two would disagree by exactly the pose. The pivots are therefore returned to
-    # rest for the duration of the bake and restored afterwards, so that what lands in the vertex
-    # data is the rest pose the skeleton's inverse bind matrices were computed from.
+    # rest before the bake, so that what lands in the vertex data is the rest pose the skeleton's
+    # inverse bind matrices were computed from. From then on the pose lives on the bones alone.
     posed = _posed_bone_rotations(spec, ordered)
     if posed:
         rest_pose_comment = (
@@ -2167,28 +2167,40 @@ def _rig_weight_function_lines(spec: dict[str, Any], ordered: list[dict[str, Any
             f"  nodes[{json.dumps(component_id)}]?.rotation.set(0, 0, 0);"
             for _bone_id, component_id, _values in posed
         ]
-        restore_pose_lines = [
-            "",
-            "  // Pose restored on the pivots. The skinned meshes no longer hang off them -- they",
-            "  // were reparented to `root` -- so this drives only the non-skinned descendants",
-            "  // (ear shells, eye cavities), which have no bone of their own and would otherwise",
-            "  // stay at rest while the head they sit on turns. The bones get the same rotations",
-            "  // applied separately, so nothing is posed twice.",
-            *[
-                f"  nodes[{json.dumps(component_id)}]?.rotation.set("
-                f"{vector(values, [0.0, 0.0, 0.0])});"
-                for _bone_id, component_id, values in posed
-            ],
-            "  root.updateMatrixWorld(true);",
-        ]
     else:
         rest_pose_comment = "  // No component carries an authored pose, so there is nothing to rest."
         rest_pose_lines = []
-        restore_pose_lines = []
+
+    # A bone may be named differently from the component it moves.
+    renamed = {bone["id"]: bone["component"] for bone in ordered if bone.get("component") not in (None, "", bone["id"])}
+    pivot_of = f"({json.dumps(renamed)} as Record<string, string>)[boneId] ?? boneId" if renamed else "boneId"
+    skin_rules = {bone["id"]: [bone["skin"], str(bone.get("parent") or bone["id"])]
+                  for bone in ordered if bone.get("skin") in ("whole", "from-parent")}
+    skin_rule_lines = [
+        "  // Parts that say how they follow the bones (rig.bones[].skin): \"whole\" moves as one piece",
+        "  // with its bone; \"from-parent\" goes from the parent bone at the joint to its own bone.",
+        f"  const SKIN_RULE: Record<string, string[]> = {json.dumps(skin_rules)};",
+        "  const alongBone = (p: THREE.Vector3, id: string): number => {",
+        "    const s = BONE_JOINT[id], e = BONE_TIP[id];",
+        "    const ab = [e[0] - s[0], e[1] - s[1], e[2] - s[2]];",
+        "    return ((p.x - s[0]) * ab[0] + (p.y - s[1]) * ab[1] + (p.z - s[2]) * ab[2])",
+        "      / (Math.hypot(ab[0], ab[1], ab[2]) || 1);",
+        "  };",
+        "  const ruledWeights = (p: THREE.Vector3, id: string, reach: number) => {",
+        "    const [kind, parent] = SKIN_RULE[id];",
+        "    // All its own from three quarters of the way, so that what sits on its end moves with it.",
+        "    const t = kind === 'whole' ? 1 : THREE.MathUtils.clamp(alongBone(p, id) / (0.75 * reach), 0, 1);",
+        "    const own = t * t * (3 - 2 * t);",
+        "    return {",
+        "      indices: [boneIndexOf.get(id) ?? 0, boneIndexOf.get(parent) ?? 0, 0, 0],",
+        "      weights: [own, 1 - own, 0, 0],",
+        "    };",
+        "  };",
+    ] if skin_rules else []
 
     return [
         "",
-        "  // ---- PLAN_1.5 §4 weight function: ONE function over the complete bone set. No",
+        "  // ---- PLAN_1.5 §4 weight function: one function over the complete bone set. No",
         "  // mesh-id or vertex-index branching -- only positions, segment endpoints and the",
         "  // envelope radius derived per §4.3. Ported from forge/stage5_rig/emit_rig.py, which",
         "  // measured max |sum(w) - 1| = 2.98e-8 on executed geometry.",
@@ -2239,6 +2251,7 @@ def _rig_weight_function_lines(spec: dict[str, Any], ordered: list[dict[str, Any
         "    weights[0] = 1;",
         "    return { indices, weights, fallback: true };",
         "  };",
+        *skin_rule_lines,
         "",
         "  // ---- Bake to model space, weight, and bind.",
         "  //",
@@ -2293,9 +2306,18 @@ def _rig_weight_function_lines(spec: dict[str, Any], ordered: list[dict[str, Any
         "    const skinIndices = new Uint16Array(count * 4);",
         "    const skinWeights = new Float32Array(count * 4);",
         "    const vertex = new THREE.Vector3();",
+        *([
+            "    let reach = 1e-6;                       // how far the part goes along its bone",
+            "    for (let v = 0; SKIN_RULE[boneId] && v < count; v++) {",
+            "      reach = Math.max(reach, alongBone(vertex.fromBufferAttribute(position, v), boneId));",
+            "    }",
+        ] if skin_rules else []),
         "    for (let v = 0; v < count; v++) {",
         "      vertex.fromBufferAttribute(position, v);",
-        "      const { indices, weights } = computeVertexWeights(vertex);",
+        *([
+            "      const { indices, weights } = SKIN_RULE[boneId]",
+            "        ? ruledWeights(vertex, boneId, reach) : computeVertexWeights(vertex);",
+        ] if skin_rules else ["      const { indices, weights } = computeVertexWeights(vertex);"]),
         "      for (let slot = 0; slot < 4; slot++) {",
         "        skinIndices[v * 4 + slot] = indices[slot];",
         "        skinWeights[v * 4 + slot] = weights[slot];",
@@ -2321,7 +2343,15 @@ def _rig_weight_function_lines(spec: dict[str, Any], ordered: list[dict[str, Any
         "    skinned.frustumCulled = false;",
         "    boundCount += 1;",
         "  }",
-        *restore_pose_lines,
+        "",
+        "  // Hang every pivot on its own bone. What has no bone of its own (a nose, an ear, a socket, a",
+        "  // collider, a repeated part) is a child of a pivot, and the pivots stood still when a bone",
+        "  // turned: an animated head left its face behind. attach() keeps the place it has at rest;",
+        "  // the authored pose then reaches it through the bone.",
+        "  for (const boneId of boneOrder) {",
+        f"    const pivot = nodes[{pivot_of}];",
+        "    if (pivot && pivot !== root) bones[boneId].attach(pivot);  // a bone may be called root too",
+        "  }",
     ]
 
 
@@ -3985,7 +4015,8 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
                 "  }",
             ])
 
-    lines.extend(emit_rig_hierarchy(spec))
+    rig_lines = emit_rig_hierarchy(spec)
+    lines.extend(rig_lines)
 
     look_dev_targets = spec.get("lookDevTargets", {})
     lighting_from_photo = spec.get("lightingFromPhoto", [])
@@ -3997,7 +4028,8 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
             f"  root.userData.lookDevTargets = {json_literal(look_dev_targets)};",
             "  root.userData.actionReadiness = {",
             "    note: 'Use root.userData.sculptRuntime.nodes for transforms, sockets for attachments, colliders for physics proxies, and destructionGroups for breakable sets."
-            f"{' Fold a hinged part with hinges[id].rotation.y, in radians.' if has_hinges else ''}',",
+            f"{' Fold a hinged part with hinges[id].rotation.y, in radians.' if has_hinges else ''}"
+            f"{' Turn a part that has a bone with userData.rig.bones[id] instead of its node.' if rig_lines else ''}',",
             "  };",
             "  return root;",
             "}",

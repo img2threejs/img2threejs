@@ -979,6 +979,18 @@ def make_character_feature_targets(include_accessories: bool = False) -> list:
 # eye cavities, lenses, decals -- rides its parent bone and is deliberately NOT a
 # bone: a brow does not articulate.
 _RIG_STRUCTURAL_LEAVES = {"pelvis", "head", "hand-l", "hand-r", "foot-l", "foot-r"}
+# How a part follows the bones when distance alone gets it wrong (see procedural_rigging_contract.md).
+# A skull and a palm have no joint inside. By distance the jaw also belonged to the chest, so
+# turning the neck stretched the head and left the mouth in the air. The neck and the fingers sit so
+# close to a thick part that it held them back from the bone that turns them.
+_RIG_WHOLE = {"head", "hand-l", "hand-r"}
+
+
+def _rig_skin_of(component_id: str) -> str | None:
+    if component_id in _RIG_WHOLE:
+        return "whole"
+    return "from-parent" if component_id == "neck" or _rig_chain_of(component_id) == "digit" else None
+
 
 _RIG_CHAINS = (
     # Digits are checked BEFORE the arm prefixes. They do not collide today, but a future
@@ -1154,6 +1166,7 @@ def derive_character_rig(component_tree: list) -> dict:
             "component": cid,
             "role": "skinned",
             "chain": _rig_chain_of(cid),
+            **({"skin": _rig_skin_of(cid)} if _rig_skin_of(cid) else {}),
         })
     bones.sort(key=lambda b: (b["parent"] is not None, b["id"]))
     return {"version": "1.0", "bindPose": "A", "forward": "+Z", "bones": bones}
