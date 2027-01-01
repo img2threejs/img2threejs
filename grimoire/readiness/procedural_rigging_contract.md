@@ -22,6 +22,14 @@ pose application, dynamic bounds, and final pixels.
 - Bind in rest pose before applying animation; do not treat a posed mesh as the bind pose.
 - Update `skeleton.update()`/world matrices before measuring bounds or capturing a pose.
 - Keep `skinIndex` and `skinWeight` attributes aligned with the geometry vertex count.
+- Skin weights come from the distance to each bone. A bone can override that for its own mesh with
+  `rig.bones[].skin`: `"whole"` moves the mesh as one piece with the bone (skull, palm);
+  `"from-parent"` goes from the parent bone at the joint to its own bone at three quarters of the length
+  (neck, fingers). The character template sets both. Without `skin`, a part near a thick bone is held
+  back by it.
+- Every pivot in `sculptRuntime.nodes` hangs on its own bone, so face parts, sockets, colliders and
+  repeated parts follow when `rig.bones[id]` turns. Animate the bone alone: turning its pivot as well
+  turns the face twice.
 - Recompute or conservatively expand bounds after bone motion; a static load-time box may
   cull an animated limb or hair mass.
 - Use semantic aliases only through an explicit map (`mixamo:LeftArm` → local joint id);

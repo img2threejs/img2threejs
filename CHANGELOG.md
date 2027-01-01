@@ -117,6 +117,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   They were used as radians, so a shoulder recorded as 15 degrees turned 139 degrees. Existing specs
   keep their rotations. An assessment that held radians needs converting before a new spec is authored
   from it, and the tool says so when the angles look like radians.
+- Turn the head of the built-in character in one piece (#74, #116, #126, #163). Skin weights came from
+  distance alone, so the lower half of the head followed the chest: a `neck` angle in the assessment
+  stretched the head by up to a quarter of its size and left the mouth in the air. A bent wrist did the
+  same to the palm and fingers. New character specs carry `rig.bones[].skin`; a spec without it, and the
+  rest pose, stay as they were.
+- Take the face along when a bone of a character turns at runtime. Parts without a bone of their own
+  (eyes, nose, ears, sockets, colliders, repeated parts) hung on pivots that stood still, so turning
+  `userData.rig.bones.head` left the face behind. The pivots now hang on their bones. Nothing moves at
+  rest or in the authored pose of a template character. Turn the bone alone: `nodes[id]` of a part with
+  a bone is now placed relative to that bone. Generate the factory again to get it.
 - Define `torso` in the character contract as shoulder line to hip line, which is what the template
   builds. Say on starting from the template that it is a neutral two-legged adult and not a reading of
   the image, and in the README that one photo is not one pass.

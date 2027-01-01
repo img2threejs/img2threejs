@@ -20,7 +20,9 @@ from pathlib import Path
 _FORGE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_FORGE))
 sys.path.insert(0, str(_FORGE / "stage2_spec"))
+sys.path.insert(0, str(_FORGE / "stage3_build"))
 
+from generate_threejs_factory import _rig_weight_function_lines  # noqa: E402
 from new_sculpt_spec import (  # noqa: E402
     apply_character_pose,
     derive_character_rig,
@@ -61,7 +63,8 @@ def _length(bone: BoneSpec) -> float:
 class CharacterRigDerivation(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.rig = derive_character_rig(make_character_component_tree())
+        cls.tree = make_character_component_tree()
+        cls.rig = derive_character_rig(cls.tree)
         cls.spec = _as_rig_spec(cls.rig)
         cls.by_id = {b.id: b for b in cls.spec.bones}
 
@@ -130,6 +133,25 @@ class CharacterRigDerivation(unittest.TestCase):
         for detail in ("brow-l", "nose", "mouth", "hair", "eye-l", "eye-cavity-l",
                        "ear-l", "ear-r"):
             self.assertNotIn(detail, self.by_id)
+
+    def test_solid_parts_say_that_no_other_bone_bends_them(self) -> None:
+        """By distance the jaw also belonged to the chest: a turned neck stretched the head and left the
+        mouth in the air. tests/character-rig-pose.test.mjs measures the result on the emitted factory."""
+        skin = {bone["id"]: bone.get("skin") for bone in self.rig["bones"]}
+        for bone_id in ("head", "hand-l", "hand-r"):
+            self.assertEqual(skin[bone_id], "whole")
+        for bone_id in ("neck", "thumb-l-1", "index-r-3", "little-l-2"):
+            self.assertEqual(skin[bone_id], "from-parent")
+        for bone_id in ("pelvis", "abdomen", "chest", "clavicle-l", "upper-arm-l", "forearm-r", "thigh-l", "shin-r"):
+            self.assertIsNone(skin[bone_id])
+
+    def test_the_factory_emits_the_rule_only_for_a_rig_that_has_one(self) -> None:
+        spec = {"componentTree": self.tree, "rig": self.rig}
+        ruled = "\n".join(_rig_weight_function_lines(spec, self.rig["bones"]))
+        self.assertIn('"head": ["whole", "neck"]', ruled)
+        self.assertIn('"thumb-l-1": ["from-parent", "hand-l"]', ruled)
+        old = [{key: value for key, value in bone.items() if key != "skin"} for bone in self.rig["bones"]]
+        self.assertNotIn("SKIN_RULE", "\n".join(_rig_weight_function_lines(spec, old)))
 
     def test_left_and_right_limbs_are_mirrored_in_x(self) -> None:
         for left, right in (("upper-arm-l", "upper-arm-r"), ("thigh-l", "thigh-r")):

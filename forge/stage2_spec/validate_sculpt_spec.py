@@ -2913,10 +2913,10 @@ def _mirror_partner(bone_id: str) -> str | None:
 def validate_rig_admission(
     spec: dict[str, Any], errors: list[str], warnings: list[str]
 ) -> None:
-    """The five Half-A checks. Runs only when a `rig` is present, so the pivot track is a no-op.
+    """The Half-A checks. Runs only when a `rig` is present, so the pivot track is a no-op.
 
     SYMMETRY_PARITY **snaps** rather than rejects, per §5.2's "On fail" column — an asymmetric
-    pair is a fixable authoring slip, not a broken skeleton. The other four reject.
+    pair is a fixable authoring slip, not a broken skeleton. The others reject.
     """
     rig = spec.get("rig")
     if not isinstance(rig, dict):
@@ -2953,6 +2953,12 @@ def validate_rig_admission(
             errors.append(
                 f"NAME_UNIQUENESS: bone {bone['id']!r} has unresolved parent {parent!r}"
             )
+        if bone.get("skin") not in (None, "whole", "from-parent"):
+            errors.append(f"SKIN_RULE: bone {bone['id']!r} has skin {bone['skin']!r}; it must be 'whole' or 'from-parent', "
+                          "or be left out to weight the mesh by distance")
+        elif bone.get("skin") == "from-parent" and length(bone) == 0:
+            errors.append(f"SKIN_RULE: bone {bone['id']!r} has skin 'from-parent' but no length; give it a tipPos away "
+                          "from its jointPos, or use 'whole'")
 
     # ---- POOL_FLOOR ----
     if len(bones) < POOL_FLOOR_MIN_BONES:
