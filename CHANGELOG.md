@@ -209,6 +209,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   runs included. A material with no declared family, or with a declared word the command does not
   know, is still patched, with a warning. Region analysis reports no finish class for the refused
   families.
+- The emitted animation runtime (`forge/stage5_rig/emit_animation_runtime.py`) type-checks with current
+  three.js again. `@types/three` 0.175 and later no longer declare `KeyframeTrack.createInterpolant()`,
+  so the module failed with TS2339 although the method still exists at run time. The JavaScript it
+  compiles to is unchanged. CI now type-checks the module against the pinned `three` release.
 
 ### Earlier changes
 

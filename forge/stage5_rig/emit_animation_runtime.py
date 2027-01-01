@@ -344,6 +344,10 @@ function trackNodeAndProperty(trackName: string): { nodeName: string; property: 
   return { nodeName, property };
 }
 
+// three.js gives every track a createInterpolant() at run time, but its type
+// declarations no longer list it (gone since @types/three 0.175).
+type InterpolatingTrack = THREE.KeyframeTrack & { createInterpolant(): THREE.Interpolant };
+
 function readTransformComponent(node: THREE.Object3D, property: 'position' | 'quaternion' | 'scale'): number[] {
   if (property === 'quaternion') {
     return node.quaternion.toArray();
@@ -385,7 +389,7 @@ export function runGateR1(
         if (!node) {
           continue;
         }
-        const interpolant = track.createInterpolant();
+        const interpolant = (track as InterpolatingTrack).createInterpolant();
         const expected = interpolant.evaluate(t);
         const actual = readTransformComponent(node, property);
         const delta = maxComponentDelta(actual, expected);
