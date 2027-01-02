@@ -45,26 +45,50 @@ def _dct_2d(block: list[list[float]]) -> list[list[float]]:
     return out
 
 
+def axis_cells(length: int, size: int) -> list[list[tuple[int, int]]]:
+    """For each source index along one axis: the (cell, weight) pairs of the size-cell grid it feeds.
+
+    length >= size: one whole pixel goes to one cell. Hashes of such images are persisted, so this
+    assignment must not change. length < size: weights are the exact pixel/cell overlap, in units of
+    1/(length*size) of the axis, so every cell is covered and none is left at a made-up zero.
+    """
+    if length >= size:
+        return [[(i * size // length, 1)] for i in range(length)]
+    return [
+        [
+            (cell, min((i + 1) * size, (cell + 1) * length) - max(i * size, cell * length))
+            for cell in range(i * size // length, ((i + 1) * size - 1) // length + 1)
+        ]
+        for i in range(length)
+    ]
+
+
 def to_grayscale_downsampled(
     width: int,
     height: int,
     pixels: list[tuple[int, int, int, int]],
     size: int = 32,
 ) -> list[list[float]]:
-    """Box-average downsample of the luminance channel to size×size (Rec.709 luma)."""
+    """Area-average the luminance channel onto a size×size grid (Rec.709 luma), each axis on its own.
+
+    A cell stays 0.0 only when a truncated payload supplies none of its pixels.
+    """
     if width <= 0 or height <= 0 or not pixels:
         return [[0.0] * size for _ in range(size)]
     out = [[0.0] * size for _ in range(size)]
     counts = [[0] * size for _ in range(size)]
+    columns = axis_cells(width, size)
+    rows = axis_cells(height, size)
     for idx, (r, g, b, _a) in enumerate(pixels):
         x = idx % width
         y = idx // width
         if y >= height:
             break
-        sx = min(size - 1, x * size // width)
-        sy = min(size - 1, y * size // height)
-        out[sy][sx] += 0.2126 * r + 0.7152 * g + 0.0722 * b
-        counts[sy][sx] += 1
+        value = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        for sy, wy in rows[y]:
+            for sx, wx in columns[x]:
+                out[sy][sx] += value * (wx * wy)
+                counts[sy][sx] += wx * wy
     for sy in range(size):
         for sx in range(size):
             c = counts[sy][sx]

@@ -22,6 +22,7 @@ sys.path.append(os.path.join(os.path.dirname(_HERE), "_shared"))
 from workflow_state import (  # noqa: E402
     WorkflowStateError, load_state, save_state, status_payload, textured_apply_decision,
 )
+from console import use_utf8_output  # noqa: E402
 
 DEFAULT_ACCEPT_MEAN = 2.4
 TIE_MARGIN = 0.15  # Jev run-to-run noise measured on the vesper run
@@ -138,4 +139,5 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     C.run_cli(main)

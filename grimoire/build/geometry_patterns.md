@@ -39,6 +39,37 @@ close-up details, changing sections and mixed hard/soft forms.
   [SDF subtraction](implicit_sdf_modeling.md) where the geometry fits, or a real wall and seat.
   Keep the attachment and evidence mapping when refining the surface.
 
+### Long bodies whose width changes along their length
+
+A side or three-quarter photo says almost nothing about the width of a car, boat, shoe or fish seen
+from above, so a body with one constant width passes the silhouette gates and still reads as a toy.
+Decide the plan view before building and declare it on the body component:
+
+```json
+"sectionWidths": {
+  "along": "x", "across": "z", "confidence": 0.5, "evidenceRefs": ["front-three-quarter"],
+  "stations": [
+    {"at": 0.05, "width": 0.30}, {"at": 0.18, "width": 0.375}, {"at": 0.45, "width": 0.352},
+    {"at": 0.74, "width": 0.385}, {"at": 0.95, "width": 0.318}
+  ]
+}
+```
+
+- `along` and `across` are axes of the exported model. `at` runs from 0 to 1 from the low end of
+  `along`. `width` is the full width there divided by the body's length. Give at least three
+  stations, and put one at each place where the width turns: for a car, near the nose, the front
+  fenders, the doors, the rear hips and the tail.
+- The numbers above are an example, not car dimensions. Take widths from a top or front view when
+  there is one. Otherwise they are your inference: say so with a low `confidence`, leave out
+  `evidenceRefs`, and list the plan view under `unknownsToResolveBeforeImplementation`. A body that
+  really keeps one width declares equal widths.
+- When several meshes make up the body, list their names in `meshes`. Leave mirrors and wheels out.
+- Build it with an `extrude` of the plan outline, a `tapered-sweep` along the body (`rx` is the half
+  width when the path runs along X; bring both ends to a point, because strict quality refuses open wide
+  ends), or a loft in TypeScript.
+- Export the meshes and run `forge/stage4_review/section_width_gate.py`. Capture a top-down view too,
+  and pass it to `make_comparison_sheet.py` as `--top-render`.
+
 ### Continuous relief on a turned wall
 
 A fluted bottle can match the outline with every groove missing. If the wall itself is pressed,
@@ -296,12 +327,25 @@ A procedural object is usually failing when:
 
 **Tube-network > single sweep for framed/tubular subjects.** A bike frame, knife-handle grip, fork, handlebar are *networks of straight members*. Model each member as a component with `attachment.localStart`/`localEnd` (+`baseRadius`) — the generator emits an oriented cylinder (quaternion Y→dir). A single closed `curve-sweep` CatmullRom-smooths into a teardrop blob. (BMX frame was a teardrop until rebuilt as a tube-network.)
 
+**A curved member keeps its curve only if it authors one.** An attached `curve-sweep` with
+`geometryDescriptor.curveSweep.spine`, or an attached `tube` with `geometryDescriptor.tubePath.points`,
+is built along that path and placed by its own `transform`: put `transform.position` at the joint and
+write the path from there. `attachment.localStart`/`localEnd` stay the contact contract and no longer
+move or shape it. Set `transform.scale` to `[1,1,1]` when the path is in finished spec units: without a
+scale, `dimensions` multiply the path and its section, as on any authored shape. `subdivide` is not
+available on such a part. Without an authored path, or with one that has no extent (coincident points,
+a section on one line, radius 0), the same primitives are straight members between the two endpoints.
+Strict quality reports an unusable path, a path resized by `dimensions`, and a path placed away from
+`attachment.localStart`.
+
 **Blockout must contain every silhouette-defining macro part.** A bike blockout with the frame but no wheels does not read as a bike, and coarse silhouette-IoU won't catch the omission. Put wheels/blade/major masses in at `level: macro`.
 
 **Keep dimensions separate from pivot transforms.** The factory bakes shape scale into vertices;
-children inherit parent-local position and rotation, not the parent's baked vertex scale. Set
-`transform.scale` to `[1,1,1]` for a descriptor already in finished spec units; it takes precedence
-over `dimensions` for mesh scaling. A non-rendering container uses a transparent material, not a
+children inherit parent-local position and rotation, not the parent's baked vertex scale. Give
+the size of a plain primitive in `dimensions`; the `[1,1,1]` that a new spec writes into
+`transform.scale` does not override it. For a shape drawn in its descriptor (`profile2D`, `latheProfile`,
+`taperedSweep`, a path, an SDF) in finished spec units, `[1,1,1]` keeps the drawn size. Any other
+`transform.scale` takes precedence over `dimensions`. A non-rendering container uses a transparent material, not a
 tiny visibility scale.
 
 **Cloned components inherit `actionProfile.animationRole` — reset it.** Cloning a seeded root carries `animationRole:"root"`, and `root` ∈ ATTACHMENT_ROLES, so every part trips the structural attachment gate. Set a sensible per-part `animationRole` (e.g. `"static-part"`); keep roles like `handle` off non-appendage parts.

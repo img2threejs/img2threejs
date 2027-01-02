@@ -1,0 +1,22 @@
+{
+  "modules": [
+    {"id":"lightning","params":{"duration":{"type":"number","min":0.01,"max":3,"default":0.3},"branches":{"type":"int","min":0,"max":12,"default":3},"color":{"type":"color","default":"#80aaff"}}},
+    {"id":"fire","params":{"duration":{"type":"number","min":0.01,"max":3,"default":0.3}}},
+    {"id":"smoke","params":{"duration":{"type":"number","min":0.01,"max":3,"default":0.4},"billow":{"type":"boolean","default":true}}},
+    {"id":"weapon-trail","params":{"duration":{"type":"number","min":0.01,"max":3,"default":0.25}}},
+    {"id":"shockwave","params":{"duration":{"type":"number","min":0.01,"max":3,"default":0.3}}},
+    {"id":"destruction","params":{"duration":{"type":"number","min":0.01,"max":3,"default":0.55}}},
+    {"id":"energy","params":{"duration":{"type":"number","min":0.01,"max":3,"default":0.3},"shape":{"type":"enum","values":["vein","halo"],"default":"vein"}}},
+    {"id":"particles","params":{"duration":{"type":"number","min":0.01,"max":3,"default":0.3}}},
+    {"id":"atmosphere","params":{"duration":{"type":"number","min":0.01,"max":3,"default":0.3}}},
+    {"id":"spirit","params":{"duration":{"type":"number","min":0.01,"max":3,"default":0.3}}},
+    {"id":"camera-fx","params":{"duration":{"type":"number","min":0.01,"max":3,"default":0.3}}},
+    {"id":"sound","params":{"duration":{"type":"number","min":0.01,"max":3,"default":0.3},"gain":{"type":"number","min":0,"max":1,"default":0.5}}},
+    {"id":"wind","params":{"duration":{"type":"number","min":0.15,"max":5,"default":1.05},"look":{"type":"enum","values":["blade","whirl","gust"],"default":"blade"},"carried":{"type":"enum","values":["petals","leaves"],"default":"petals"}}}
+  ],
+  "quality": {
+    "mobile":{"particles":2000,"lights":2,"debris":30,"postScale":0.25},
+    "desktop":{"particles":15000,"lights":4,"debris":150,"postScale":0.5},
+    "cinematic":{"particles":50000,"lights":8,"debris":500,"postScale":1}
+  }
+}

@@ -117,6 +117,26 @@ class MaterialPipelineTest(unittest.TestCase):
         gate = run_material_gate(spec, analysis=analysis, comparisons=[comparison], view_plan=plan)
         self.assertTrue(gate["passed"], gate)
 
+    def test_a_fabric_region_is_not_given_a_metal_finish(self) -> None:
+        families = ("Fabric", "wool", "coating", "composite", "unknown", None)
+        manifest = self.tmp / "fabric.json"
+        manifest.write_text(json.dumps({"regions": [{
+            "componentId": "jacket", "regionId": f"body-{index}", "sourceImage": str(self.reference),
+            "bbox": {"x": 64, "y": 64, "width": 128, "height": 128}, "family": family,
+        } for index, family in enumerate(families)]}), encoding="utf-8")
+        reports = [region["textureAnalysis"]
+                   for region in analyze_manifest(manifest, self.tmp / "fabric-analysis")["regions"]]
+        for report in reports[:2]:
+            self.assertIsNone(report["finishClass"])
+            self.assertIsNone(report["recipe"])
+            self.assertIn("no finish class describes", report["finishRefusal"])
+            self.assertEqual(len(report["palette"]), 5)
+        # Only a family known to have no class is refused, as on the command line.
+        for family, report in zip(families[2:], reports[2:]):
+            with self.subTest(family=family):
+                self.assertIsNotNone(report["finishClass"])
+                self.assertNotIn("finishRefusal", report)
+
     def test_low_confidence_analysis_cannot_enter_without_override(self) -> None:
         analysis = {
             "status": "probe",

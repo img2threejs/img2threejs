@@ -9,6 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "_shared"))
 
+from console import use_utf8_output  # noqa: E402
 from domains import DomainRegistryError, domain_profile, registered_domains  # noqa: E402
 from routing_release import ROUTING_ONLY, refuse
 from textured_profile import (  # noqa: E402
@@ -142,4 +143,5 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(main(sys.argv[1:]))

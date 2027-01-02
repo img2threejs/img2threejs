@@ -46,3 +46,17 @@ the emitted `makeProceduralTextureSet` / material presets in `generate_threejs_f
 - directional (horizontal) high-freq streaks → `brushed-steel`.
 - specular-highlight fraction (very bright pixels) → metalness proxy.
 Output: `{finishClass, palette:[stops], mottle, gradientAxis, metalnessHint}` → material recipe.
+
+These classes describe metal, coating, plastic, rubber, gemstone and glass. Fabric, leather, wood,
+skin, hair, fur, stone and ceramic have none, and the nearest match is wrong for them: pass
+`--family`, or declare `materialFamily` on the spec material, and the command refuses with exit 2 and
+leaves the spec alone. Take their starting values from `docs/materials/material-reference.json`.
+
+- A textile or leather word (`wool`, `denim`, `suede`) counts as its family, declared or in the
+  material's id or name. A paint named after a cloth, such as "Denim blue", is refused too: rerun it
+  with `--family coating`.
+- A word for a finish family (`steel`, `paint`, `composite`) counts as declared. Any other word
+  (`carbon-fibre`, `unknown`) settles nothing: the recipe is applied with a warning that names it.
+- Every authored scalar a recipe replaces is printed and kept in `finishAnalysis.replaced`. A value set
+  by hand after one run is recorded by the next, and the latest one wins. An authored value equal to
+  the recipe's is listed in `finishAnalysis.kept`.

@@ -34,6 +34,9 @@ import _common as C  # noqa: E402
 from textured_profile import MAX_GENERATIONS, MIN_GENERATIONS  # noqa: E402
 from workflow_state import WorkflowStateError, load_state  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+from console import use_utf8_output  # noqa: E402
+
 MODEL_SUFFIXES = (".glb", ".gltf", ".fbx", ".obj")
 KNOWN_MODELS = ("tripo-v3.1", "tripo-p1", "tripo-p2")
 
@@ -228,4 +231,5 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     C.run_cli(main)

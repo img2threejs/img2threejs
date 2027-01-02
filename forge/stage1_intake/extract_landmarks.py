@@ -23,6 +23,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
 from jpeg import UnsupportedJpeg, decode_jpeg, is_jpeg  # noqa: E402
+from console import use_utf8_output  # noqa: E402
 
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
@@ -346,7 +347,7 @@ def build_overlay(image: Path, overlay_path: Path, heads: int) -> dict:
     }
 
 
-def make_anatomy_skeleton(style_heads: float) -> dict:
+def make_anatomy_skeleton(style_heads: float | None) -> dict:
     joint_names = [
         "neck",
         "leftShoulder",
@@ -405,14 +406,14 @@ def main(argv: list[str]) -> int:
     parser.add_argument(
         "--style-heads",
         type=float,
-        default=6.0,
-        help="Initial head-unit estimate driving the overlay grid "
-        "(realistic ~7.5, stylized ~5-6, chibi/figurine ~2-3); refine after visual inspection",
+        help="Head count you measured: total height divided by head height (realistic ~7.5, stylized ~5-6, "
+        "chibi/figurine ~2-3). It drives the overlay grid and is written as styleHeads. Without it the grid "
+        "has 6 lines and styleHeads stays null",
     )
     parser.add_argument(
         "--heads",
         type=int,
-        help="Override number of head-unit tick lines drawn (default: round(--style-heads))",
+        help="Override number of head-unit tick lines drawn (default: round(--style-heads), or 6)",
     )
     parser.add_argument("--force", action="store_true", help="Overwrite existing outputs")
     args = parser.parse_args(argv)
@@ -426,7 +427,7 @@ def main(argv: list[str]) -> int:
         for existing in (overlay_path, out_path):
             if existing.exists():
                 parser.error(f"{existing} already exists; use --force to overwrite")
-    heads = args.heads or max(1, round(args.style_heads))
+    heads = args.heads or max(1, round(args.style_heads or 6))
 
     try:
         overlay_meta = build_overlay(image, overlay_path, heads)
@@ -453,4 +454,5 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(main(sys.argv[1:]))

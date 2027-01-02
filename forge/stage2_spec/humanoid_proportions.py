@@ -16,7 +16,9 @@ it as canon, so the two cases stay distinguishable downstream: anatomy derived h
 
 Cited to the low-poly humanoid research corpus (NotebookLM notebook
 `ab7334f3-818b-427d-a7eb-96c0581d812f`, 77 sources) or marked DEFINITIONAL where the value
-follows from the head-unit system itself rather than from a source.
+follows from the head-unit system itself rather than from a source. The table gives fractions of the
+height H. In `proportions`, `torso`, `legs`, `shoulderWidth` and `hipWidth` are in head units, because
+the character template reads them so; every other key, such as `waistWidth`, stays a fraction of H.
 
 | Landmark            | 8-head  | 4-head  | Provenance   |
 |---------------------|---------|---------|--------------|
@@ -44,6 +46,9 @@ import json
 import sys
 from pathlib import Path
 from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+from console import use_utf8_output  # noqa: E402
 
 # Fractions of total height H. Only entries with a stated provenance above appear here.
 #
@@ -162,6 +167,9 @@ def derive_anatomy(style_heads: float) -> dict[str, Any]:
             "legs": in_heads(legs_fraction) if legs_fraction else None,
             "headHeightFraction": round(head_height, 4),
             **{key: round(value, 4) for key, value in fractions.items()},
+            # Head units, like torso and legs: the character contract and the template read these two
+            # so. As fractions of H they gave a chest a sixth of a head wide.
+            **{key: in_heads(fractions[key]) for key in ("shoulderWidth", "hipWidth")},
         },
         "faceLandmarks": dict(FACE_LANDMARKS_BY_HEAD_FRACTION),
         "pose": {"name": "bind", "description": "A-pose bind, arms lowered, palms inward"},
@@ -211,4 +219,5 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(main())

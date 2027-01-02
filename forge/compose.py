@@ -39,6 +39,9 @@ from stage6_compose.compose import CompositionError, _read, compose_scene  # noq
 from stage6_compose.request import build_request  # noqa: E402
 from routing_release import FALLBACK_DISABLED, ROUTING_ONLY, add_fallback_flags, fallback_requested, refuse
 
+sys.path.insert(0, str(Path(__file__).resolve().parent / "_shared"))
+from console import use_utf8_output  # noqa: E402
+
 _MAX_INPUT = 64 * 1024 * 1024
 
 
@@ -274,4 +277,5 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(main())

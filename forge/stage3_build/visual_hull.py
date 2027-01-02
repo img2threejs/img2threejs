@@ -29,6 +29,9 @@ import sys
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+from console import use_utf8_output  # noqa: E402
+
 
 MAX_VISUAL_HULL_RESOLUTION = 32
 MAX_VISUAL_HULL_TRIANGLES = 400_000
@@ -333,13 +336,13 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--json", action="store_true", help="print the full result as JSON")
     args = parser.parse_args(argv)
     try:
-        descriptor = json.loads(args.descriptor.read_text())
+        descriptor = json.loads(args.descriptor.read_text(encoding="utf-8"))
         result = carve_visual_hull(descriptor)
     except Exception as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     if args.out:
-        args.out.write_text(json.dumps(result))
+        args.out.write_text(json.dumps(result), encoding="utf-8")
     if args.json:
         print(json.dumps(result, indent=2))
     else:
@@ -354,4 +357,5 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(main(sys.argv[1:]))

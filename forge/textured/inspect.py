@@ -20,6 +20,9 @@ from pathlib import Path  # noqa: E402
 
 import _common as C  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+from console import use_utf8_output  # noqa: E402
+
 SUPPORTED = (".glb", ".gltf", ".fbx", ".obj")
 DEFAULT_SPECK_MAX_VERTS = 100
 DEFAULT_SPECK_MAX_RATIO = 0.002
@@ -195,4 +198,5 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     C.run_cli(main)

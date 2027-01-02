@@ -2,7 +2,7 @@
 name: img2threejs
 description: Reconstruct an editable procedural Three.js model from one image with the single-image procedural entry. Also generate textured GLBs with Blender cleanup and host-model likeness review; Jev is optional.
 license: Apache-2.0
-version: 2.5.0
+version: 2.6.1
 ---
 
 # img2threejs — Editable procedural models and textured GLBs
@@ -25,8 +25,8 @@ Textured requirements (fail closed, never a fake model):
 - user attestation for the named host model before image review (`forge/route.py attest-host-model`);
   host answers are `model:<id>`, never Jev. Explicit Jev needs separate disclosure and paid consent.
 
-Use the host's image reader, browser MCP, project preview or supplied screenshot for visual checks.
-Follow this router in order; read each named `grimoire/` or `docs/` contract at its stage.
+Verify visually with the host's image reader, browser MCP, preview or supplied screenshot.
+Read each routed contract at its stage.
 
 ## Canonical shared checkout
 
@@ -47,19 +47,17 @@ Installed Blender may aid local shaping and inspection, never the factory or a g
 
 ## When To Use
 
-For object images: textured GLB on the default textured route; on `procedural-*`, Three.js
-models, reconstruction/animation/destruction plans, sculpt specs, code or material studies.
-Examples: action-ready props, game objects, botanical/mechanical parts and stylized models.
+Object images: textured GLB on the textured route; on `procedural-*`, Three.js models, sculpt
+specs, action-ready props, reconstruction, animation, destruction and material studies.
 
 ## Route decisions (mandatory for every routed workflow)
 
-Read [`grimoire/intake/routing.md`](grimoire/intake/routing.md) before routing or reporting results.
-This release decides routes and creates pending children with approved harness pins. Integrated
-build strategy, review, repair and completion are unavailable for everyone, including Jev:
-`decision.py`, `terminal.py`, `cs2_evidence.py` and `route.py --complete-child` return `routing-only`
-(exit 3). Use `forge/next.py --state <child-state>` for read-only status; do not request login.
-Executable outage fallback is disabled; reject both fallback flags and do not use the OMP adapter.
-Never report a decided route or pending child as a deliverable; never downgrade 3D to 2D.
+Read [routing](grimoire/intake/routing.md) before routing or reporting. Routing creates pending
+children with approved harness pins; no integrated build, review, repair or completion, including
+Jev. `decision.py`, `terminal.py`, `cs2_evidence.py` and `route.py --complete-child` return
+`routing-only` (exit 3). Read status with `forge/next.py --state <child-state>`; no login.
+Reject both outage fallback flags and the OMP adapter. Neither a route decision nor a pending
+child is a deliverable; never downgrade 3D to 2D.
 
 ## Profile preflight (once per run, before `forge/next.py`)
 
@@ -267,16 +265,16 @@ Flags: `grimoire/scripts.md`. Never let a script *score* visuals — that is the
    `forge/stage2_spec/new_sculpt_spec.py "Name" --image <img> --assessment assessment.json --augmentation spec-augmentation.json --domain <profile> --out object-sculpt-spec.json`.
    For release 2.0.1 only, if the generic command errors on a missing `--augmentation` file, [see this note](grimoire/build/detail_construction.md#if-the-generic-spec-authoring-command-stops).
    Replace starter `featureReviewTargets` with the subject's identity systems (≤5 critical, ≤3 important
-   per pass); for characters add `anatomy-proportion`, `face-landmark-placement`, `pose-silhouette`,
-   `outfit-and-palette`. Use [3D/PBR terms](grimoire/glossary/3d_vocabulary.md), not “nice/smooth/shiny”.
+   per pass); for characters, `--character` (no augmentation) adds them. Use
+   [3D/PBR terms](grimoire/glossary/3d_vocabulary.md), not “nice/smooth/shiny”.
    Classify each component's `topologyClass`/`topologyRationale` per `grimoire/intake/surface_topology.md`
    before picking a `primitive`; don't replace continuous organic forms with boxes.
 4. When material fidelity matters and a source image exists, analyze each material's **finish** then
    extract reference PBR evidence, both per crop (verify the crop is on the intended part):
-   - `forge/stage1_intake/analyze_texture.py <crop> --spec spec.json --material-id <id> --in-place`
-     classifies the finish, extracts the gradient palette and writes doc-grounded
-     MeshPhysicalMaterial scalars. Three.js recipes and PBR rules:
-     `grimoire/build/threejs_texture_reference.md`. Rule of thumb: **solid albedo for flat paint,
+   - `forge/stage1_intake/analyze_texture.py <crop> --spec spec.json --material-id <id> --family <family> --in-place`
+     (refuses fabric, leather, wood, skin: keep authored values) classifies the finish, extracts the
+     gradient palette and writes MeshPhysicalMaterial scalars. Recipes:
+     `grimoire/build/threejs_texture_reference.md`. **Solid albedo for flat paint,
      real reference crop for patterned finishes**.
    - `forge/stage1_intake/extract_pbr_evidence.py <crop> --out-dir <dir> --material-id <id> --target-threshold 0.7`.
      Confidence < 0.7 is a stop/refine-input signal, not a pass. It is inference, not inverse rendering.
@@ -307,10 +305,12 @@ Flags: `grimoire/scripts.md`. Never let a script *score* visuals — that is the
    only `position` (normals recomputed) and is refused on an authored/unwrapped `uvStrategy`.
    Offline LOD tiers:
    `forge/stage3_build/decimate.py <mesh.json> --ratio <r> --json`.
+   The [optional action runtime](docs/action-runtime.md) adds projected-size LOD for static meshes
+   and synchronized ring/SFX cues. It does not replace this offline budget or change Forge defaults.
 7. Render the current pass in a browser/preview, capture a screenshot at a review viewpoint.
+   `blockout`: also [map-stripped](grimoire/feedback/render_capture.md#map-stripped-blockout-render).
 7a. **Off-axis and placement gates — a single review viewpoint is not evidence about the model.**
-   Capture a turntable, not one frame, and run all three; each catches a defect class the older
-   gates pass by construction:
+   Capture a turntable, not one frame, and run all three; each catches defects older gates pass:
    `forge/stage4_review/turntable_gate.py --capture 0=front.png --capture 90=right.png --capture 180=rear.png --capture 270=left.png --json`
    Run `node runtime/scripts/export_mesh_geometry.mjs --url <preview> --out meshes.json` then
    `forge/stage4_review/self_intersection.py meshes.json --json`. For frozen-buffer rig review,
@@ -319,24 +319,25 @@ Flags: `grimoire/scripts.md`. Never let a script *score* visuals — that is the
    `forge/stage4_review/attachment_anchor.py object-sculpt-spec.json --measured measured.json --json`
    All three exit `0` clean / `1` gate failure / `2` error. A failure blocks `continue` even when
    the global fidelity score passes. Read `sampledVertexCount` / `unmeasuredAttachments` /
-   `missingAzimuths` before believing a clean verdict: each names what the gate did not look at.
+   `missingAzimuths` before believing a clean verdict: each names what went unchecked.
 8. **Run deterministic gates before AI vision.** MUST read
-   `grimoire/review/gates_reference.md` and `grimoire/review/self_correction.md` completely. Run
-   `forge/stage4_review/diagnose_render.py` and record the passing Tier 1 result with
-   `--spec object-sculpt-spec.json --pass-id <pass> --in-place`; for non-planar forms also run
-   `forge/stage4_review/diagnose_render_multi_angle.py` with the fixed view and at least two
-   meaningful orbit views. Then run
+   `grimoire/review/gates_reference.md` and `grimoire/review/self_correction.md` completely.
+   Record Tier 1:
+   `forge/stage4_review/diagnose_render.py --reference <img> --render <shot> --spec object-sculpt-spec.json --pass-id <pass> --in-place`
+   (`blockout`: add `--map-stripped-render <stripped-shot>`); for non-planar forms also run
+   `forge/stage4_review/diagnose_render_multi_angle.py` with the fixed view and at least two orbit
+   views. Then run
    `forge/stage3_build/orchestrate_passes.py check object-sculpt-spec.json --pass-id <pass>`.
 9. Package one side-by-side sheet, then inspect it with agent vision:
    `forge/stage4_review/make_comparison_sheet.py --reference <img> --render <shot> --out cmp.png --json`.
 10. Record the review (overall + per-layer + per-feature scores + decision):
     `forge/stage4_review/append_review.py object-sculpt-spec.json --pass-id <pass> --fidelity <0-1> --action <continue|refine-spec|refine-code|request-input|stop> --summary "..." --render-screenshot <shot> --comparison-image cmp.png --ai-vision-score <0-1> --layer-scores-json '{...}' --feature-reviews-json <f.json> --in-place`.
-    For a domain review gate, first produce its versioned report with the command the plugin's
-    review step names, then attach it with
+    `blockout`: add `--map-stripped-render <stripped-shot>`. Passes credit in order;
+    `--force-out-of-order` only for deliberate re-review.
+    For a domain review gate, produce the versioned report the plugin's review step names, attach it with
     `--domain-review-json <report>.json --review-scene-json <the plugin's versioned scene fixture>`
-    (the checklist has the paths). A failed family, painted-region, projection-coverage,
-    critical-detail or orbit gate blocks `continue` even when the global score passes. See the
-    plugin's review-gate documentation.
+    (paths: checklist). A failed family, painted-region, projection-coverage, critical-detail or
+    orbit gate blocks `continue` despite a passing global score (see the plugin's docs).
 11. Sync pipeline state after manual review edits, record checklist evidence, then re-run the local
     state gate before another correction or pass:
     `forge/stage3_build/orchestrate_passes.py sync object-sculpt-spec.json --in-place`
@@ -387,7 +388,8 @@ Before any visual review or `continue` decision, MUST read the full gate-by-gate
 - Gate flat, hard-edged identity regions (blaze/bib/socks, livery stripe) on geometry with
   `vertex_region_gate.py`, not a texture; predicates live in `_shared/vertex_paint.py`. Match a
   photographed patterned finish by projection instead (step 2c).
-- A curve claim ("curled into a hook") needs `swept_arc_gate.py`: silhouette IoU passes a straight cone.
+- Silhouette IoU passes a straight "hook" (run `swept_arc_gate.py`) and a constant-width car body
+  (`sectionWidths`, `section_width_gate.py`).
 - Character builds validate the rig payload (`stage5_rig/validate_rig_payload.py`) before binding a
   `THREE.Skeleton`; it proves payload integrity only, never pose stress or likeness.
 - A rig that must MOVE runs the animation gates too (`grimoire/readiness/animation_contract.md`;
@@ -406,6 +408,13 @@ Before any visual review or `continue` decision, MUST read the full gate-by-gate
   `grimoire/readiness/action_rigging.md`, `grimoire/readiness/joint_attachment.md`,
   `grimoire/feedback/shading_realism.md`, `grimoire/intake/quality_contract.md`,
   `grimoire/intake/validation_rubric.md`.
+
+## Optional weapon VFX director
+
+For explicit cinematic action on a procedural weapon, use the
+[weapon VFX director](docs/vfx-director.md): resolve sockets, validate the catalogue and
+tier budgets, inspect desktop/390 px captures separately, and retain the best passing correction.
+See the [weapon ultimate prompt](docs/standard-prompts/weapon-ultimate.md).
 
 ## Self-Correction
 

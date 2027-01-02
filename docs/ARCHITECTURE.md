@@ -126,7 +126,7 @@ The net effect: you still get a faithful 3D model from an image, but the expensi
 | `stage2_spec/apply_material_analysis.py` | Material analysis to ObjectSculptSpec hand-off. |
 | `stage3_build/orchestrate_passes.py` | Locked pass state: status, check, sync. |
 | `stage3_build/generate_threejs_factory.py` | Emit the Three.js `Group` factory for the current unlocked pass. |
-| `stage4_review/make_comparison_sheet.py` | Package one reference-vs-render sheet for review. |
+| `stage4_review/make_comparison_sheet.py` | Package one reference-vs-render sheet for review, plus aligned feature crops. |
 | `stage4_review/append_review.py` | Record a per-pass review: scores, decision, evidence. |
 | `stage4_review/material_views.py` | Deterministic material camera/crop/microscope plan and capture readback validation. |
 | `stage4_review/material_comparator.py` | Per-region crop metrics and mismatch tags. |
@@ -134,6 +134,7 @@ The net effect: you still get a faithful 3D model from an image, but the expensi
 | `stage4_review/validate_render_profile.py` | Validate the shared GLB/procedural renderer, camera and six-pass profile. |
 | `stage4_review/compare_region_passes.py` | Compare paired browser diagnostic passes and block unsupported per-region claims. |
 | `stage4_review/cs2_review.py` | Evaluate the blocking CS2 knife review contract and versioned scene thresholds. |
+| `_shared/artifact_names.py` | Internal helper that turns an id into one safe file name component. |
 | `_shared/feature_acceptance_policy.py` | Internal helper enforcing per-feature score thresholds. |
 | `stage1_intake/build_detail_inventory.py` | Slice the reference into zones and scaffold a detail inventory. |
 | `stage1_intake/extract_landmarks.py` | Overlay a landmark grid and scaffold an anatomy block for characters. |
@@ -175,7 +176,7 @@ tests.
 | `stage4_review/divine_eye.py` | The deterministic multi-signal render evaluator; hard gates plus soft signals with self-uncertainty. |
 | `stage4_review/vlm_gate.py` | Gated, calibrated last layer. Never consulted on a hard-gate failure. |
 | `stage4_review/fit_params.py` | Bounded, gate-aware analysis-by-synthesis parameter fitting. |
-| `stage4_review/self_intersection.py`, `turntable_gate.py`, `attachment_anchor.py`, `joint_loops.py`, `pairwise_penetration.py`, `geometry_integrity.py` | Off-axis, placement and topology gates that run on geometry rather than pixels. |
+| `stage4_review/self_intersection.py`, `turntable_gate.py`, `attachment_anchor.py`, `joint_loops.py`, `pairwise_penetration.py`, `geometry_integrity.py`, `section_width_gate.py` | Off-axis, placement and topology gates that run on geometry rather than pixels. |
 | `stage3_build/visual_hull.py`, `uv_unwrap.py`, `morph_targets.py`, `decimate.py` | Hull carving, UV unwrap, blendshape targets and quadric decimation. |
 | `_shared/pipeline_routing.py` | Fail-closed weapon/character routing; below `0.82` confidence it resolves to `request-input`. |
 | `_shared/workflow_state.py`, `state.py`, `next.py` | The resumable ordered checklist and the next-action reporter. |

@@ -23,6 +23,9 @@ import _common as C  # noqa: E402
 import _chain as chain  # noqa: E402
 from workflow_state import load_state, WorkflowStateError  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+from console import use_utf8_output  # noqa: E402
+
 
 def accepted_generation(workspace, state_path, explicit):
     try:
@@ -212,4 +215,5 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     C.run_cli(main)

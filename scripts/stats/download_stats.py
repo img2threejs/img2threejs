@@ -131,14 +131,14 @@ def compact(n: int) -> str:
 def write_outputs(out_dir: Path, rows: dict, now: dt.datetime) -> dict:
     save_rows(out_dir / "daily.csv", rows)
     summary = summarize(rows, now.strftime("%Y-%m-%dT%H:%M:%SZ"))
-    (out_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+    (out_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     badges = {
         "badge-npm.json": ("npm downloads", summary["totals"]["npm_downloads"], "cb3837"),
         "badge-clones.json": ("git clones", summary["totals"]["clones"], "24292f"),
     }
     for name, (label, value, color) in badges.items():
         badge = {"schemaVersion": 1, "label": label, "message": compact(value), "color": color}
-        (out_dir / name).write_text(json.dumps(badge) + "\n")
+        (out_dir / name).write_text(json.dumps(badge) + "\n", encoding="utf-8")
     return summary
 
 

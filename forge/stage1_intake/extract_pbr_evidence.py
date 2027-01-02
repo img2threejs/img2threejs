@@ -25,7 +25,9 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+from artifact_names import safe_file_part  # noqa: E402
 from jpeg import UnsupportedJpeg, decode_jpeg, is_jpeg  # noqa: E402
+from console import use_utf8_output  # noqa: E402
 
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
@@ -41,7 +43,7 @@ def slugify(value: str) -> str:
         elif not last_dash:
             parts.append("-")
             last_dash = True
-    return "".join(parts).strip("-") or "material"
+    return safe_file_part("".join(parts).strip("-") or "material")
 
 
 def clamp(value: float, minimum: float, maximum: float) -> float:
@@ -840,4 +842,5 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(main(sys.argv[1:]))

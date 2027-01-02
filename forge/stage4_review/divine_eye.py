@@ -52,8 +52,9 @@ from extract_pbr_evidence import build_foreground_mask, load_image  # noqa: E402
 from objectness import objectness_similarity  # noqa: E402  (stdlib OSIM-lite, same dir)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+from console import use_utf8_output  # noqa: E402
 from color_metrics import ciede2000, srgb_to_lab  # noqa: E402
-from image_hash import normalized_similarity, phash_from_image  # noqa: E402
+from image_hash import axis_cells, normalized_similarity, phash_from_image  # noqa: E402
 
 # Hard-gate thresholds (shared with diagnose_render; calibratable in Phase 5).
 IOU_HARD_MIN = 0.85
@@ -185,18 +186,22 @@ def hue_zone_parity(reference_png: Path, render_png: Path, axis: str = "u",
 
 
 def load_luma(png_path: Path, size: int) -> list[float]:
-    """Box-average downsample of Rec.709 luma to size×size, normalized 0..1."""
+    """Area-average Rec.709 luma onto a size×size grid, normalized 0..1."""
     width, height, pixels, _warn = load_image(png_path)
     acc = [0.0] * (size * size)
     cnt = [0] * (size * size)
+    columns = axis_cells(width, size)
+    rows = axis_cells(height, size)
     for idx, (r, g, b, _a) in enumerate(pixels):
         x = idx % width
         y = idx // width
         if y >= height:
             break
-        cell = min(size - 1, y * size // height) * size + min(size - 1, x * size // width)
-        acc[cell] += (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0
-        cnt[cell] += 1
+        value = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0
+        for sy, wy in rows[y]:
+            for sx, wx in columns[x]:
+                acc[sy * size + sx] += value * (wx * wy)
+                cnt[sy * size + sx] += wx * wy
     return [acc[i] / cnt[i] if cnt[i] else 0.0 for i in range(size * size)]
 
 
@@ -398,6 +403,16 @@ def evaluate(reference_png: Path, render_png: Path) -> dict[str, Any]:
             else:
                 verdict, action = "low-confidence", "probe"
 
+    # An image with fewer pixels than the grids shows too little to accept a render on these numbers
+    # alone: a small fault can be gone before the comparison. Such a pair may fail here, never pass.
+    small = [f"{name} {w}x{h}" for name, w, h in (("reference", rw, rh), ("render", vw, vh)) if min(w, h) < EDGE_SIZE]
+    resolution_warning = None
+    if small:
+        resolution_warning = (f"{' and '.join(small)}: under {EDGE_SIZE} px on a side this comparison cannot pass; "
+                              + ("capture the render larger" if min(vw, vh) < EDGE_SIZE else "look at both images"))
+        if verdict == "pass":
+            verdict, action = "low-confidence", "probe"
+
     return {
         "verdict": verdict,
         "action": action,
@@ -408,6 +423,7 @@ def evaluate(reference_png: Path, render_png: Path) -> dict[str, Any]:
             [f"reference: {w}" for w in ref_mask_warnings]
             + [f"render: {w}" for w in ren_mask_warnings]
         ),
+        "resolutionWarning": resolution_warning,
         "disagreementSpread": round(spread, 4),
         "signals": {
             "silhouetteIoU": round(iou, 4),
@@ -453,9 +469,12 @@ def main(argv: list[str]) -> int:
               f"(target {result['fidelityTarget']})")
         for f in result["hardGateFailures"]:
             print(f"  HARD: {f}")
+        if result["resolutionWarning"]:
+            print(f"  NOTE: {result['resolutionWarning']}")
     # exit 0 only on a clean pass; non-zero otherwise so a pipeline can gate on it.
     return 0 if result["verdict"] == "pass" else 1
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(main(sys.argv[1:]))

@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import argparse
 import json
+from math import floor
+import re
 import shutil
 import struct
 import subprocess
@@ -21,6 +23,7 @@ from pathlib import Path
 FORGE = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(FORGE / "_shared"), str(FORGE)]
 from jpeg import UnsupportedJpeg, decode_jpeg, is_jpeg  # noqa: E402
+from console import use_utf8_output  # noqa: E402
 from stage0_route.images import _jpeg_header, prepare_reference  # noqa: E402
 from stage0_route.storage import RouteError  # noqa: E402
 
@@ -263,6 +266,15 @@ def area_rows(pixels, width, height, scaled_w, scaled_h, offset_x, offset_y):
         )
 
 
+def panel_fit(width: int, height: int, target_w: int, target_h: int) -> tuple[int, int, int, int]:
+    """Return the fitted raster size and its top-left offset inside the panel."""
+    # Keep rounding and centering consistent with forge/textured/sheet.py:fit_box.
+    scale = min(target_w / width, target_h / height)
+    scaled_w = max(1, round(width * scale))
+    scaled_h = max(1, round(height * scale))
+    return scaled_w, scaled_h, (target_w - scaled_w) // 2, (target_h - scaled_h) // 2
+
+
 def resize_contain(
     width: int,
     height: int,
@@ -271,12 +283,7 @@ def resize_contain(
     target_h: int,
 ) -> list[tuple[int, int, int]]:
     """Fit the full silhouette inside the panel without cropping acceptance evidence."""
-    # Keep the contain-fit rounding and centering consistent with forge/textured/sheet.py:fit_box.
-    scale = min(target_w / width, target_h / height)
-    scaled_w = max(1, round(width * scale))
-    scaled_h = max(1, round(height * scale))
-    offset_x = (target_w - scaled_w) // 2
-    offset_y = (target_h - scaled_h) // 2
+    scaled_w, scaled_h, offset_x, offset_y = panel_fit(width, height, target_w, target_h)
     # Flat grey bars keep the image bounds visible when the source itself is transparent.
     bar = (230, 230, 230)
     if (width > scaled_w or height > scaled_h) and all(pixel[3] == 255 for pixel in pixels):
@@ -330,10 +337,82 @@ def blit(
                 canvas[target_y * width + target_x] = image[y * image_w + x]
 
 
-# WHOLE-IMAGE ONLY. This composites the full reference beside the full render, at which scale a
+def parse_feature(text: str) -> tuple[str, tuple[float, float, float, float]]:
+    match = re.fullmatch(r"([A-Za-z0-9][A-Za-z0-9_-]*)=([^,]+),([^,]+),([^,]+),([^,]+)", text.strip())
+    try:
+        if match:
+            x, y, box_w, box_h = map(float, match.groups()[1:])
+            return match[1], (x, y, box_w, box_h)
+    except ValueError:
+        pass
+    raise argparse.ArgumentTypeError(f"{text!r} is not ID=X,Y,WIDTH,HEIGHT (ID: letters, digits, '-' and '_')")
+
+
+def write_feature_crop(
+    out: Path,
+    feature_id: str,
+    box: tuple[float, float, float, float],
+    reference: tuple[int, int, list[tuple[int, int, int, int]]],
+    render: tuple[int, int, list[tuple[int, int, int, int]]],
+    panel_w: int,
+    panel_h: int,
+    gutter: int,
+) -> dict:
+    """Cut one feature out of both images at the same place of the sheet's panel, enlarged to panel size.
+
+    `box` is x, y, width, height in the reference: pixels, or fractions when no value is above 1.
+    """
+    ref_w, ref_h, _ = reference
+    if max(box) <= 1:
+        box = (box[0] * ref_w, box[1] * ref_h, box[2] * ref_w, box[3] * ref_h)
+    x, y, box_w, box_h = box
+    slack = 1e-6 * max(ref_w, ref_h)
+    if not (x >= 0 and y >= 0 and box_w > 0 and box_h > 0 and x + box_w <= ref_w + slack and y + box_h <= ref_h + slack):
+        raise ValueError(f"feature {feature_id!r} does not lie inside the {ref_w}x{ref_h} reference")
+
+    scaled_w, scaled_h, offset_x, offset_y = panel_fit(ref_w, ref_h, panel_w, panel_h)
+    scale_x, scale_y = scaled_w / ref_w, scaled_h / ref_h
+    left, top = offset_x + x * scale_x, offset_y + y * scale_y
+    box_w, box_h = box_w * scale_x, box_h * scale_y
+    zoom = min(panel_w / box_w, panel_h / box_h)
+    crop_w = max(1, round(box_w * zoom))
+    crop_h = max(1, round(box_h * zoom))
+
+    canvas_w, canvas_h = crop_w * 2 + gutter * 3, crop_h + gutter * 2
+    canvas = [(246, 242, 236)] * (canvas_w * canvas_h)
+    boxes = []
+    for column, (width, height, pixels) in enumerate((reference, render)):
+        scaled_w, scaled_h, offset_x, offset_y = panel_fit(width, height, panel_w, panel_h)
+        scale_x, scale_y = scaled_w / width, scaled_h / height
+        source_left, source_top = left - offset_x, top - offset_y
+        columns = [floor((source_left + (i + 0.5) / zoom) / scale_x) for i in range(crop_w)]
+        rows = [floor((source_top + (i + 0.5) / zoom) / scale_y) for i in range(crop_h)]
+        inside = sum(0 <= sx < width for sx in columns) * sum(0 <= sy < height for sy in rows)
+        crop = [
+            composite_over_checker(pixels[sy * width + sx], i, j)
+            if 0 <= sx < width and 0 <= sy < height else (230, 230, 230)
+            for j, sy in enumerate(rows) for i, sx in enumerate(columns)
+        ]
+        blit(canvas, canvas_w, crop, crop_w, gutter + column * (crop_w + gutter), gutter)
+        boxes.append([round(value, 2) for value in (
+            source_left / scale_x, source_top / scale_y, crop_w / zoom / scale_x, crop_h / zoom / scale_y)])
+    if not inside:  # counted last for the render; the reference box was checked above
+        raise ValueError(f"feature {feature_id!r} falls outside the render, whose framing differs from the reference")
+    path = out.with_name(f"{out.stem}.{feature_id}.png")
+    write_png_rgb(path, canvas_w, canvas_h, canvas)
+    return {
+        "id": feature_id,
+        "image": str(path),
+        "referenceBox": boxes[0],
+        "renderBox": boxes[1],
+        "renderCoverage": round(inside / (crop_w * crop_h), 3),
+    }
+
+
+# The sheet is WHOLE-IMAGE. It composites the full reference beside the full render, at which scale a
 # few-pixel tear is invisible to a human reviewer and to a VLM alike -- so a sheet that "looks right"
-# is not evidence about small features. Feature crops belong here eventually; until then treat this
-# as a macro-tier artifact. See grimoire/review/divine_eye_microscope.md.
+# is not evidence about small features. Ask for `features` to see those.
+# See grimoire/review/divine_eye_microscope.md.
 def create_sheet(
     reference: Path,
     render: Path,
@@ -341,12 +420,23 @@ def create_sheet(
     width: int,
     height: int,
     gutter: int,
+    top_render: Path | None = None,
+    features: list[tuple[str, tuple[float, float, float, float]]] | None = None,
 ) -> dict:
+    features = features or []
+    if len({feature_id for feature_id, _ in features}) != len(features):
+        raise ValueError("every --feature needs its own ID")
     ref_w, ref_h, ref_pixels = load_image(reference)
     ren_w, ren_h, ren_pixels = load_image(render)
     panel_w = width
     panel_h = height
     canvas_w = panel_w * 2 + gutter * 3
+    if top_render is not None:
+        top_w, top_h, top_pixels = load_image(top_render)
+        # The panel takes the capture's own shape, so neither end of a long body is cropped away.
+        top_panel_w = max(1, round(panel_h * top_w / top_h))
+        top_x = canvas_w
+        canvas_w += top_panel_w + gutter
     header_h = 28
     canvas_h = panel_h + gutter * 2 + header_h
     canvas = [(246, 242, 236)] * (canvas_w * canvas_h)
@@ -357,8 +447,17 @@ def create_sheet(
     blit(canvas, canvas_w, ref_panel, panel_w, gutter, gutter + header_h)
     blit(canvas, canvas_w, ren_panel, panel_w, gutter * 2 + panel_w, gutter + header_h)
     fill_rect(canvas, canvas_w, panel_w + gutter + gutter // 2, gutter, max(2, gutter // 5), canvas_h - gutter * 2, (170, 146, 92))
+    if top_render is not None:
+        fill_rect(canvas, canvas_w, top_x, gutter, top_panel_w, header_h, (40, 45, 48))
+        top_panel = resize_contain(top_w, top_h, top_pixels, top_panel_w, panel_h)
+        blit(canvas, canvas_w, top_panel, top_panel_w, top_x, gutter + header_h)
     write_png_rgb(out, canvas_w, canvas_h, canvas)
-    return {
+    crops = [
+        write_feature_crop(out, feature_id, box, (ref_w, ref_h, ref_pixels), (ren_w, ren_h, ren_pixels),
+                           panel_w, panel_h, gutter)
+        for feature_id, box in features
+    ]
+    payload = {
         "comparisonImage": str(out.resolve()),
         "referenceImage": str(reference.resolve()),
         "renderScreenshot": str(render.resolve()),
@@ -366,17 +465,29 @@ def create_sheet(
         "panelWidth": panel_w,
         "panelHeight": panel_h,
         "note": "Send this image to AI vision for global, layer, and semantic feature scores; this script does not score.",
+        **({"featureCrops": crops} if crops else {}),
     }
+    if top_render is not None:
+        payload["topRender"] = str(top_render.resolve())
+        payload["layout"] = "left=reference,middle=render,right=top-down render"
+    return payload
 
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reference", type=Path, required=True)
     parser.add_argument("--render", type=Path, required=True)
+    parser.add_argument("--top-render", type=Path,
+                        help="top-down render added as a third panel, for bodies whose width changes along their length")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--panel-width", type=int, default=720)
     parser.add_argument("--panel-height", type=int, default=720)
     parser.add_argument("--gutter", type=int, default=24)
+    parser.add_argument(
+        "--feature", type=parse_feature, action="append", metavar="ID=X,Y,WIDTH,HEIGHT",
+        help="Also write <out>.<ID>.png: this box of the reference, and the same place of the render, enlarged. "
+             "Reference pixels, or fractions of the reference when no value is above 1. Repeatable.",
+    )
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     try:
@@ -387,13 +498,19 @@ def main(argv: list[str]) -> int:
             max(128, args.panel_width),
             max(128, args.panel_height),
             max(6, args.gutter),
+            args.top_render.expanduser().resolve() if args.top_render else None,
+            args.feature,
         )
     except Exception as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     print(json.dumps(payload, indent=2, ensure_ascii=False) if args.json else payload["comparisonImage"])
+    if not args.json:
+        for crop in payload.get("featureCrops", []):
+            print(crop["image"])
     return 0
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(main(sys.argv[1:]))

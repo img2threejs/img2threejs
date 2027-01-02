@@ -19,6 +19,9 @@ from pathlib import Path  # noqa: E402
 
 import _common as C  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+from console import use_utf8_output  # noqa: E402
+
 # Direction the model FACES after import, in Blender space (Z up), and the Z rotation that brings it
 # to -Y. Tripo FBX output faces +X (measured on the vesper run); a glTF import already faces -Y.
 FRONT_ROTATION_Z = {"-Y": 0.0, "+X": -90.0, "-X": 90.0, "+Y": 180.0}
@@ -234,4 +237,5 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     C.run_cli(main)

@@ -28,6 +28,9 @@ import sys
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+from console import use_utf8_output  # noqa: E402
+
 MAX_SAMPLED_VERTICES = 2000
 EPSILON = 1e-9
 # Three fixed, mutually non-parallel directions. Deterministic on purpose: a `random` direction makes
@@ -361,7 +364,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     try:
-        payload = json.loads(args.meshes.read_text())
+        payload = json.loads(args.meshes.read_text(encoding="utf-8"))
         meshes = payload["meshes"] if isinstance(payload, dict) and isinstance(payload.get("meshes"), list) else [payload]
         allowed = [pair.split(",") for pair in args.allow]
         result = analyze_meshes(meshes, allowed, args.max_samples)
@@ -373,4 +376,5 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(main(sys.argv[1:]))

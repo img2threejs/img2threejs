@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Warhammer and Folding Fan — Weapon VFX</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { color-scheme: dark; background: #131c24; color: #eef1ec; font: 15px/1.4 system-ui, sans-serif; }
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+  .ultimate { max-width: 1600px; margin-inline: auto; }
+  .ultimate-stage { position: relative; isolation: isolate; height: clamp(390px, 78svh, 850px); background: #192839; }
+  .ultimate-stage canvas { width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+  .ultimate-stage canvas:active { cursor: grabbing; }
+  .ultimate-stage header { position: absolute; pointer-events: none; inset: 0 auto auto 0; padding: clamp(16px, 3vw, 40px); max-width: 100%; }
+  .ultimate-stage h1 { margin: 2px 0 4px; max-width: 20ch; color: #fff8e9; line-height: 1.03; font-size: clamp(2rem, 4vw, 3.7rem); font-family: Georgia, serif; font-weight: 500; letter-spacing: -.034em; }
+  .ultimate-stage p { margin: 0; color: #e3e7e9; text-shadow: 0 2px 8px #111c29; }
+  .ultimate-stage header > p:first-child { color: #e9c8a2; }
+  .ultimate-stage .ultimate-ready { margin-top: 6px; font-size: .87rem; color: #c3ccd1; }
+  .ultimate-reset { position: absolute; right: 14px; bottom: 14px; }
+  .ultimate-controls { display: flex; flex-direction: column; gap: 8px; padding: 12px 18px 16px; background: #202a30; }
+  .ultimate-presets { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
+  .ultimate button, .ultimate select { min-height: 42px; padding: 6px 12px; border: 1px solid #647174; border-radius: 5px; background: #263438; color: #f1f1e9; font: inherit; cursor: pointer; }
+  .ultimate button:hover:not(:disabled), .ultimate select:hover { background: #374549; }
+  .ultimate button:focus-visible, .ultimate input:focus-visible, .ultimate select:focus-visible { outline: 2px solid #ffe2b6; outline-offset: 2px; }
+  .ultimate button:disabled { opacity: .6; cursor: default; }
+  .ultimate button[aria-pressed=true], .ultimate .ultimate-play:not(:disabled) { background: #dec09b; color: #1f282a; border-color: #dec09b; }
+  .ultimate button[data-preset="gale-dance"][aria-pressed=true] { background: #dec09b; color: #1f282a; border-color: #dec09b; }
+  .ultimate-transport, .ultimate-options, .ultimate-buttons { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+  .ultimate-seek { display: flex; flex: 1 1 230px; align-items: center; gap: 8px; min-width: 0; }
+  .ultimate-seek input { flex: 1 1 80px; min-width: 40px; accent-color: #dec09b; margin: 0; }
+  .ultimate output { min-width: 95px; text-align: end; font-variant-numeric: tabular-nums; }
+  .ultimate-options label { display: inline-flex; align-items: center; gap: 5px; min-height: 44px; }
+  .ultimate-options input { width: 18px; height: 18px; accent-color: #dec09b; }
+  .ultimate-audio-status { margin: 0; }
+  @media (max-width: 700px) { .ultimate-stage { height: clamp(350px, 57svh, 520px); }
+    .ultimate-controls { padding-inline: 10px; }
+    .ultimate-presets { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .ultimate button, .ultimate select { min-height: 44px; padding-inline: 8px; }
+    .ultimate-options { gap: 5px 8px; }
+    .ultimate-transport { align-items: stretch; }
+    .ultimate-seek { flex-basis: 100%; min-height: 35px; }
+  }
+</style>
+<main></main>
+<script type="module">
+  import * as THREE from '../../node_modules/three/build/three.module.js';
+  import { mountWeaponUltimate } from './weapon-ultimate.mjs';
+  const host = document.querySelector('main');
+  try {
+    window.weaponUltimate = mountWeaponUltimate(THREE, host);
+    addEventListener('pagehide', event => { if (!event.persisted) window.weaponUltimate.dispose(); });
+  } catch (error) {
+    host.textContent = 'The weapon view requires WebGL 2. Enable hardware acceleration or try another browser.';
+    console.error(error);
+  }
+</script>
+</html>

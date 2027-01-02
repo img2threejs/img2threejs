@@ -20,6 +20,7 @@ from stage0_route.discovery import Discovery, EDGES, JEV_EDGE, _CHARACTER_GATE_P
 from stage0_route.storage import RouteError
 from route import LiveConsent, _approved_lock
 from decision_control import DecisionError, GROUPS
+from console import use_utf8_output  # noqa: E402
 
 CAPABILITIES = {"character": "rigged character", "cs2": "CS2 skin",
                 "interior": "interior scene", "jev": "Jev decisions", "pixi2d": "2D scene"}
@@ -171,4 +172,5 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(main())

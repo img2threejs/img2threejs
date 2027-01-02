@@ -46,6 +46,7 @@ assets/*
 !assets/sponsors/
 openspec/
 /runtime/*
+!/runtime/vfx/
 !/runtime/scripts/
 /runtime/scripts/*
 !/runtime/scripts/export_mesh_geometry.mjs

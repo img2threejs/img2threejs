@@ -19,6 +19,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from forge._shared.console import use_utf8_output  # noqa: E402
 from forge.stage4_review.render_bridge import (  # noqa: E402
     find_capture,
     manifest_path,
@@ -246,4 +247,5 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(main(sys.argv[1:]))

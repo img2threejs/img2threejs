@@ -1,7 +1,7 @@
 # Standard prompts
 
-Four prompts, one per job. Each is copy-paste, each completes in one pass, and each states its own
-exit condition. Replace every `<PLACEHOLDER>` before pasting.
+Five prompts, one per job. Copy the one that fits and follow its exit conditions.
+Replace every `<PLACEHOLDER>` before pasting.
 
 | Prompt | Use when | Route |
 |---|---|---|
@@ -9,6 +9,7 @@ exit condition. Replace every `<PLACEHOLDER>` before pasting.
 | [`glb-force-measured.md`](glb-force-measured.md) | a GLB is available and every parameter it measures should be forced, not approximated | measure, force, prove with parity gates |
 | [`polish.md`](polish.md) | a build that renders but does not match | bounded correction, one defect at a time |
 | [`vfx.md`](vfx.md) | the rig and its clips play, only the effects are missing | measure the events off a real mixer, then schedule against them |
+| [`weapon-ultimate.md`](weapon-ultimate.md) | a procedural weapon needs a cinematic signature action | brief its sockets, plan five beats, review captures and bound corrections |
 
 Rigging and animation on top of a GLB: [`../GLB_ANIMATED_CHARACTER_PROMPT.md`](../GLB_ANIMATED_CHARACTER_PROMPT.md).
 
@@ -32,7 +33,7 @@ than stylistic:
    different responses. Each prompt below separates *produce the input and continue* from
    *stop and ask*, and lists which is which.
 
-## The rule the four share
+## The rule all five share
 
 > A gate is a question. Answer it with evidence, or say you could not — never by lowering the bar,
 > and never by stopping before you have tried to produce the evidence it asked for.

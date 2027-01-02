@@ -19,6 +19,9 @@ from pathlib import Path  # noqa: E402
 
 import _common as C  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+from console import use_utf8_output  # noqa: E402
+
 # name -> camera yaw in degrees around +Z (0 = in front of a -Y facing model, positive = to its left).
 VIEWS = (("front", 0.0), ("left34", 45.0), ("right34", -45.0), ("left_side", 90.0), ("back", 180.0))
 # closeup name -> (target height as a fraction of model height, yaw, lateral offset in model heights)
@@ -231,4 +234,5 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     C.run_cli(main)

@@ -41,6 +41,9 @@ import sys
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+from console import use_utf8_output  # noqa: E402
+
 DEFAULT_COLOR_TOLERANCE = 0.06
 
 
@@ -447,6 +450,7 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     try:
         raise SystemExit(main(sys.argv[1:]))
     except SystemExit as exit_error:

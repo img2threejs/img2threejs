@@ -42,6 +42,7 @@ from targets import (  # noqa: E402
     resolve_target,
 )
 from workflow_state import WorkflowStateError, load_state, mark_steps, save_state, status_payload  # noqa: E402
+from console import use_utf8_output  # noqa: E402
 
 DEFAULT_TIMEOUT_SECONDS = 300
 MAX_TIMEOUT_SECONDS = 1800
@@ -567,4 +568,5 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(main(sys.argv[1:]))

@@ -101,6 +101,21 @@ class FitParamsTest(unittest.TestCase):
         evaluator_results[1]["signals"]["source"] = "mutated"
         self.assertEqual(result.divine_eye_results[1]["signals"], {"source": "render--0.5.png"})
 
+    def test_images_too_small_to_approve_stop_the_fit_and_say_so(self):
+        """Every candidate would score -1, and the fit would return its start value without a word."""
+        from forge.tests.test_divine_eye import block, write_rgb_png  # noqa: PLC0415
+
+        with tempfile.TemporaryDirectory() as folder:
+            paths = {size: Path(folder, f"{size}.png") for size in (80, 96)}
+            for size, path in paths.items():
+                write_rgb_png(path, size, size, block(size // 4, size // 4, size * 3 // 4, size * 3 // 4))
+            config = FitConfig(max_iterations=1, max_evaluations=3)
+            fitted = fit_against_divine_eye((0.0,), ((-1.0, 1.0),), lambda _p: paths[96], paths[96], config=config)
+            self.assertGreater(fitted.best_raw_fidelity, 0.85)
+            for reference, render in ((80, 96), (96, 80)):
+                with self.assertRaisesRegex(FitInputError, "80x80: under 96 px"):
+                    fit_against_divine_eye((0.0,), ((-1.0, 1.0),), lambda _p: paths[render], paths[reference], config=config)
+
     def test_fit_against_divine_eye_snapshots_reused_evaluator_mapping(self):
         scores = {"render-0.0.png": (0.5, []), "render--0.5.png": (0.2, ["scale"]), "render-0.5.png": (0.9, [])}
         shared_result = {"fidelity": 0.0, "hardGateFailures": [], "signals": {"source": ""}}

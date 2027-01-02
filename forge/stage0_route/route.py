@@ -28,6 +28,7 @@ from .discovery import Discovery, read_only_probes
 from .decomposition import decompose, distinct_count, route_key
 from .images import admit_reference, box
 from .storage import RouteError, atomic_write, binding, digest, encode, read_bytes, safe_path, snapshot
+from console import use_utf8_output  # noqa: E402
 
 _POLICY = "route-quality-policy-v1"
 _QUESTIONS = "route-questions-v3"
@@ -292,7 +293,7 @@ class Router:
                                         "triggerDecisionIds": []}],
                     "inventorySha256": None, "objects": [], "jevSession": "healthy",
                     "probes": list(self.discovery.probes), "policyVersion": _POLICY,
-                    "versions": {"harness": self.discovery.version, "baseSkill": "2.5.0",
+                    "versions": {"harness": self.discovery.version, "baseSkill": "2.6.1",
                                  "cards": {c["id"]: c["binding"]["sha256"] for c in candidates}},
                     "consentSha256": None, "enumeration": "enumeration-degraded" if self.discovery.degraded else "answered",
                     "skipComposition": expected_output == "2d", "executionAuthorized": False}
@@ -495,4 +496,5 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(main())

@@ -19,6 +19,7 @@ from divine_eye import (  # noqa: E402
     evaluate,
     flat_fraction,
     global_ssim,
+    load_luma,
     tonal_parity,
 )
 from diagnose_render import mask_is_inverted, silhouette_iou  # noqa: E402
@@ -162,6 +163,72 @@ class DegenerateEvidenceTest(unittest.TestCase):
     def test_mask_inversion_warning_is_explicit(self):
         self.assertTrue(mask_is_inverted(["foreground mask is tiny; material extraction is unreliable"]))
         self.assertFalse(mask_is_inverted(["image is not clearly isolated from background"]))
+
+
+class SmallImageLumaTest(unittest.TestCase):
+    """#171: a side shorter than the luma or edge grid must not leave cells at an invented zero."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+
+    def luma(self, w, h, pixel_fn, size):
+        path = self.dir / f"{w}x{h}.png"
+        write_rgb_png(path, w, h, pixel_fn)
+        return load_luma(path, size)
+
+    def test_flat_small_image_has_no_black_cells(self):
+        for w, h in ((1, 1), (1, 80), (80, 1), (40, 40), (200, 40), (40, 200)):
+            for size in (64, 96):
+                with self.subTest(size=(w, h), grid=size):
+                    for value in self.luma(w, h, lambda x, y, _w, _h: (255, 255, 255), size):
+                        self.assertAlmostEqual(value, 1.0, places=9)
+
+    def test_long_axis_is_averaged_when_the_other_is_small(self):
+        for value in self.luma(128, 16, lambda x, y, _w, _h: (255 * (x % 2),) * 3, 64):
+            self.assertAlmostEqual(value, 0.5, places=9)
+
+    def test_same_scene_at_low_resolution_matches_on_every_grid_signal(self):
+        ref, small = self.dir / "ref.png", self.dir / "small.png"
+        write_rgb_png(ref, 160, 160, block(40, 40, 120, 120))
+        write_rgb_png(small, 40, 40, block(10, 10, 30, 30))
+        result = evaluate(ref, small)
+        # Not the verdict: objectness samples the image its own way and stays low at 40 px.
+        for signal in ("phashSimilarity", "ssim", "edgeOverlap", "blowoutParity", "flatRegionScore", "tonalParity"):
+            self.assertGreater(result["signals"][signal], 0.95, signal)
+
+    def test_a_pair_smaller_than_the_grids_never_passes(self):
+        """Without the black cells a small render scores like a large one, its faults included."""
+        sizes = {size: self.dir / f"{size}.png" for size in (40, 80, 92, 96, 160)}
+        for size, path in sizes.items():
+            write_rgb_png(path, size, size, block(size // 4, size // 4, size * 3 // 4, size * 3 // 4))
+        for reference, render, small in ((160, 92, "render 92x92"), (80, 80, "reference 80x80 and render 80x80"),
+                                         (80, 160, "reference 80x80"), (160, 40, "render 40x40")):
+            with self.subTest(reference=reference, render=render):
+                result = evaluate(sizes[reference], sizes[render])
+                self.assertNotEqual(result["verdict"], "pass")
+                self.assertTrue(result["resolutionWarning"].startswith(small), result["resolutionWarning"])
+                self.assertEqual("capture the render larger" in result["resolutionWarning"], render < 96)
+        for reference, render in ((160, 96), (96, 160)):
+            result = evaluate(sizes[reference], sizes[render])
+            self.assertEqual((result["verdict"], result["resolutionWarning"]), ("pass", None))
+        # A wrong small render is still told to be fixed, not to be looked at.
+        write_rgb_png(self.dir / "wrong.png", 80, 80, block(4, 30, 20, 50))
+        self.assertEqual(evaluate(sizes[160], self.dir / "wrong.png")["verdict"], "reject")
+
+    def test_images_at_or_above_the_grid_size_are_unchanged(self):
+        def texture(x, y, _w, _h):
+            return (x * 7 + y * y) % 256, (x * y + 3) % 256, (5 * y) % 256
+
+        for w, h, size in ((64, 64, 64), (65, 90, 64), (96, 96, 96), (97, 130, 96)):
+            with self.subTest(size=(w, h), grid=size):
+                acc, cnt = [0.0] * (size * size), [0] * (size * size)
+                for y in range(h):
+                    for x in range(w):
+                        r, g, b = texture(x, y, w, h)
+                        cell = y * size // h * size + x * size // w
+                        acc[cell] += (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0
+                        cnt[cell] += 1
+                self.assertEqual(self.luma(w, h, texture, size), [a / c for a, c in zip(acc, cnt)])
 
 
 if __name__ == "__main__":

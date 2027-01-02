@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT / "forge" / "stage1_intake"))
 from extract_pbr_evidence import build_foreground_mask, load_image  # noqa: E402
 sys.path.insert(0, str(ROOT / "forge" / "_shared"))
 from color_metrics import delta_e_rgb  # noqa: E402
+from console import use_utf8_output  # noqa: E402
 
 
 GRID = 48
@@ -178,4 +179,5 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(main(sys.argv[1:]))
