@@ -15,7 +15,8 @@ Every child appendage, connector, limb, branch, tube, handle, leg, horn, wing, c
 - `attachment.parentSocket`: named socket or contact region on the parent.
 - `attachment.localStart`: child root point in parent-local coordinates.
 - `attachment.localEnd`: child tip/end point in parent-local coordinates.
-- `attachment.baseRadius` and `attachment.endRadius` when the child is tube/limb/branch-like.
+- `attachment.baseRadius` and `attachment.endRadius` when the child is tube/limb/branch-like. They take
+  precedence over `dimensions`; see [Size Of A Straight Part](#size-of-a-straight-part).
 - `attachment.embedDepth` or `attachment.overlap`: how far the child penetrates or blends into the parent.
 - `attachment.contactType`: `embedded`, `socket`, `overlap`, `hinge`, `surface-contact`, or `glued`.
 - `attachment.gapTolerance`: maximum acceptable visible gap.
@@ -26,6 +27,31 @@ If the attachment point cannot be inferred from the image, record that as `reque
 ## Generator Rule
 
 For endpoint-based parts, place the pivot group at `localStart`, generate the visible mesh from `localStart` to `localEnd`, and orient the mesh along that direction. Do not center the mesh at an arbitrary transform position.
+
+Endpoint-based parts are an attached `cylinder`, `cone` or `capsule`, and a `tube` or `curve-sweep` without
+its own path. The endpoints also turn the part, so leave `transform.rotation` at `[0, 0, 0]`: it is applied
+on top, to pose the part about `localStart`. A wheel on a Z axle needs `localStart` and `localEnd` one tyre
+width apart along Z and no rotation.
+
+## Size Of A Straight Part
+
+The length is always the distance from `localStart` to `localEnd`. Put the two points at the part's own two
+ends, not at the ends of the row or the edge it sits on. The thickness comes from the first of these that is given:
+
+1. `attachment.baseRadius`. Without `endRadius` the part then tapers to 55% of it, so give both for an even rod.
+2. `dimensions`, for a `cylinder`, `cone` or `capsule`: `radius`, or `width` and `depth` across the part with
+   `height` along it. This is the form to write. When it does not fit the endpoints and another one does, that
+   is used: the box that a round part fills in the parent's frame, or the length in `width`, `depth` or
+   `length`. A section with two different sizes keeps its `width` along the parent's X when the part stands or
+   hangs; lying diagonally it has no defined roll, so use a `box` with a rotation there. Without `endRadius` a cylinder or capsule stays even and a cone
+   ends in a point.
+3. Neither, or the 1, 1, 1 of a new spec: a radius of 0.06 that tapers to 55%. This is also what a `tube` or
+   `curve-sweep` without a path gets, whatever its `dimensions`.
+
+`transform.scale` does not size such a part, a radius is never below 0.005 (0.003 at the far end), and an
+attached capsule has flat ends. The validator warns when the endpoints are more than 25% (or the
+contact depth, if that is more) away from the declared length, when the sizes do not tell the thickness, and when `transform.rotation`
+repeats the turn that the endpoints already make.
 
 ## Hinges: Turning About An Edge
 

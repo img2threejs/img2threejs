@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import copy
+import json
 import math
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -375,6 +377,230 @@ class AttachmentDoesNotOverridePrimitive(unittest.TestCase):
         """
         source = self._emit("ellipsoid", "continuous-sculpt")
         self.assertIn("mesh_part_1Geometry.scale(0.9, 0.7, 0.8);", source)
+
+
+class AttachedPartSize(unittest.TestCase):
+    """An attached cylinder, cone or capsule takes its thickness from `dimensions`.
+
+    Without `attachment.baseRadius` it used to be a rod of radius 0.06 tapering to 0.033, whatever size it
+    declared, behind a passing strict-quality run that had demanded the attachment.
+    """
+
+    WHEEL = {"radius": 0.2, "height": 0.08}
+
+    def _spec(self, primitive, dimensions, start, end, rotation=(0, 0, 0), **attachment) -> dict:
+        spec = spec_with(primitive, "assembled-solid")
+        part = spec["componentTree"][1]
+        part["dimensions"] = dimensions
+        part["transform"]["rotation"] = list(rotation)
+        part["attachment"].update(localStart=start, localEnd=end, embedDepth=0.005, **attachment)
+        return spec
+
+    def _built(self, *args, **kwargs) -> tuple:
+        """(radius at localStart, radius at localEnd, factor on the part's own Z) the factory is given."""
+        source = generator.generate(self._spec(*args, **kwargs), "blockout")
+        self.assertIn("const endpoint_part_1 = makeAttachmentEndpoint(attachment_part_1);", source)
+        attachment = json.loads(re.search(r"const attachment_part_1 = (.*);", source).group(1))
+        oval = re.search(r"^  mesh_part_1Geometry\.scale\(1, 1, (.*)\);", source, re.M)
+        return attachment.get("baseRadius"), attachment.get("endRadius"), float(oval.group(1)) if oval else 1.0
+
+    def _warnings(self, *args, **kwargs) -> list[str]:
+        _, warnings = validator.validate_spec(self._spec(*args, **kwargs))
+        return [item for item in warnings if "'part' is built" in item or "'part' already points" in item]
+
+    def test_dimensions_give_the_thickness(self):
+        along_z = ([0.3, -0.2, 0.39], [0.3, -0.2, 0.47])
+        up = ([0, 0, 0], [0, 0.4, 0])
+        box = {"width": 0.2, "height": 0.4, "depth": 0.2}
+        for label, primitive, dimensions, ends, expected in (
+            ("wheel by radius", "cylinder", self.WHEEL, along_z, (0.2, 0.2, 1)),
+            ("wheel by width", "cylinder", {"width": 0.4, "height": 0.08, "depth": 0.4}, along_z, (0.2, 0.2, 1)),
+            ("width alone is round", "cylinder", {"width": 0.1}, up, (0.05, 0.05, 1)),
+            ("length for height", "cylinder", {"width": 0.1, "length": 0.4}, up, (0.05, 0.05, 1)),
+            ("cone ends in a point", "cone", box, up, (0.1, 0, 1)),
+            ("capsule", "capsule", box, up, (0.1, 0.1, 1)),
+            ("oval section", "cylinder", {"width": 0.1, "height": 0.4, "depth": 0.04}, up, (0.05, 0.05, 0.4)),
+        ):
+            with self.subTest(label):
+                self.assertEqual(self._built(primitive, dimensions, *ends), expected)
+                self.assertEqual(self._warnings(primitive, dimensions, *ends), [])
+
+    def test_dimensions_written_as_the_box_in_the_parents_frame(self):
+        """Taking `width` for the thickness would turn each of these bars into a drum."""
+        for label, sizes, end, expected in (
+            ("bar along X", (0.5, 0.05, 0.04), [0.5, 0, 0], (0.025, 0.025, 0.8)),
+            ("bar along -Z", (0.05, 0.04, 0.5), [0, 0, -0.5], (0.025, 0.025, 0.8)),
+            ("wheel on an X axle", (0.08, 0.4, 0.4), [0.08, 0, 0], (0.2, 0.2, 1)),
+            ("strut in the XY plane", (0.3, 0.4, 0.04), [0.3, 0.4, 0], (0.02, 0.02, 1)),
+            ("strut in the XZ plane", (0.3, 0.04, 0.4), [0.3, 0, -0.4], (0.02, 0.02, 1)),
+        ):
+            with self.subTest(label):
+                dimensions = dict(zip(("width", "height", "depth"), sizes))
+                self.assertEqual(self._built("cylinder", dimensions, [0, 0, 0], end), expected)
+                self.assertEqual(self._warnings("cylinder", dimensions, [0, 0, 0], end), [])
+
+    def _section(self, sizes, end, **attachment):
+        part = self._spec("cylinder", dict(zip(("width", "height", "depth"), sizes)), [0, 0, 0], list(end),
+                          **attachment)["componentTree"][1]
+        section, problem = validator._read_attached_size(part)
+        return section and tuple(round(size, 3) for size in section), problem
+
+    def test_a_leaning_rod_is_read_from_its_box_at_every_angle(self):
+        """The box of a leaning rod holds the lean too, so no side of it is the thickness."""
+        for degrees in range(0, 91, 5):
+            x, y = math.cos(math.radians(degrees)), math.sin(math.radians(degrees))
+            end = (0.5 * x, 0.5 * y, 0)
+            full = [round(size, 3) for size in (0.5 * x + 0.04 * y, 0.5 * y + 0.04 * x, 0.04)]
+            for label, sizes in (("its box", full), ("its length in width", (0.5, 0.04, 0.04)),
+                                 ("its own frame", (0.04, 0.5, 0.04))):
+                with self.subTest(label, degrees=degrees):
+                    self.assertEqual(self._section(sizes, end), ((0.04, 0.04), None))
+
+    def test_a_rod_that_leans_along_all_three_axes(self):
+        self.assertEqual(self._section((0.33, 0.52, 0.33), (0.3, -0.5, 0.3)), ((0.033, 0.033), None))
+        for sizes, end in (((0.3, 0.8, 0.2), (0.3, -0.8, 0.2)), ((0.3, 0.5, 0.3), (0.3, -0.5, 0.3))):
+            with self.subTest(sizes=sizes):  # Only the run is written down, so nothing says how thick it is.
+                section, problem = self._section(sizes, end)
+                self.assertIsNone(section)
+                self.assertIn("does not say how thick it is", problem)
+
+    def test_a_splayed_leg_keeps_its_own_thickness(self):
+        """Its drop is written as the height, a little less than its length, as people do."""
+        for splay in (0.02, 0.03, 0.04, 0.06, 0.1, 0.15):
+            with self.subTest(splay=splay):
+                self.assertEqual(self._section((0.05, 0.7, 0.05), (splay, -0.7, splay)), ((0.05, 0.05), None))
+
+    def test_an_oval_limb_that_swings_stays_oval(self):
+        for end in ((0.05, -0.4, 0), (0.15, -0.4, 0), (0, -0.4, 0.11)):
+            with self.subTest(end=end):
+                self.assertEqual(self._section((0.16, 0.4, 0.1), end), ((0.16, 0.1), None))
+
+    def test_a_wheel_with_its_endpoints_too_far_apart_is_still_a_wheel(self):
+        section, problem = self._section((0.4, 0.08, 0.4), (0, 0, 0.35))
+        self.assertEqual(section, (0.4, 0.4))
+        self.assertIn("dimensions say 0.08", problem)
+
+    def test_a_round_part_stays_round_when_its_endpoints_are_a_little_off(self):
+        for length in (0.07, 0.08, 0.09, 0.1):
+            for end in ((0, 0, length), (length, 0, 0), (0, -length, 0)):
+                with self.subTest(length=length, end=end):
+                    self.assertEqual(self._section((0.1, 0.08, 0.1), end), ((0.1, 0.1), None))
+
+    def test_sizes_under_other_names(self):
+        for label, dimensions, end, expected in (
+            ("no depth", {"width": 0.5, "height": 0.05}, (0.5, 0, 0), (0.05, 0.05)),
+            ("length beside height, X", {"length": 0.5, "width": 0.06, "height": 0.03}, (0.5, 0, 0), (0.03, 0.06)),
+            ("length beside height, Z", {"length": 0.5, "width": 0.06, "height": 0.03}, (0, 0, 0.5), (0.06, 0.03)),
+            ("a height beyond any number", {"height": 10**400, "length": 0.5, "width": 0.1}, (0, 0.5, 0), (0.1, 0.1)),
+            ("unusable height", {"height": "tall", "length": 0.5, "width": 0.1}, (0, 0.5, 0), (0.1, 0.1)),
+            ("radius is never a side of a box", {"radius": 0.2, "height": 0.08}, (0, 0, 0.4), (0.4, 0.4)),
+        ):
+            with self.subTest(label):
+                part = self._spec("cylinder", dimensions, [0, 0, 0], list(end))["componentTree"][1]
+                self.assertEqual(validator.attached_section(part), expected)
+                validator.validate_attached_size("part", part, [])
+
+    def test_an_oval_part_keeps_its_width_along_x_when_it_hangs(self):
+        """setFromUnitVectors turns a hanging, leaning part round its own axis; the factory turns it back."""
+        oval = {"width": 0.06, "height": 0.5, "depth": 0.02}
+        for end in ([0, 0.5, 0], [0.02, 0.5, 0.02], [0, -0.5, 0], [0.02, -0.5, 0.02], [-0.03, -0.5, 0], [0, -0.5, 0.03]):
+            source = generator.generate(self._spec("cylinder", oval, [0, 0, 0], end), "blockout")
+            twist = re.search(r"^  mesh_part_1Geometry\.rotateY\((.*)\);", source, re.M)
+            angle = float(twist.group(1)) if twist else 0.0
+            length = math.hypot(*end)
+            x, y, z = (step / length for step in end)
+            # The part's own X: turned by the twist about Y, then by the rotation that takes +Y to (x, y, z).
+            own = (math.cos(angle), 0.0, -math.sin(angle))
+            if y < -0.999999:
+                wide = (-own[0], 0.0, own[2])
+            else:
+                axis, k = (z, 0.0, -x), 1 / (1 + y)
+                cross = (axis[1] * own[2] - axis[2] * own[1], axis[2] * own[0] - axis[0] * own[2],
+                         axis[0] * own[1] - axis[1] * own[0])
+                dot = sum(a * b for a, b in zip(axis, own))
+                wide = tuple(own[i] * y + cross[i] + axis[i] * dot * k for i in range(3))
+            with self.subTest(end=end):
+                self.assertGreater(abs(wide[0]), 0.99)
+
+    def test_a_very_thin_oval_keeps_its_wide_side(self):
+        for width, depth, expected in ((0.002, 0.02, (0.005, 0.005, 2)), (0.02, 0.002, (0.01, 0.01, 0.5))):
+            built = self._built("cylinder", {"width": width, "height": 0.3, "depth": depth}, [0, 0, 0], [0, 0.3, 0])
+            self.assertEqual(built, expected)
+
+    def test_a_small_part_with_a_deep_contact_is_still_read_by_its_box(self):
+        bar = {"width": 0.05, "height": 0.01, "depth": 0.01}
+        self.assertEqual(self._built("cylinder", bar, [0, 0, 0], [0.05, 0, 0], overlap=0.04), (0.005, 0.005, 1))
+
+    def test_an_authored_radius_or_no_size_keeps_the_old_output(self):
+        """Negative control: these parts are emitted exactly as before."""
+        box = {"width": 0.1, "height": 0.5, "depth": 0.1}
+        for label, primitive, dimensions, radii in (
+            ("both radii", "capsule", box, {"baseRadius": 0.08, "endRadius": 0.05}),
+            ("base radius alone", "cylinder", box, {"baseRadius": 0.08}),
+            ("no dimensions", "cylinder", {}, {}),
+            ("the scaffold's 1, 1, 1", "cylinder", {"width": 1.0, "height": 1.0, "depth": 1.0}, {}),
+            ("height alone", "cylinder", {"height": 0.5}, {}),
+            ("unfilled zeros", "cylinder", {"width": 0, "height": 0.5, "depth": 0}, {}),
+            ("tube without a path", "tube", box, {}),
+        ):
+            with self.subTest(label):
+                built = self._built(primitive, dimensions, [0, 0, 0], [0, -0.5, 0], **radii)
+                self.assertEqual(built, (radii.get("baseRadius"), radii.get("endRadius"), 1))
+
+    def test_an_authored_end_radius_is_kept(self):
+        box = {"width": 0.1, "height": 0.5, "depth": 0.1}
+        self.assertEqual(self._built("cone", box, [0, 0, 0], [0, 0.5, 0], endRadius=0.02), (0.05, 0.02, 1))
+
+    def test_endpoints_that_do_not_match_the_height_are_reported(self):
+        """The ends of a row of rivets, written as the ends of one rivet."""
+        rivet = ("cylinder", {"width": 0.018, "height": 0.006, "depth": 0.018}, [-0.39, 0, 0], [0.39, 0, 0])
+        self.assertEqual(self._built(*rivet), (0.009, 0.009, 1))
+        (warning,) = self._warnings(*rivet)
+        self.assertIn("is built 0.78 long", warning)
+        self.assertIn("dimensions say 0.006", warning)
+        self.assertFalse(warning.startswith("quality:"), "a passing strict-quality spec must not start to fail")
+        self.assertEqual(self._warnings(*rivet, baseRadius=0.009), [], "the author sized it by the attachment")
+
+    def test_a_rotation_that_repeats_the_endpoints_is_reported(self):
+        quarter = math.pi / 2
+        z_axle, x_axle = ([0, 0, 0], [0, 0, 0.08]), ([0, 0, 0], [0.08, 0, 0])
+        for label, ends, rotation, radii, count in (
+            ("laid on Z twice", z_axle, (quarter, 0, 0), {}, 1),
+            ("laid on -Z", z_axle, (-quarter, 0, 0), {}, 1),
+            ("laid on X twice", x_axle, (0, 0, quarter), {}, 1),
+            ("with its own radius", z_axle, (quarter, 0, 0), {"baseRadius": 0.2, "endRadius": 0.2}, 1),
+            ("no rotation", z_axle, (0, 0, 0), {}, 0),
+            ("a pose", z_axle, (0.5, 0, 0), {}, 0),
+            ("a limb that hangs, raised sideways", ([0, 0, 0], [0, -0.08, 0]), (0, 0, quarter), {}, 0),
+        ):
+            with self.subTest(label):
+                found = self._warnings("cylinder", self.WHEEL, *ends, rotation=rotation, **radii)
+                self.assertEqual(len(found), count, found)
+                self.assertFalse([item for item in found if item.startswith("quality:")])
+
+    def test_an_implicit_part_is_left_alone(self):
+        spec = self._spec("capsule", self.WHEEL, [0, 0, 0], [0, 0, 0.5], rotation=(math.pi / 2, 0, 0))
+        part = spec["componentTree"][1]
+        part["topologyClass"] = "implicit"
+        part["geometryDescriptor"] = {"sdf": {"primitives": []}}
+        self.assertIsNone(validator.attached_section(part))
+        warnings: list[str] = []
+        validator.validate_attached_size("part", part, warnings)
+        self.assertEqual(warnings, [])
+
+    def test_the_character_template_keeps_its_radii(self):
+        from new_sculpt_spec import make_character_component_tree  # noqa: PLC0415
+
+        straight = [
+            part for part in make_character_component_tree(None, True)
+            if part["primitive"] in validator.STRAIGHT_PRIMITIVES and part.get("attachment")
+        ]
+        self.assertGreater(len(straight), 8)
+        for part in straight:
+            self.assertIsNone(validator.attached_section(part), part["id"])
+            warnings: list[str] = []
+            validator.validate_attached_size(part["id"], part, warnings)
+            self.assertEqual(warnings, [])
 
 
 if __name__ == "__main__":

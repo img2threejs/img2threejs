@@ -9,7 +9,7 @@ import math
 import re
 import sys
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Callable, Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "stage3_build"))
@@ -1432,11 +1432,7 @@ def validate_authored_attachment_path(component_id: str, component: dict[str, An
         reach = 0.05 if radius is None else radius
     else:
         reach = max(math.hypot(*point) for point in block["crossSection"]["points"])
-    contact = sum(
-        float(attachment[field])
-        for field in ("embedDepth", "overlap", "gapTolerance")
-        if has_attachment_number(attachment.get(field))
-    )
+    contact = attachment_contact(attachment)
     gap = min(distance_to_segment(start, a, b) for a, b in segments)
     if closed:
         # A ring around its parent is often anchored at the ring's centre, not on its rim.
@@ -1450,14 +1446,171 @@ def validate_authored_attachment_path(component_id: str, component: dict[str, An
         )
 
 
-def attachment_emits_cylinder(attachment: Any) -> bool:
-    if not isinstance(attachment, dict):
-        return False
+def attachment_contact(attachment: dict[str, Any]) -> float:
+    """How far a part may sit from, or reach into, its parent by its own contract."""
+    return sum(
+        float(attachment[field])
+        for field in ("embedDepth", "overlap", "gapTolerance")
+        if has_attachment_number(attachment.get(field))
+    )
+
+
+def attachment_run(attachment: dict[str, Any]) -> list[float]:
+    """localStart -> localEnd, with the generator's defaults for an endpoint that is missing."""
     start = attachment.get("localStart")
     end = attachment.get("localEnd")
     start_vector = start if as_number_list(start, 3) else [0, 0, 0]
     end_vector = end if as_number_list(end, 3) else [0, 1, 0]
-    return sum((float(end_vector[index]) - float(start_vector[index])) ** 2 for index in range(3)) > 0.0001**2
+    return [float(b) - float(a) for a, b in zip(start_vector, end_vector)]
+
+
+def attachment_emits_cylinder(attachment: Any) -> bool:
+    return isinstance(attachment, dict) and math.hypot(*attachment_run(attachment)) > 0.0001
+
+
+# The attachment primitives whose `dimensions` are a plain size. A tube or a curve-sweep without a path
+# also becomes a straight member, but its dimensions are the box of a curve, not a thickness.
+STRAIGHT_PRIMITIVES = {"cylinder", "cone", "capsule"}
+SAME_DIRECTION = math.cos(math.radians(10))
+
+
+def attached_section(component: dict[str, Any]) -> tuple[float, float] | None:
+    """How thick `dimensions` make a part built between its attachment endpoints.
+
+    The two sizes across the part: along its own X and Z once its Y runs from localStart to localEnd. None
+    when `dimensions` do not size it: it has a baseRadius, no thickness was authored, or it is not straight.
+    """
+    return _read_attached_size(component)[0]
+
+
+def _read_attached_size(component: dict[str, Any]) -> tuple[tuple[float, float] | None, str | None]:
+    """The section of an attached straight part, and what is wrong with the `dimensions` it was read from."""
+    attachment, dimensions = component.get("attachment"), component.get("dimensions")
+    descriptor, primitive = component.get("geometryDescriptor"), component.get("primitive")
+    if (
+        primitive not in STRAIGHT_PRIMITIVES
+        or not isinstance(dimensions, dict)
+        or not attachment_emits_cylinder(attachment)
+        or has_attachment_number(attachment.get("baseRadius"))
+        or _has_own_surface(component, descriptor if isinstance(descriptor, dict) else {})
+    ):
+        return None, None
+    sizes = {
+        key: float(dimensions[key])
+        for key in _SIZE_KEYS
+        if is_number(dimensions.get(key)) and 0 < dimensions[key] < 1e12
+    }
+    if "radius" not in sizes and all(size == 1 for size in sizes.values()):
+        return None, None  # Nothing, or the 1, 1, 1 of the scaffold.
+    round_size = 2 * sizes["radius"] if "radius" in sizes else None
+    width = sizes.get("width", round_size or sizes.get("depth"))
+    if width is None:
+        return None, None
+    depth = sizes.get("depth", round_size or width)
+    height = sizes.get("height", sizes.get("length"))
+    run = [abs(step) for step in attachment_run(attachment)]
+    length = math.hypot(*run)
+    if height is None or not math.isfinite(length):
+        return (width, depth), None
+
+    def fits(size: float) -> bool:
+        return abs(size - length) <= max(0.25 * max(size, length), attachment_contact(attachment))
+
+    # `dimensions` are the part's own: `height` along it, `width` and `depth` across. Many are written as the
+    # box the part fills in its parent's frame instead, or with the length in `width`. Read as the part's own,
+    # the 0.5 of a bar 0.5 x 0.05 x 0.05 would make it a drum, so see which size the endpoints confirm.
+    problem = None if fits(height) else (
+        f"is built {length:.3g} long, from attachment.localStart to localEnd, but its dimensions say {height:g}; "
+        "put the two points at the part's own two ends"
+    )
+    is_round = {"width", "depth"} <= sizes.keys() and width == depth
+    if "radius" in sizes and not {"width", "depth"} & sizes.keys():
+        return (width, depth), problem
+    # A round part whose height is the length, or nearly, is written in its own frame: a splayed table leg
+    # often gives its drop as `height`.
+    rod = None if is_round and abs(height - length) <= 0.1 * length else _rod_in_its_box(sizes, run, length)
+    if rod is not None and (problem or rod[1] < abs(height - length)):
+        if rod[0] is not None:
+            return (rod[0], rod[0]), None
+        return None, (
+            "has the distance between its attachment endpoints as its dimensions, which does not say how thick "
+            "it is; give attachment.baseRadius and endRadius"
+        )
+    other = _length_in_another_size(sizes, run, length, fits)
+    if other is not None:
+        rounder = min(other) * max(width, depth) > min(width, depth) * max(other)
+        # A wheel with its endpoints too far apart is still a wheel, not a slab as long as it is wide.
+        if rounder if problem is None else not is_round:
+            return other, None
+    return (width, depth), problem
+
+
+def _rod_in_its_box(
+    sizes: dict[str, float], run: list[float], length: float
+) -> tuple[float | None, float] | None:
+    """Thickness of a round rod that leans and has its bounding box as `dimensions`, and how far the box is off.
+
+    A rod `t` thick along the unit vector `u` fills `length * u + t * sqrt(1 - u * u)` on each axis. The
+    thickness is None when a rod leans along all three axes and its box holds the first term only.
+    """
+    leaning = [axis for axis in range(3) if run[axis] > 0.02 * length]
+    if len(leaning) < 2 or not {"width", "height", "depth"} <= sizes.keys():
+        return None
+    box = (sizes["width"], sizes["height"], sizes["depth"])
+    left = [size - step for size, step in zip(box, run)]
+    if len(leaning) == 3 and max(map(abs, left)) <= 0.01 * length:
+        return None, 0.0
+    side = [math.sqrt(max(0.0, 1 - (step / length) ** 2)) for step in run]
+    if len(leaning) == 2:
+        thickness = next(box[axis] for axis in range(3) if axis not in leaning)
+    else:
+        thickness = sum(left) / sum(side)
+    off = max(abs(left[axis] - thickness * side[axis]) for axis in leaning)
+    return (round(thickness, 6), off) if thickness > 0 and off <= 0.1 * length else None
+
+
+def _length_in_another_size(
+    sizes: dict[str, float], run: list[float], length: float, fits: Callable[[float], bool]
+) -> tuple[float, float] | None:
+    """The section when `width`, `depth` or `length`, and not `height`, is what the endpoints span."""
+    found = [key for key in ("width", "depth", "length") if key in sizes and fits(sizes[key])]
+    if "height" not in sizes or not found:
+        return None
+    key = min(found, key=lambda name: abs(sizes[name] - length))
+    height, width, depth = sizes["height"], sizes.get("width"), sizes.get("depth")
+    if key == "length":
+        across = width or depth or height
+        return (height, across) if run[0] >= run[2] else (across, height)
+    return (height, depth or height) if key == "width" else (width or height, height)
+
+
+def validate_attached_size(component_id: str, component: dict[str, Any], warnings: list[str]) -> None:
+    """Point out an attached straight part whose size or direction was written twice, and differently.
+
+    Plain warnings, not `quality:` ones: a rotation beside endpoints is also how a limb is posed, and
+    specs that pass strict quality today carry endpoints that do not match the height.
+    """
+    attachment = component.get("attachment")
+    if component.get("primitive") not in STRAIGHT_PRIMITIVES or not attachment_emits_cylinder(attachment):
+        return
+    descriptor = component.get("geometryDescriptor")
+    if _has_own_surface(component, descriptor if isinstance(descriptor, dict) else {}):
+        return
+    run = attachment_run(attachment)
+    length = math.hypot(*run)
+    problem = _read_attached_size(component)[1]
+    if problem is not None:
+        warnings.append(f"component {component_id!r} {problem}")
+    transform = component.get("transform")
+    rotation = transform.get("rotation") if isinstance(transform, dict) else None
+    if not as_number_list(rotation, 3) or abs(run[1]) > SAME_DIRECTION * length:
+        return
+    turned = place_points([[0, 1, 0]], [1, 1, 1], rotation, [0, 0, 0])[0]
+    if abs(sum(a * b for a, b in zip(turned, run))) > SAME_DIRECTION * length:
+        warnings.append(
+            f"component {component_id!r} already points from attachment.localStart to localEnd, and its "
+            "transform.rotation makes the same turn again; set the rotation to [0, 0, 0] unless it is a pose"
+        )
 
 
 def emitted_subdivision_primitive(primitive: str, topology_class: Any, descriptor: dict[str, Any]) -> str:
@@ -1985,6 +2138,7 @@ def validate_components(
             warnings,
         )
         validate_authored_attachment_path(component_id, component, warnings)
+        validate_attached_size(component_id, component, warnings)
         for field in ("deformations", "joints", "seams", "localFeatures"):
             value = component.get(field)
             if value is not None and not isinstance(value, list):

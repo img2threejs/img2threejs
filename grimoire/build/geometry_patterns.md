@@ -325,7 +325,7 @@ A procedural object is usually failing when:
 
 ## Hard-won patterns — real-object reconstructions (2026-07: BMX bike + M9 bayonet)
 
-**Tube-network > single sweep for framed/tubular subjects.** A bike frame, knife-handle grip, fork, handlebar are *networks of straight members*. Model each member as a component with `attachment.localStart`/`localEnd` (+`baseRadius`) — the generator emits an oriented cylinder (quaternion Y→dir). A single closed `curve-sweep` CatmullRom-smooths into a teardrop blob. (BMX frame was a teardrop until rebuilt as a tube-network.)
+**Tube-network > single sweep for framed/tubular subjects.** A bike frame, knife-handle grip, fork, handlebar are *networks of straight members*. Model each member as a component with `attachment.localStart`/`localEnd` (+`baseRadius` and `endRadius`) — the generator emits an oriented cylinder (quaternion Y→dir). A single closed `curve-sweep` CatmullRom-smooths into a teardrop blob. (BMX frame was a teardrop until rebuilt as a tube-network.)
 
 **A curved member keeps its curve only if it authors one.** An attached `curve-sweep` with
 `geometryDescriptor.curveSweep.spine`, or an attached `tube` with `geometryDescriptor.tubePath.points`,
@@ -346,7 +346,8 @@ the size of a plain primitive in `dimensions`; the `[1,1,1]` that a new spec wri
 `transform.scale` does not override it. For a shape drawn in its descriptor (`profile2D`, `latheProfile`,
 `taperedSweep`, a path, an SDF) in finished spec units, `[1,1,1]` keeps the drawn size. Any other
 `transform.scale` takes precedence over `dimensions`. A non-rendering container uses a transparent material, not a
-tiny visibility scale.
+tiny visibility scale. An attached cylinder, cone or capsule takes its length from the attachment endpoints
+and only its thickness from `dimensions`; see [joint_attachment.md](../readiness/joint_attachment.md#size-of-a-straight-part).
 
 **Cloned components inherit `actionProfile.animationRole` — reset it.** Cloning a seeded root carries `animationRole:"root"`, and `root` ∈ ATTACHMENT_ROLES, so every part trips the structural attachment gate. Set a sensible per-part `animationRole` (e.g. `"static-part"`); keep roles like `handle` off non-appendage parts.
 

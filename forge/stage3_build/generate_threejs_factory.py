@@ -43,6 +43,8 @@ from validate_sculpt_spec import (
     CAPSULE_RADIUS,
     TORUS_RING_RADIUS,
     VALID_PRIMITIVES,
+    attached_section,
+    attachment_run,
     authored_attachment_path,
     scale_triple,
     size_from_dimensions,
@@ -3664,6 +3666,24 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
             and not is_implicit
             and (attachment is None or authored_attachment_path(primitive, geometry_descriptor) is None)
         )
+        # Without a baseRadius the helper falls back to a rod 0.06 in radius that tapers to 55%, so the
+        # size the part declares has to reach it here.
+        section = attached_section(component) if derives_from_endpoints else None
+        oval_lines: list[str] = []
+        if section is not None:
+            # The helper's own lower limit, applied to both sides so that a thin oval keeps its shape.
+            base_radius, side_radius = (max(0.005, round(size / 2, 6)) for size in section)
+            end_radius = attachment.get("endRadius")
+            if end_radius is None:
+                end_radius = 0 if primitive == "cone" else base_radius
+            attachment = {**attachment, "baseRadius": base_radius, "endRadius": end_radius}
+            if side_radius != base_radius:
+                oval_lines.append(f"  {component_var}Geometry.scale(1, 1, {round(side_radius / base_radius, 6)});")
+                x, y, z = attachment_run(attachment)
+                # setFromUnitVectors swings a part that hangs and leans round its own axis, by an angle that
+                # depends on the lean. Nobody sees that on a round part. Undo it, so that width stays width.
+                if y < 0 and math.hypot(x, z) > 1e-6 * -y:
+                    oval_lines.append(f"  {component_var}Geometry.rotateY({round(2 * math.atan2(x, z), 6)});")
         iterations = subdivision_iterations(component)
         effective_primitive = resolve_instanced_cluster_base(primitive, geometry_descriptor, VALID_PRIMITIVES)
         if is_visual_hull:
@@ -3792,13 +3812,14 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
                 ),
                 f"  nodes[{json.dumps(component_id)}] = {node_var};",
                 *geometry_lines,
-                # Attachment geometry (the endpoint branch above) already derives its exact
-                # radius/length from the measured endpoints, so it is not re-scaled here.
+                # Attachment geometry (the endpoint branch above) already has its exact radius and
+                # length, so it is not re-scaled here, except to make an oval section oval.
                 # Every other primitive is authored unit-sized in geometry_for(); its real
                 # dimensions are applied to the vertex data now, not to the pivot's .scale.
                 f"  if (!{endpoint_var}) {{",
                 f"    {component_var}Geometry.scale({scale_vector(component, transform)});",
                 "  }",
+                *oval_lines,
                 # After the scale, so the ramp spans the mass's real extent rather than its unit
                 # extent, and before the mesh, so the colour attribute exists when the material
                 # reads it.

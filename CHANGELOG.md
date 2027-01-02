@@ -118,6 +118,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   have been tuned to the old parts. Set the size you want in `dimensions`; 1, 1, 1 keeps the unit shape
   (a torus is then 1.06 x 1.06 x 0.16, a capsule 0.7 x 1.4 x 0.7). `units` is a label and is not
   converted, so 520 with `"mm"` is 520 scene units.
+- An attached cylinder, cone or capsule is now as thick as its `dimensions` say. Strict quality demands an
+  `attachment` on such a part, and with one it became a rod of radius 0.06 tapering to 0.033 whenever
+  `attachment.baseRadius` was missing: a wheel 0.4 across came out 0.12 wide, and a cone lost its point. The
+  length is still the distance between `localStart` and `localEnd`. `dimensions` are the part's own, `height`
+  along it; where the endpoints show that they are the box the part fills in its parent's frame, or that
+  another size is the length, they are read that way. New warnings, which do not fail strict quality: no
+  size matches the endpoints, the sizes do not tell the thickness, and `transform.rotation` repeats the
+  turn the endpoints already make. Output changes only for these parts when they have a size in `dimensions`
+  and no `baseRadius`; compare after regenerating. With a `baseRadius`, without a size, with the 1, 1, 1 of a
+  new spec, and for a `tube` or `curve-sweep`, nothing changes, so the character template builds as before.
 - An attached `curve-sweep` or `tube` that authors its own path (`geometryDescriptor.curveSweep.spine`
   or `geometryDescriptor.tubePath.points`) is now built along it. Before, the attachment that strict
   quality requires on such a part replaced the curve with a straight cylinder between its endpoints
