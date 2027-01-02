@@ -116,12 +116,18 @@ def check_admission(
             "(too few pixels to derive geometry/color reliably)"
         )
 
-    mask, diag, _mask_warnings = build_foreground_mask(width, height, pixels)
+    mask, diag, mask_warnings = build_foreground_mask(width, height, pixels)
     coverage = float(diag.get("foregroundCoverage", 0.0))
     if coverage < MIN_FOREGROUND_COVERAGE:
         reasons.append(
             f"foreground coverage {coverage:.3f} < {MIN_FOREGROUND_COVERAGE} "
             "(empty/near-empty — meaningless silhouette)"
+        )
+    elif coverage > MAX_FOREGROUND_COVERAGE and any("mask is tiny" in warning for warning in mask_warnings):
+        # The mask found next to nothing and fell back to the whole picture, so the coverage is not the subject's.
+        reasons.append(
+            "foreground coverage not measurable: no subject found, almost nothing differs from the background "
+            "(empty picture, or a subject too small in the frame or of the same colour)"
         )
     elif coverage > MAX_FOREGROUND_COVERAGE:
         reasons.append(

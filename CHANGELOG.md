@@ -140,6 +140,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `spec-augmentation.json`. No step writes that file for the built-in character, so the command
   stopped with exit 2. It now prints `--character`, also for a run saved before this fix. Plugin
   domains and the `state.json` a new run starts with are unchanged.
+- The colour stored under see-through pixels no longer changes a review verdict or the duplicate check. Export
+  tools leave black, white or the original photo there, so of two cut-outs that look the same one could get
+  `pass` and the other `low-confidence` from `divine_eye.py` against one render. Reference admission refused
+  the second of two different parts cut from one photo as a duplicate, and missed a real duplicate. The Divine Eye (with
+  `objectness.py`), the admission hash and `interior_difference.py` now read a picture as it looks on a
+  plain page: the backdrop of the picture it is compared with, and white where there is none. A right render now
+  matches a cut-out on white, black or grey alike. Opaque pictures give the same numbers as before. A pHash stored by an earlier run may no longer match: run
+  `check_reference_admission.py` again before passing it to `--against`.
+- `analyze_texture.py`, `extract_gradient_stops.py`, `extract_hair_evidence.py`, `interior_difference.py` and
+  `objectness.py` answer a missing, empty, damaged or non-picture file with one `error:` line and exit 2
+  instead of a traceback. `extract_hair_evidence.py` no longer crashes when the figure is one pixel high.
+  Reference admission says "no subject found" for an empty picture or a tiny subject; it said that there was
+  no background. The picture is rejected as before.
 - Read `anatomy.pose.jointAngles` as degrees, the unit `grimoire/character/reconstruction.md` asks for.
   They were used as radians, so a shoulder recorded as 15 degrees turned 139 degrees. Existing specs
   keep their rotations. An assessment that held radians needs converting before a new spec is authored

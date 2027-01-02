@@ -30,6 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "stage1_intake")
 from extract_pbr_evidence import build_foreground_mask, load_image  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
 from console import use_utf8_output  # noqa: E402
+from image_hash import WHITE, over_page  # noqa: E402
 
 GRID = 96   # canonical square the object bbox is resampled to
 CELLS = 8   # CELLS x CELLS spatial cells
@@ -74,10 +75,12 @@ def _resample_bbox(gray: list[int], w: int, h: int, box: tuple[int, int, int, in
     return out
 
 
-def descriptor(path: str | Path) -> list[float]:
-    """HOG-like descriptor of the object's foreground, canonicalised for pose/scale/bg."""
+def descriptor(path: str | Path, page: tuple[int, int, int] = WHITE) -> list[float]:
+    """HOG-like descriptor of the object's foreground, canonicalised for pose/scale/bg.
+
+    `page` is the colour behind see-through pixels."""
     w, h, pixels, _ = load_image(Path(path))
-    gray = _to_gray(pixels)
+    gray = _to_gray(over_page(pixels, page))
     mask, _diag, _warn = build_foreground_mask(w, h, pixels)
     x0, y0, x1, y1 = _bbox(mask, w, h)
     # pad the bbox so the object's silhouette contour (its strongest shape cue) lands
@@ -121,9 +124,12 @@ def cosine(a: list[float], b: list[float]) -> float:
     return max(0.0, min(1.0, dot / (na * nb)))
 
 
-def objectness_similarity(ref_path: str | Path, render_path: str | Path) -> float:
+def objectness_similarity(
+    ref_path: str | Path, render_path: str | Path,
+    ref_page: tuple[int, int, int] = WHITE, render_page: tuple[int, int, int] = WHITE,
+) -> float:
     """Cosine similarity of the two objectness descriptors, in [0,1]. 1 = same structure."""
-    return cosine(descriptor(ref_path), descriptor(render_path))
+    return cosine(descriptor(ref_path, ref_page), descriptor(render_path, render_page))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -132,7 +138,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--render", required=True)
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
-    score = objectness_similarity(args.reference, args.render)
+    try:
+        score = objectness_similarity(args.reference, args.render)
+    except Exception as exc:  # noqa: BLE001
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     out: dict[str, Any] = {"objectness": round(score, 4), "grid": GRID, "cells": CELLS, "bins": BINS}
     if args.json:
         print(json.dumps(out))

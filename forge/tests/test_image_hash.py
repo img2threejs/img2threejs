@@ -105,14 +105,14 @@ class SmallImageTest(unittest.TestCase):
 
 
 class PersistedHashTest(unittest.TestCase):
-    """Reference hashes are stored in admission records, so images of 32 px and up must not move."""
+    """Reference hashes are stored in admission records, so opaque images of 32 px and up must not move."""
 
     def test_grid_is_bit_identical_at_or_above_the_grid_size(self):
         rng = random.Random(171)
         sizes = [(32, 32), (32, 33), (33, 32), (64, 64), (32, 150)]
         sizes += [(rng.randint(32, 110), rng.randint(32, 110)) for _ in range(15)]
         for width, height in sizes:
-            pixels = [tuple(rng.randrange(256) for _ in range(4)) for _ in range(width * height)]
+            pixels = [(*(rng.randrange(256) for _ in range(3)), 255) for _ in range(width * height)]
             for payload in (pixels, pixels[: width * height // 2 + 7], pixels + pixels[:9]):
                 with self.subTest(size=(width, height), pixels=len(payload)):
                     self.assertEqual(

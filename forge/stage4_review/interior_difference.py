@@ -40,6 +40,7 @@ from diagnose_render import mask_is_inverted  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
 from console import use_utf8_output  # noqa: E402
+from image_hash import over_page  # noqa: E402
 
 GRID = 192  # the lattice the audit's published numbers were computed on; changing it changes them
 
@@ -74,6 +75,7 @@ def sample(png_path: Path, grid: int = GRID) -> tuple[list[float], list[bool], l
     """
     width, height, pixels, load_warnings = load_image(png_path)
     mask, _diagnostics, mask_warnings = build_foreground_mask(width, height, pixels)
+    pixels = over_page(pixels)  # a cell on the outline also averages pixels outside the figure
     x0, y0, x1, y1 = _bbox_corners(mask, width, height)
     box_w = max(1, x1 - x0)
     box_h = max(1, y1 - y0)
@@ -166,10 +168,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
 
-    results = [
-        compare(args.baseline, render, args.band_from, args.band_to, args.grid)
-        for render in args.renders
-    ]
+    try:
+        results = [
+            compare(args.baseline, render, args.band_from, args.band_to, args.grid)
+            for render in args.renders
+        ]
+    except Exception as exc:  # noqa: BLE001
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     if args.json:
         print(json.dumps(results if len(results) > 1 else results[0], indent=2))
         return 0

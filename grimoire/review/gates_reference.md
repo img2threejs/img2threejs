@@ -6,7 +6,9 @@ only the executable order and one-line summary; this file defines the mandatory 
 - **Suitability + reference integrity**: pass / conditional / reject before any planning
   (`grimoire/intake/validation_rubric.md`), AND every reference admitted via
   `forge/stage1_intake/check_reference_admission.py` (rejects empty/fragmented/tiny/duplicate/
-  undecodable refs with a reason). Intake understanding cross-checked by
+  undecodable refs with a reason). The duplicate hash and the interior difference read a cut-out as if it
+  lay on a white page, and the Divine Eye as if it lay on the backdrop of the other picture, so the colour an
+  exporter leaves under see-through pixels does not count. Intake understanding cross-checked by
   `forge/stage1_intake/check_intake_correctness.py` (halts on a confident class contradiction).
 - **Divine Eye (the harness heart) — deterministic-first, model-last**: the render evaluator is
   `forge/stage4_review/divine_eye.py` — a zero-token multi-signal ensemble (IoU/scale HARD gates;

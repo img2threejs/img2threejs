@@ -392,6 +392,14 @@ def main(argv=None) -> int:
     return 0
 
 
+def cli(argv=None) -> int:
+    try:
+        return main(argv)
+    except Exception as exc:  # noqa: BLE001
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+
 if __name__ == "__main__":
     use_utf8_output()
-    raise SystemExit(main())
+    raise SystemExit(cli())

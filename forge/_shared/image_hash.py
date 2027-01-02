@@ -63,14 +63,34 @@ def axis_cells(length: int, size: int) -> list[list[tuple[int, int]]]:
     ]
 
 
+WHITE = (255, 255, 255)
+
+
+def over_page(
+    pixels: list[tuple[int, int, int, int]], page: tuple[int, int, int] = WHITE
+) -> list[tuple[int, int, int, int]]:
+    """The colours a viewer sees with the picture on a page of one colour.
+
+    Every exporter leaves its own colour under see-through pixels, so reading those as they are stored
+    gives two pictures that look the same two different results. Opaque pixels come back unchanged.
+    """
+    return [
+        pixel if pixel[3] == 255
+        else (*(round(back + (channel - back) * pixel[3] / 255) for channel, back in zip(pixel[:3], page)), 255)
+        for pixel in pixels
+    ]
+
+
 def to_grayscale_downsampled(
     width: int,
     height: int,
     pixels: list[tuple[int, int, int, int]],
     size: int = 32,
+    page: tuple[int, int, int] = WHITE,
 ) -> list[list[float]]:
     """Area-average the luminance channel onto a size×size grid (Rec.709 luma), each axis on its own.
 
+    See-through pixels count as the page behind them, white unless the caller says otherwise (`over_page`).
     A cell stays 0.0 only when a truncated payload supplies none of its pixels.
     """
     if width <= 0 or height <= 0 or not pixels:
@@ -79,7 +99,7 @@ def to_grayscale_downsampled(
     counts = [[0] * size for _ in range(size)]
     columns = axis_cells(width, size)
     rows = axis_cells(height, size)
-    for idx, (r, g, b, _a) in enumerate(pixels):
+    for idx, (r, g, b, _a) in enumerate(over_page(pixels, page)):
         x = idx % width
         y = idx // width
         if y >= height:
@@ -124,8 +144,9 @@ def phash_from_image(
     pixels: list[tuple[int, int, int, int]],
     hash_size: int = 8,
     img_size: int = 32,
+    page: tuple[int, int, int] = WHITE,
 ) -> int:
-    return phash(to_grayscale_downsampled(width, height, pixels, img_size), hash_size)
+    return phash(to_grayscale_downsampled(width, height, pixels, img_size, page), hash_size)
 
 
 def hamming(a: int, b: int) -> int:

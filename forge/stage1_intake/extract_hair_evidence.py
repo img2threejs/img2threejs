@@ -199,7 +199,7 @@ def analyse_view(path: Path, view: str) -> dict[str, Any]:
         return {"view": view, "status": "no-foreground", "warnings": warnings + ["empty mask"]}
     x0, y0, x1, y1 = box
     figure_height = y1 - y0 + 1
-    head_bottom = y0 + max(1, int(figure_height * HEAD_FRACTION))
+    head_bottom = min(y1, y0 + max(1, int(figure_height * HEAD_FRACTION)))
 
     head_pixels: list[tuple[int, int, float]] = []
     for y in range(y0, head_bottom + 1):
@@ -375,10 +375,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         name, _, raw = entry.partition("=")
         views[name] = Path(raw)
 
-    report = extract_hair_evidence(views)
-    text = json.dumps(report, indent=2)
-    if args.out:
-        Path(args.out).write_text(text + "\n", encoding="utf-8")
+    try:
+        report = extract_hair_evidence(views)
+        text = json.dumps(report, indent=2)
+        if args.out:
+            Path(args.out).write_text(text + "\n", encoding="utf-8")
+    except Exception as exc:  # noqa: BLE001
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     print(text)
     return 0
 

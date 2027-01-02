@@ -135,7 +135,11 @@ def main(argv: list[str]) -> int:
     if not args.crop.exists():
         print(f"error: {args.crop} not found", file=sys.stderr)
         return 2
-    result = extract_gradient_stops(args.crop, axis=args.axis, stops=max(2, args.stops))
+    try:
+        result = extract_gradient_stops(args.crop, axis=args.axis, stops=max(2, args.stops))
+    except Exception as exc:  # noqa: BLE001
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     if args.json:
         print(json.dumps(result, indent=2))
     else:

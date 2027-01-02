@@ -47,14 +47,14 @@ from diagnose_render import (  # noqa: E402
 )
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "stage1_intake"))
-from extract_pbr_evidence import build_foreground_mask, load_image  # noqa: E402
+from extract_pbr_evidence import build_foreground_mask, load_image, sample_corner_background  # noqa: E402
 
 from objectness import objectness_similarity  # noqa: E402  (stdlib OSIM-lite, same dir)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
 from console import use_utf8_output  # noqa: E402
 from color_metrics import ciede2000, srgb_to_lab  # noqa: E402
-from image_hash import axis_cells, normalized_similarity, phash_from_image  # noqa: E402
+from image_hash import WHITE, axis_cells, normalized_similarity, over_page, phash_from_image  # noqa: E402
 
 # Hard-gate thresholds (shared with diagnose_render; calibratable in Phase 5).
 IOU_HARD_MIN = 0.85
@@ -185,14 +185,26 @@ def hue_zone_parity(reference_png: Path, render_png: Path, axis: str = "u",
     return matched / counted if counted else 0.0
 
 
-def load_luma(png_path: Path, size: int) -> list[float]:
-    """Area-average Rec.709 luma onto a size×size grid, normalized 0..1."""
+def page_behind(other: tuple[int, int, list[tuple[int, int, int, int]], list[str]]) -> tuple[int, int, int]:
+    """The colour to put behind a see-through picture that is compared with `other`.
+
+    That is the backdrop of `other`, so that a cut-out reference fits a render on black as well as one on
+    white. When `other` is see-through too, both lie on white.
+    """
+    width, height, pixels, _warnings = other
+    if sum(pixel[3] < 245 for pixel in pixels) > 0.03 * len(pixels):  # as build_foreground_mask decides it
+        return WHITE
+    return tuple(round(channel) for channel in sample_corner_background(width, height, pixels)[0])
+
+
+def load_luma(png_path: Path, size: int, page: tuple[int, int, int] = WHITE) -> list[float]:
+    """Area-average Rec.709 luma onto a size×size grid, normalized 0..1; `page` shows through see-through pixels."""
     width, height, pixels, _warn = load_image(png_path)
     acc = [0.0] * (size * size)
     cnt = [0] * (size * size)
     columns = axis_cells(width, size)
     rows = axis_cells(height, size)
-    for idx, (r, g, b, _a) in enumerate(pixels):
+    for idx, (r, g, b, _a) in enumerate(over_page(pixels, page)):
         x = idx % width
         y = idx // width
         if y >= height:
@@ -288,12 +300,13 @@ def evaluate(reference_png: Path, render_png: Path) -> dict[str, Any]:
     """Run all deterministic signals and combine into a verdict + routing action."""
     ref_mask, ref_mask_warnings = load_mask(reference_png)
     ren_mask, ren_mask_warnings = load_mask(render_png)
-    ref_luma = load_luma(reference_png, LUMA_SIZE)
-    ren_luma = load_luma(render_png, LUMA_SIZE)
-    ref_edge = load_luma(reference_png, EDGE_SIZE)
-    ren_edge = load_luma(render_png, EDGE_SIZE)
-    rw, rh, rpx, _ = load_image(reference_png)
-    vw, vh, vpx, _ = load_image(render_png)
+    reference, render = load_image(reference_png), load_image(render_png)
+    (rw, rh, rpx, _), (vw, vh, vpx, _) = reference, render
+    ref_page, ren_page = page_behind(render), page_behind(reference)
+    ref_luma = load_luma(reference_png, LUMA_SIZE, ref_page)
+    ren_luma = load_luma(render_png, LUMA_SIZE, ren_page)
+    ref_edge = load_luma(reference_png, EDGE_SIZE, ref_page)
+    ren_edge = load_luma(render_png, EDGE_SIZE, ren_page)
 
     iou = silhouette_iou(ref_mask, ren_mask)
     prop = proportion_delta(bbox_of(ref_mask), bbox_of(ren_mask))
@@ -312,7 +325,9 @@ def evaluate(reference_png: Path, render_png: Path) -> dict[str, Any]:
     flat_ref = flat_fraction(ref_luma, LUMA_SIZE)
     flat_ren = flat_fraction(ren_luma, LUMA_SIZE)
     flat = max(0.0, 1.0 - abs(flat_ren - flat_ref) * 4.0)
-    phash_sim = normalized_similarity(phash_from_image(rw, rh, rpx), phash_from_image(vw, vh, vpx))
+    phash_sim = normalized_similarity(
+        phash_from_image(rw, rh, rpx, page=ref_page), phash_from_image(vw, vh, vpx, page=ren_page)
+    )
     ssim = global_ssim(ref_luma, ren_luma)
     edges = edge_overlap(ref_edge, ren_edge, EDGE_SIZE)
     blow = blowout_parity(ref_luma, ren_luma)
@@ -321,7 +336,7 @@ def evaluate(reference_png: Path, render_png: Path) -> dict[str, Any]:
     # if it errors it degrades to absent (must-not-block, R-OSIM-EFFORT). It is the one
     # signal that stays meaningful for photo-vs-procedural where IoU/SSIM/edge collapse.
     try:
-        objectness: float | None = objectness_similarity(reference_png, render_png)
+        objectness: float | None = objectness_similarity(reference_png, render_png, ref_page, ren_page)
     except Exception:
         objectness = None
 

@@ -89,7 +89,7 @@ class ReferenceAdmissionTest(unittest.TestCase):
 
     def test_rejects_no_isolable_subject(self):
         # all-background: build_foreground_mask's fallback treats every pixel as
-        # foreground → coverage saturates → "no background to segment" rejection.
+        # foreground → coverage saturates → rejected as holding no subject.
         p = self.dir / "blank.png"
         write_rgb_png(p, 200, 200, lambda x, y, w, h: (255, 255, 255))
         v = check_admission(p)
