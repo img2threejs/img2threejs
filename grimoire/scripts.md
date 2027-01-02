@@ -25,6 +25,30 @@ The acceptance score always comes from the agent's own vision inspecting the com
   Use `--status skipped --reason "..."` only when a step is genuinely not applicable.
 - `next.py --state .img2threejs/state.json [spec.json]` is the mandatory start/resume gate. It
   derives correction counts from `reviewHistory` and exits 3 at the per-pass or total hard ceiling.
+- `state.py verify --state .img2threejs/state.json` checks the `integrity` record every state write
+  stores in `state.json`: a digest over the content plus one history row per write (step, status,
+  completed count). `status`, `mark` and `next.py` exit 2 with `tampered` when the file was edited
+  directly, or when `currentStep`/`status` disagree with the checklist. This detects a careless edit,
+  not a deliberate one. Never edit `state.json`; move the checklist only through `state.py`. The
+  history keeps the most recent 200 writes, so on a very long run the earliest transitions roll off
+  while the digest still covers the current content. The stage tools that read state to act on it
+  (`run_gates.py`, `emit_target.py`, `textured/generate.py`, `textured/decide.py`,
+  `textured/deliver.py`) go through the same check and refuse a tampered file.
+- `state.py verify --reseal --state .img2threejs/state.json` is the supported way out of a `tampered`
+  report. It re-derives `status`/`currentStep` from the checklist, records the reseal as a history
+  row, and writes a fresh integrity record, after which the tools accept the file again. The tamper
+  message names this command.
+- **Mixing core versions on one workspace needs a reseal.** A core too old to maintain the integrity
+  record writes `state.json` without updating it, leaving a stale record that the current tools then
+  report as `tampered` — indistinguishable from a hand edit, so it is not told apart automatically.
+  Run `verify --reseal` once after the older core wrote, then keep using one core for the workspace.
+- **Concurrent saves are last-writer-wins.** The integrity record is tamper evidence for edits made
+  outside the state tools; it is not a lock. `state.py` assumes one writer per workspace. If two
+  tools load the same `state.json` and both save, each seals a valid record and the second rename
+  wins, so the first write is silently lost and the file still verifies — `seq` only counts writes
+  in a chain, it is not a compare-and-swap token. This is intended for the single-image flow. The
+  routed multi-object flow is the one that writes shared state concurrently, and `route_parent.py`
+  guards those writes with a compare-and-swap before the rename instead.
 
 Defaults are 3 `refine-spec`/`refine-code` decisions per pass and 6 total. These are safety limits,
 not targets; stop earlier on success, repeated defects, oscillation, or plateau.

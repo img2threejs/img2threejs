@@ -29,7 +29,8 @@ import route_parent
 
 WORKFLOW = "native-character-v1"
 ROUTE = "character:native"
-LEGACY_STATE_SHA = "69a678b7a5e1dc112a2d348a3cd6d45eea411f919e79877c1bd8d1bfb405c441"
+# The state bytes include the integrity record every save_state write adds (#175).
+LEGACY_STATE_SHA = "300ec9c315d04d8c591b2af145ba295c4e87264229f48502ae3116e8bfc36aa3"
 LEGACY_STDOUT_SHA = "d8da0badcc407e7379f02a5e6e6437aa091031a3d1e1a13f61aecea1a2f22cd2"
 
 

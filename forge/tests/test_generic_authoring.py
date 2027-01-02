@@ -161,6 +161,8 @@ class GenericAuthoring(unittest.TestCase):
         row = next(row for row in state["checklist"] if row["id"] == AUTHORING_STEP)
         row["command"] = command
         state.update(fields)
+        # A legacy row comes from a state written before integrity records existed (#175).
+        state.pop("integrity", None)
         self.write_json(self.state_file, state)
 
     def displayed_command(self, step=AUTHORING_STEP):
@@ -294,7 +296,10 @@ class GenericAuthoring(unittest.TestCase):
         projection = next(row for row in before["checklist"] if row["id"] == "projection-route")
         projection.update(status="skipped", reason="The synthetic block has a uniform color and no surface pattern")
         row["command"] = LEGACY_GENERIC_COMMAND.replace(" --augmentation spec-augmentation.json --domain generic", "")
-        self.assertEqual(self.state_file.read_bytes(), (json.dumps(before, indent=2, ensure_ascii=False) + "\n").encode())
+        after = self.read_json(self.state_file)
+        # Each save chains a new integrity record (#175); compare everything else.
+        self.assertEqual(after.pop("integrity")["seq"], before.pop("integrity")["seq"] + 1)
+        self.assertEqual(after, before)
         self.assert_authors_generic_spec(assessment)
 
     def test_near_match_rows_keep_their_commands_after_a_mark(self):

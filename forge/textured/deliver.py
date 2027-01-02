@@ -21,7 +21,7 @@ from pathlib import Path  # noqa: E402
 
 import _common as C  # noqa: E402
 import _chain as chain  # noqa: E402
-from workflow_state import load_state, WorkflowStateError  # noqa: E402
+from workflow_state import load_verified_state, WorkflowStateError  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
 from console import use_utf8_output  # noqa: E402
@@ -29,7 +29,7 @@ from console import use_utf8_output  # noqa: E402
 
 def accepted_generation(workspace, state_path, explicit):
     try:
-        state = load_state(C.workspace_state(workspace, state_path))
+        state = load_verified_state(C.workspace_state(workspace, state_path))
     except WorkflowStateError as error:
         raise C.TexturedError(str(error)) from None
     block = state.get("textured") or {}

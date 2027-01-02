@@ -32,7 +32,7 @@ from pathlib import Path  # noqa: E402
 
 import _common as C  # noqa: E402
 from textured_profile import MAX_GENERATIONS, MIN_GENERATIONS  # noqa: E402
-from workflow_state import WorkflowStateError, load_state  # noqa: E402
+from workflow_state import WorkflowStateError, load_verified_state  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
 from console import use_utf8_output  # noqa: E402
@@ -79,13 +79,13 @@ def copy_asset(model_file, model_dir, raw):
 def generation_cap(args, state_path):
     """``(cap, state)``: the workflow state's ceiling; ``--max-generations`` can only lower it.
 
-    Fails closed: the cap is read from a state that must exist and validate (``load_state``), and its
-    ``textured.maxGenerations`` must be an int within 1..8, the range ``state.py init`` allows. A missing,
-    unreadable or invalid state, or an edited cap outside that range, refuses the recording; there is no
-    default to fall back on.
+    Fails closed: the cap is read from a state that must exist, validate, and pass the integrity
+    check (``load_verified_state``), and its ``textured.maxGenerations`` must be an int within 1..8,
+    the range ``state.py init`` allows. A missing, unreadable, tampered, or invalid state, or an
+    edited cap outside that range, refuses the recording; there is no default to fall back on.
     """
     try:
-        state = load_state(state_path)
+        state = load_verified_state(state_path)
     except (WorkflowStateError, OSError, ValueError) as error:
         raise C.TexturedError(f"cannot read the generation cap from {state_path}: {error}; "
                               "run `state.py init --profile textured` or pass the workspace's real --state") from None

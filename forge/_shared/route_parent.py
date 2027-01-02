@@ -46,8 +46,15 @@ try:  # POSIX advisory locking; absent on e.g. Windows. See state_lock().
 except ImportError:  # pragma: no cover - platform dependent
     fcntl = None
 
+import state_integrity
 from route_artifact import load_artifact
 from workflow_state import new_state, recompute, validate_state, attach_lifecycle_steps
+
+
+def _encode_parent(parent):
+    """Encode the parent state sealed with an integrity record, so a reader that goes through
+    load_verified_state sees the same tamper protection ordinary states get (#175 review, point 3)."""
+    return _encode({**parent, state_integrity.FIELD: state_integrity.sealed(parent)})
 
 
 class ParentError(ValueError):
@@ -606,7 +613,7 @@ class RouteParent:
                     _fail("existing-state-conflict")
             for path, data in writes:
                 _write(self.workspace, path, data)
-            _write(self.workspace, _PARENT, _encode(parent))
+            _write(self.workspace, _PARENT, _encode_parent(parent))
             return deepcopy(parent)
 
     def _validate_child(self, verify, receipt, descriptor, template):
@@ -740,5 +747,5 @@ class RouteParent:
                     row.update(status="done", evidence=[descriptor["statePath"], descriptor["artifactPath"]], reason="")
             recompute(parent)
             validate_state(parent)
-            _write(self.workspace, _PARENT, _encode(parent), replace=True)
+            _write(self.workspace, _PARENT, _encode_parent(parent), replace=True)
             return deepcopy(parent)
