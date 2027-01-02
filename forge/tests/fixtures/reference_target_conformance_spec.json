@@ -1181,7 +1181,7 @@
       "topologyClass": "surface-relief",
       "topologyRationale": "Thin raised band molded onto the lid's outer face; relief on a host surface, not an independent volume.",
       "geometryDescriptor": {
-        "topologyIntent": "thin rounded raised band, instanced 3x via lidRidgeArray",
+        "topologyIntent": "thin rounded raised band; one of the three on the real lid",
         "edgeTreatment": {
           "type": "rounded",
           "bevelRadius": 0.006,
@@ -2906,53 +2906,7 @@
       ]
     }
   ],
-  "repetitionSystems": [
-    {
-      "id": "latchMirrorPair",
-      "kind": "mirror-array",
-      "count": 2,
-      "pitch": 0.6,
-      "axis": "+X",
-      "target": "latch",
-      "realization": "Author 'latch' once at x=-0.3; mirror across the vertical center plane to produce the right-hand latch at x=+0.3 in the generated factory.",
-      "evidence": [
-        "closed-front-3q"
-      ],
-      "confidence": 0.75,
-      "buildsGeometry": true,
-      "instances": 2
-    },
-    {
-      "id": "lidRidgeArray",
-      "kind": "linear-array",
-      "count": 3,
-      "pitch": 0.09,
-      "axis": "+Z",
-      "target": "lidRidge",
-      "realization": "Instance 'lidRidge' 3x evenly spaced across the lid depth.",
-      "evidence": [
-        "closed-front-3q"
-      ],
-      "confidence": 0.8,
-      "buildsGeometry": true,
-      "instances": 3
-    },
-    {
-      "id": "lidFastenerRow",
-      "kind": "linear-array",
-      "count": 4,
-      "pitch": 0.26,
-      "axis": "+X",
-      "target": "lidFastener",
-      "realization": "THREE.InstancedMesh of 'lidFastener' along the lid's front-bottom lip.",
-      "evidence": [
-        "closed-front-3q"
-      ],
-      "confidence": 0.55,
-      "buildsGeometry": true,
-      "instances": 4
-    }
-  ],
+  "repetitionSystems": [],
   "buildPasses": [
     {
       "id": "blockout",

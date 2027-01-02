@@ -154,6 +154,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `userData.rig.bones.head` left the face behind. The pivots now hang on their bones. Nothing moves at
   rest or in the authored pose of a template character. Turn the bone alone: `nodes[id]` of a part with
   a bone is now placed relative to that bone. Generate the factory again to get it.
+- Name every repeated part that is not built as written. `repetitionSystems` builds one layout, a ring about
+  the parent's pivot, as the construction guide says. A row, a grid, a path, a list of positions, a mirrored
+  pair or a ring without a radius put all copies on one point, a missing `count` or an unknown `level` built
+  none, and strict quality passed. Strict quality now reports these, and an unknown `parent` or `material`,
+  a bad `axis`, and a layout field the factory does not read. **A spec that passed can now fail**: author
+  those parts as named components and list them in `elementComponentIds`. A `count` that is no number is a
+  validation error instead of a crash.
+  - Copies in a ring about X or a slanted axis are all turned alike. Before, each was rolled by a
+    different amount, 45 degrees at the worst. A cone or card in a ring about Z that faces -X is no longer
+    turned over.
+  - A ring waits for the pass that builds its parent instead of standing on the root until then, and a system
+    with `buildsGeometry: false` or `realization: "map-only"` builds nothing. Other rings keep their code.
 - Define `torso` in the character contract as shoulder line to hip line, which is what the template
   builds. Say on starting from the template that it is a neutral two-legged adult and not a reading of
   the image, and in the README that one photo is not one pass.

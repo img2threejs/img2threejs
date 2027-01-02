@@ -44,6 +44,10 @@ from validate_sculpt_spec import (
     TORUS_RING_RADIUS,
     VALID_PRIMITIVES,
     authored_attachment_path,
+    realised_part_ids,
+    repetition_already_built,
+    repetition_count,
+    repetition_declared_flat,
     scale_triple,
     size_from_dimensions,
     torus_tube_radius,
@@ -2365,40 +2369,44 @@ def stamped(text: str) -> str:
     return f"{body}\n{STAMP}{hashlib.sha256(body.encode('utf-8')).hexdigest()}\n"
 
 
-def _realised_part_ids(components: list[dict[str, Any]]) -> set[str]:
-    """Ids that already exist as built geometry: components in their own right, plus the SDF
-    primitives that make up an implicit component. A repetition system naming these is describing
-    parts that have already been authored, not asking for new ones."""
-    realised_ids = {str(c.get("id")) for c in components if isinstance(c, dict)}
-    for component in components:
-        if not isinstance(component, dict):
-            continue
-        descriptor = component.get("geometryDescriptor")
-        sdf = descriptor.get("sdf") if isinstance(descriptor, dict) else None
-        for primitive in (sdf or {}).get("primitives", []) or []:
-            if isinstance(primitive, dict) and primitive.get("id"):
-                realised_ids.add(str(primitive["id"]))
-    return realised_ids
-
-
-def _repetition_already_built(system: dict[str, Any], realised_ids: set[str]) -> bool:
-    element_ids = [str(e) for e in (system.get("elementComponentIds") or []) if e]
-    return bool(element_ids) and all(e in realised_ids for e in element_ids)
-
-
 def _instanced_repetition_primitive(
-    system: dict[str, Any], allowed_levels: set[str], realised_ids: set[str]
+    system: dict[str, Any], allowed_levels: set[str], realised_ids: set[str], waiting_ids: set[str]
 ) -> str | None:
     """The primitive a repetition system is instanced with in this pass, or None if it is skipped.
 
+    waiting_ids are the components a later pass builds. A system whose parent is one of them waits
+    for it: its placement is in that parent's frame, so on the root it would stand in the wrong place.
+
     Shared by the helper gate and the emitter in generate(), so they cannot disagree about which
     build*() helpers the output calls."""
-    if _repetition_already_built(system, realised_ids):
+    if repetition_already_built(system, realised_ids) or repetition_declared_flat(system):
         return None
-    if str(system.get("level") or "meso") not in allowed_levels or int(system.get("count") or 0) <= 0:
+    if str(system.get("level") or "meso") not in allowed_levels or (repetition_count(system) or 0) <= 0:
+        return None
+    parent_id = str(system.get("parent") or "root")
+    if parent_id != "root" and parent_id in waiting_ids:
         return None
     primitive = str(system.get("primitive") or "box")
     return primitive if primitive in VALID_PRIMITIVES else "box"
+
+
+def _ring_needs_rigid_turn(axis: str, primitive: str, scale: str, count: int, start_deg: float) -> bool:
+    """Whether the shortest turn from +X to each copy's outward direction leaves copies twisted.
+
+    On a ring about Y that turn is the ring's own. Off Y and Z it is not: copies also roll about
+    their outward direction, by a different amount at each angle. About Z only the copy facing -X
+    is affected, turned over about Y instead of Z, which shows on shapes that are not the same
+    upside down. Every other ring keeps the output it always had."""
+    x, y, z = (float(value) for value in axis.split(", "))
+    if x == 0 and z == 0:
+        return False
+    if primitive in {"sphere", "ellipsoid"} and len(set(scale.split(", "))) == 1:
+        return False
+    if x == 0 and y == 0:
+        if primitive in {"box", "sphere", "ellipsoid", "cylinder", "capsule", "torus"}:
+            return False
+        return any(abs((start_deg + i * 360 / count) % 360 - 90) < 1e-3 for i in range(count))
+    return True
 
 
 def generate(spec: dict[str, Any], pass_id: str) -> str:
@@ -2497,10 +2505,11 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
     }
     # Repetition systems call geometry_for() too, without being components.
     allowed_levels = PASS_LEVELS.get(pass_id, {"macro"})
-    realised_ids = _realised_part_ids(all_components)
+    realised_ids = realised_part_ids(all_components)
+    waiting_ids = {str(c.get("id")) for c in all_components} - {str(c.get("id")) for c in components}
     for system in spec.get("repetitionSystems", []):
         if isinstance(system, dict):
-            repetition_primitive = _instanced_repetition_primitive(system, allowed_levels, realised_ids)
+            repetition_primitive = _instanced_repetition_primitive(system, allowed_levels, realised_ids, waiting_ids)
             if repetition_primitive is not None:
                 used_primitives.add(repetition_primitive)
     implicit_components = [
@@ -3922,7 +3931,7 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
         #
         # Skipping requires ALL members to be realised, so a genuine instancing system — whose
         # members are deliberately not authored one by one — still emits.
-        if _repetition_already_built(system, realised_ids):
+        if repetition_already_built(system, realised_ids):
             element_ids = [str(e) for e in system["elementComponentIds"] if e]
             lines.append(
                 f"  // repetition system {json.dumps(str(system.get('id') or f'rep_{rep_index}'))} "
@@ -3930,7 +3939,7 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
                 "not instanced."
             )
             continue
-        primitive = _instanced_repetition_primitive(system, allowed_levels, realised_ids)
+        primitive = _instanced_repetition_primitive(system, allowed_levels, realised_ids, waiting_ids)
         if primitive is None:
             continue
         level = str(system.get("level") or "meso")
@@ -3938,7 +3947,7 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
         if parent_id not in known_ids and parent_id != "root":
             parent_id = "root"
         placement = system.get("placement", {}) if isinstance(system.get("placement"), dict) else {}
-        count = int(system["count"])
+        count = repetition_count(system) or 0
         rep_material = str(system.get("material") or next(iter(materials.keys()), "base"))
         scale = system.get("instanceScale", [0.1, 0.1, 0.1])
         axis = placement.get("axis", [0, 0, 1])
@@ -3946,6 +3955,10 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
         start_deg = placement.get("startAngleDeg", 0)
         mode = str(placement.get("mode") or "radial")
         rep_var = f"rep_{rep_index}"
+        rigid_turn = _ring_needs_rigid_turn(
+            vector(axis, [0, 0, 1]), primitive, vector(scale, [0.1, 0.1, 0.1]), count,
+            float(start_deg) if isinstance(start_deg, (int, float)) else 0.0,
+        )
         lines.extend(
             [
                 "",
@@ -3975,11 +3988,18 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
                 "    const _p = new THREE.Vector3();",
                 "    const _q = new THREE.Quaternion();",
                 "    const _s = new THREE.Vector3(scl[0], scl[1], scl[2]);",
+                *(
+                    ["    const _first = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(1, 0, 0), perp);"]
+                    if rigid_turn
+                    else []
+                ),
                 f"    for (let i = 0; i < {count}; i++) {{",
                 f"      const ang = (({float(start_deg) if isinstance(start_deg,(int,float)) else 0.0}) + (i * 360) / {count}) * Math.PI / 180;",
                 "      const dir = perp.clone().applyQuaternion(new THREE.Quaternion().setFromAxisAngle(axis, ang));",
                 "      _p.copy(radius > 0 ? dir.clone().multiplyScalar(radius * 0.5) : new THREE.Vector3());",
-                "      _q.setFromUnitVectors(new THREE.Vector3(1, 0, 0), dir);",
+                "      _q.setFromAxisAngle(axis, ang).multiply(_first);"
+                if rigid_turn
+                else "      _q.setFromUnitVectors(new THREE.Vector3(1, 0, 0), dir);",
                 "      _m.compose(_p, _q, _s);",
                 "      cluster.setMatrixAt(i, _m);",
                 "    }",

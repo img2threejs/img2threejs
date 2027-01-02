@@ -59,7 +59,9 @@ Normal: checks required fields, score ranges, material refs, component IDs, pare
 transforms, primitive names (warnings allowed). `--strict-quality`: promotes quality warnings to
 errors — blocks code gen when the spec is too shallow for its contract (min macro/meso/micro
 counts, material layers, repetition systems, review viewpoints, non-generic feature targets,
-material-pass locality, lighting-pass real lights). Fix per `intake/quality_contract.md`.
+material-pass locality, lighting-pass real lights). Fix per `intake/quality_contract.md`. It also names each
+`repetitionSystems` entry that builds nothing, puts its copies on one point, or has a parent, material or
+layout field the factory cannot use. Only a ring (`placement.mode: radial`) is built.
 
 ## stage3_build/orchestrate_passes.py
 - `status spec.json` — current unlocked pass + required evidence.

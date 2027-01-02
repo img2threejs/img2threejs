@@ -31,8 +31,9 @@ Edge treatment, not a texture trick - light catches a real chamfer.
   shows a crisp bright line along an edge, the bevel must be real geometry, not a normal map.
 
 ### fastener (screw / rivet / bolt)
-Repeated small parts - always an instanced system, never one-off meshes.
-- `InstancedMesh`, `count`, spacing/distribution (linear, radial, grid), head shape
+Repeated small parts - a ring is an instanced system (`repetitionSystems`); the factory builds no
+other layout, so a row or grid is one named component per head.
+- Record `count`, spacing/distribution (linear, radial, grid), head shape
   (hemisphere, flat, hex), recess (raised vs countersunk), material (usually metal, low
   roughness at the head crown).
 - Confidence should reflect whether every instance is visible or only a legible subset
@@ -61,7 +62,7 @@ Construction line where two surfaces meet (molded parts, fabric panels, armor pl
 ### stitch (fabric stitch)
 - `component.localFeatures`: small repeated bumps or a dashed groove along a seam path;
   usually paired with a `linework: painted line` for the thread color contrast.
-- Instance or repeat along a curve like a fastener row, but finer spacing.
+- Place them along the curve one by one like a fastener row, but finer spacing.
 
 ### stain (dirt / patina / discolour / faded)
 Always a `material.localOverrides` region, described with these sub-fields:

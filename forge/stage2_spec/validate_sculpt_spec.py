@@ -2907,11 +2907,161 @@ def _has_gloss_response(spec: dict[str, Any]) -> bool:
     return False
 
 
+def realised_part_ids(components: list[dict[str, Any]]) -> set[str]:
+    """Ids that already exist as built geometry: components in their own right, plus the SDF
+    primitives that make up an implicit component. A repetition system naming these is describing
+    parts that have already been authored, not asking for new ones."""
+    realised_ids = {str(c.get("id")) for c in components if isinstance(c, dict)}
+    for component in components:
+        if not isinstance(component, dict):
+            continue
+        descriptor = component.get("geometryDescriptor")
+        sdf = descriptor.get("sdf") if isinstance(descriptor, dict) else None
+        primitives = sdf.get("primitives") if isinstance(sdf, dict) else None
+        for primitive in primitives if isinstance(primitives, list) else []:
+            if isinstance(primitive, dict) and primitive.get("id"):
+                realised_ids.add(str(primitive["id"]))
+    return realised_ids
+
+
+def repetition_already_built(system: dict[str, Any], realised_ids: set[str]) -> bool:
+    members = system.get("elementComponentIds")
+    element_ids = [str(e) for e in members if e] if isinstance(members, list) else []
+    return bool(element_ids) and all(e in realised_ids for e in element_ids)
+
+
+def repetition_declared_flat(system: dict[str, Any]) -> bool:
+    """Whether the author says a repetition system is drawn on a map and builds no geometry."""
+    return system.get("realization") == "map-only" or system.get("buildsGeometry") is False
+
+
+def repetition_count(system: dict[str, Any]) -> int | None:
+    """How many copies the factory instances, or None when count is not a number at all."""
+    try:
+        return int(system.get("count") or 0)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+# Read by nothing in the factory, and each says where the copies stand or what is copied.
+UNREAD_REPETITION_FIELDS = (
+    "target", "attachment", "transform", "position", "positions", "axis", "radius", "pitch", "spacing",
+    "geometry", "geometryDescriptor",
+)
+REPETITION_ADVICE = (
+    "Only a ring about the parent's pivot is built: placement {mode: 'radial', axis: [x, y, z], radius}, "
+    "where radius is twice the distance of a copy from the pivot, or 0 for bars or cards that cross at it. "
+    "Author the parts of a row, a grid, a path or a mirrored pair as named components and list them in "
+    "elementComponentIds"
+)
+
+
+def _hub_copies_coincide(system: dict[str, Any], axis: list[float], count: int) -> bool:
+    """Whether copies at radius 0, each turned about the axis, all look like the first one.
+
+    Crossed cards, bars or spokes through the hub are written with radius 0, and turning them is the layout.
+    """
+    size = system.get("instanceScale")
+    if not (isinstance(size, list) and len(size) == 3 and all(map(is_number, size))):
+        size = [1, 1, 1]
+    primitive = str(system.get("primitive") or "box")
+    if sum(1 for value in axis if value) > 1:
+        return False
+    along = 2 if axis[2] else 1  # which of its own axes a copy has along the ring's: see the emitted turn
+    first, second = size[0], size[3 - along]
+    if primitive == "plane-card" and along == 1:
+        second = 0
+    if first != second:
+        return 2 % count == 0
+    if primitive in {"sphere", "ellipsoid"} or (along == 1 and primitive in {"cylinder", "cone", "capsule", "torus"}):
+        return True
+    if primitive == "cone":
+        return False
+    return size[along] > 0.5 * first or 4 % count == 0
+
+
+def _repetition_layout_fault(system: dict[str, Any], count: int) -> str | None:
+    """Why the copies would not stand where the author put them, or None for a ring that is built as written."""
+    placement = system.get("placement")
+    if placement is not None and not isinstance(placement, dict):
+        return f"placement is not an object, so all {count} copies stand on one point"
+    placement = placement or {}
+    radius = placement.get("radius")
+    open_ring = is_number(radius) and 0 < radius < math.inf
+    where = "stand in a ring" if open_ring else "stand on one point"
+    mode = placement.get("mode")
+    if mode is not None and str(mode).strip().lower() not in {"radial", "ring", "circular"}:
+        return f"placement.mode {mode!r} is not built; all {count} copies {where}"
+    axis = placement.get("axis")
+    if axis is not None and not (
+        isinstance(axis, list) and len(axis) == 3 and any(axis)
+        and all(is_number(value) and math.isfinite(value) for value in axis)
+    ):
+        zero = isinstance(axis, list) and axis == [0, 0, 0]
+        return (
+            f"placement.axis {axis!r} is not a direction; "
+            + (f"all {count} copies stand on one point" if zero or not open_ring else "the ring is about +Z")
+        )
+    if not open_ring:
+        through_hub = is_number(radius) and radius == 0  # Left out, it is more likely to be forgotten.
+        if not through_hub or _hub_copies_coincide(system, axis or [0, 0, 1], count):
+            return f"placement.radius is {radius!r}, not above 0; all {count} copies stand on one point"
+    def says_something(value: Any) -> bool:
+        """Not a zero, or a list of zeros: the pivot itself, where the ring stands anyway."""
+        return any(value) if isinstance(value, list) and all(map(is_number, value)) else bool(value)
+
+    unread = [key for key in UNREAD_REPETITION_FIELDS if says_something(system.get(key))] + [
+        f"placement.{key}"
+        for key, value in placement.items()
+        if key not in {"mode", "axis", "radius", "startAngleDeg"}
+        and (is_number(value) or (isinstance(value, list) and value and is_number(value[0])))
+        and says_something(value) and not (key == "count" and value == count)
+    ]
+    return f"the factory does not read {', '.join(unread)}; remove what the ring does not need" if unread else None
+
+
+def validate_repetition_layout(spec: dict[str, Any], errors: list[str], warnings: list[str]) -> None:
+    """Name every repetition system the factory leaves out or does not place as written."""
+    systems = spec.get("repetitionSystems")
+    if not isinstance(systems, list):
+        return
+    components = [item for item in spec.get("componentTree", []) if isinstance(item, dict)]
+    component_ids = {str(item.get("id")) for item in components}
+    material_ids = {str(item.get("id")) for item in spec.get("materials", []) if isinstance(item, dict)}
+    realised_ids = realised_part_ids(components)
+    for index, system in enumerate(systems):
+        if not isinstance(system, dict):
+            continue
+        if repetition_already_built(system, realised_ids) or repetition_declared_flat(system):
+            continue
+        label = f"repetitionSystems[{index}] {system.get('id')!r}"
+        count = repetition_count(system)
+        if count is None:
+            errors.append(f"{label} count must be a whole number, not {system.get('count')!r}")
+            continue
+        level = system.get("level") or "meso"
+        if count < 1:
+            warnings.append(f"quality: {label} builds nothing: count is {system.get('count')!r}, not 1 or more")
+            continue
+        if level not in ("macro", "meso", "micro"):
+            warnings.append(f"quality: {label} builds nothing: level {level!r} is not macro, meso or micro")
+            continue
+        parent = system.get("parent") or "root"
+        if parent != "root" and str(parent) not in component_ids:
+            warnings.append(f"quality: {label} parent {parent!r} is not a component; the copies go on the root")
+        material = system.get("material")
+        if material and str(material) not in material_ids:
+            warnings.append(f"quality: {label} material {material!r} is not in materials; the copies are plain grey")
+        fault = _repetition_layout_fault(system, count) if count > 1 else None
+        if fault:
+            warnings.append(f"quality: {label}: {fault}. {REPETITION_ADVICE}")
+
+
 def _has_repetition_or_small_parts(spec: dict[str, Any]) -> bool:
     for repetition in spec.get("repetitionSystems", []):
         if not isinstance(repetition, dict):
             continue
-        if repetition.get("realization") == "map-only" or repetition.get("buildsGeometry") is False:
+        if repetition_declared_flat(repetition):
             continue
         if repetition.get("geometry") is not None or repetition.get("instances") is not None or repetition.get("buildsGeometry") is True:
             return True
@@ -3209,6 +3359,7 @@ def validate_spec(spec: dict[str, Any]) -> tuple[list[str], list[str]]:
     if performance is not None and not isinstance(performance, dict):
         errors.append("performanceBudget must be an object")
     validate_quality_depth(spec, errors, warnings)
+    validate_repetition_layout(spec, errors, warnings)
     validate_detail_inventory(spec, errors, warnings)
     validate_character_track(spec, errors, warnings)
     validate_rig_admission(spec, errors, warnings)

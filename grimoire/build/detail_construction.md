@@ -69,7 +69,7 @@ or a network connection. It is not evidence that one image alone recovers that c
 | Flat stock with a through-cut | `extrude` with `geometryDescriptor.profile2D`; the emitter does not bevel the front/back rims. | Shape a rolled edge in product TypeScript; a blind recess needs its own real floor and walls, not a through-cut. |
 | Changing elliptical section that tapers | `tapered-sweep` with `geometryDescriptor.taperedSweep.stations`: `{position, rx, rz, twist}` (`twist` in degrees, optional). | Strict rejects "stations barely taper" if `min(max(rx,rz))/max(max(rx,rz))` over all stations exceeds 0.55. Don't force a taper: use a `tube` for a constant circular section, a TS loft for other sections, or [SDF smooth union](implicit_sdf_modeling.md) for one welded soft volume, not thin layers or sliding joints. |
 | Softened built-in solid | `geometryDescriptor.subdivide` on supported box, sphere, ellipsoid, cylinder, cone or capsule. | There is no spec-native cage. Loft/lathe/extrude cannot be statically budgeted for subdivision; don't stack it on SDF. Shape an explicit TS surface or inspect a local Blender cage first. |
-| Repeated details | `repetitionSystems` is radial. Check the parent is in the emitting pass or the repeat can fall back to root. | Use explicit named components or a TS array for a straight row. A `placement.mode` label does not change the emitter. |
+| Repeated details | `repetitionSystems` builds a ring about the parent's pivot; `placement.radius` is twice a copy's distance from it. The repeat waits for the pass that builds its parent. | Use explicit named components or a TS array for a straight row, a grid, a path or a mirrored pair. A `placement.mode` label does not change the emitter; strict quality names a repeat that is not built as written. |
 | Pressed flutes in a turned wall | [Form the relief in one continuous wall](geometry_patterns.md#continuous-relief-on-a-turned-wall). | Use separate repeats for real attachments with gaps; leave grain and paint to the finish. |
 
 If the generator reports `BLOCKED`, correct the cited spec issue and rebuild the unlocked pass; do
@@ -119,8 +119,9 @@ grip = radial_grip(id="timer-dial-grip", parent="timer-dial", material="grip-rub
   local Z=0 to 5. Align the dial's +Y pivot with the aperture's +Z normal (a +π/2 X rotation in
   the plate frame); put its origin at the chosen seat offset and center it on `(3, 0)` in that frame.
 - Insert `grip` once in top-level `repetitionSystems`, not in the part descriptor. Check unique IDs
-  and existing parent/material IDs, including the `timer-dial` pivot in the micro pass that emits
-  the repeat. If the parent is absent in that pass, the emitter can attach it to the root. Instance
+  and existing parent/material IDs: an unknown parent puts the repeat on the root, an unknown material
+  makes it grey, and strict quality reports both. Before the pass that builds the parent, the repeat is
+  left out. Instance
   dimensions and pitch are absolute parent-local units, not multipliers of baked mesh scale. The
   helper writes `placement.radius` as twice the physical pitch radius; phase zero starts at +X,
   advancing toward −Z about +Y. Register the index and detents to that datum. One named cluster has
