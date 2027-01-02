@@ -436,7 +436,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Set the core version to `2.5.1` in the skill, README badge and new routing records.
 
-## npm CLI 0.3.0 — Unreleased
+## npm CLI 0.3.0 — 2026-12-19
 
 - The npm tarball now also ships the browser mesh exporters
   (`runtime/scripts/export_mesh_geometry.mjs`, `export_mesh_buffers.mjs` and their shared
