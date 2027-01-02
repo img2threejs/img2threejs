@@ -11,7 +11,8 @@ attempted).
 - **`continuous-sculpt`** — a single, smoothly-varying volume with no internal seams or panel
   breaks: a horn, a smooth organic bulge, a worn stone, a revolved vessel. Never `box`/`cylinder`/
   `cone` — use `lathe` (rotationally symmetric), `extrude` (profile with depth), or `curve-sweep`
-  (follows a 3D path).
+  (follows a 3D path). A volume built from a `geometryDescriptor.sdf` is classed `implicit` instead, see
+  `grimoire/build/implicit_sdf_modeling.md`.
 - **`assembled-solid`** — a discrete rigid part with flat or simply-curved faces, genuinely built
   from a primitive: a crate, a cylindrical canister, a boxy chassis panel. `box`/`cylinder`/`cone`/
   `capsule`/`torus` are all fine here.

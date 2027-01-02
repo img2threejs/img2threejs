@@ -82,7 +82,10 @@ same ledger, so both always name the same current pass.
 First enforces `strict-quality`; if that gate fails it prints a machine-readable `BLOCKED` report,
 optionally writes it with `--blocked-report`, and does not create or overwrite the factory. It emits
 a TypeScript Three.js `Group` factory for the **current unlocked pass only**. Passing a
-future `--pass-id` fails until earlier passes are reviewed `continue`. Output exposes
+future `--pass-id` fails until earlier passes are reviewed `continue`. A pass builds the components of
+its levels (`blockout` macro; `structural-pass` and `proportion-lock` macro and meso; every other pass
+all three), plus those in its own or an earlier pass's `componentRefs`, those whose `fidelityTier` names
+the pass, and their parents. Output exposes
 `root.userData.sculptRuntime` (nodes/meshes/sockets/colliders/destructionGroups,
 plus hinges when the spec declares one) — hand-refine it.
 `--allow-nonstrict` is reserved for legacy test fixtures and must not be used for production output.

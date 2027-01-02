@@ -251,6 +251,18 @@ def validate_recessed_feature_topology(component_id: str, component: dict[str, A
             )
 
 
+def validate_sdf_is_built(component_id: str, component: dict[str, Any], errors: list[str]) -> None:
+    """At every schema version: the factory builds an SDF for topologyClass 'implicit' only."""
+    descriptor = component.get("geometryDescriptor")
+    topology_class = component.get("topologyClass")
+    if topology_class != "implicit" and isinstance(descriptor, dict) and isinstance(descriptor.get("sdf"), dict):
+        errors.append(
+            f"component {component_id!r} has geometryDescriptor.sdf but topologyClass={topology_class!r}, so the sdf "
+            f"would be ignored and a plain {component.get('primitive')!r} built instead; set topologyClass to "
+            "'implicit' to build the sdf, or remove the sdf"
+        )
+
+
 # Plan 1.5 — open-shell may not pair with a closed SDF: an SDF is a distance field to a
 # volume boundary and has no way to express zero thickness, so combining `topologyClass:
 # "open-shell"` with `geometryDescriptor.sdf` would silently thicken the membrane into a
@@ -1869,6 +1881,9 @@ def validate_components(
         # Plan 1.5: recessed-feature gate runs unconditionally (not schema-version gated like
         # topologyClass below) -- a flat patch faking a socket is a defect at any schema version.
         validate_recessed_feature_topology(component_id, component, errors)
+        # From schema 2.1 an open shell gets its own message below, which rightly does not suggest 'implicit'.
+        if component.get("topologyClass") != "open-shell" or not requires_topology_classification(spec):
+            validate_sdf_is_built(component_id, component, errors)
         if requires_topology_classification(spec):
             topology_class = component.get("topologyClass")
             topology_rationale = component.get("topologyRationale")

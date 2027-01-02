@@ -5,9 +5,11 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import sys
 import shutil
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -267,6 +269,151 @@ class SdfPrimitiveContractTest(unittest.TestCase):
         self.assertIn("setFromEuler", generated)
         self.assertIn(".invert()", generated)
 
+
+
+def union(left: str, right: str, **extra) -> dict:
+    return {"type": "smooth-union", "left": left, "right": right, "radius": 0.05, **extra}
+
+
+def cut(left: str, right: str, **extra) -> dict:
+    return {"type": "subtract", "left": left, "right": right, **extra}
+
+
+class EveryPartIsBuilt(unittest.TestCase):
+    """The mesh is the last operation. A part that one does not use used to disappear without a word."""
+
+    BODY = [
+        {"id": "torso", "type": "ellipsoid", "radii": [0.3, 0.45, 0.22]},
+        {"id": "head", "type": "sphere", "center": [0, 0.65, 0], "radius": 0.25},
+        {"id": "arm-l", "type": "capsule", "center": [0.36, 0.05, 0], "radius": 0.09, "height": 0.5},
+        {"id": "arm-r", "type": "capsule", "center": [-0.36, 0.05, 0], "radius": 0.09, "height": 0.5},
+    ]
+    CHAINED = [union("torso", "head", id="a"), union("a", "arm-l", output="b"), union("b", "arm-r")]
+
+    def errors(self, primitives, operations=None, topology="implicit", schema="2.1") -> list[str]:
+        spec = load_fixture()
+        spec["schemaVersion"] = schema
+        component = spec["componentTree"][0]
+        sdf = {"primitives": primitives, "resolution": 32}
+        if operations is not None:
+            sdf["operations"] = operations
+        component["geometryDescriptor"]["sdf"] = sdf
+        component["topologyClass"] = topology
+        return validate_spec(spec)[0]
+
+    def unused(self, operations, primitives=None) -> set[str]:
+        """The ids the one error names before it explains how to chain."""
+        errors = self.errors(primitives or self.BODY, operations)
+        self.assertEqual(len(errors), 1, errors)
+        named, advice = errors[0].split(". Chain the operations", 1)
+        self.assertIn("final smooth-union", advice)
+        return set(re.findall(r"'([^']+)'", named.split("does not use", 1)[1]))
+
+    def test_an_operation_chain_that_uses_every_part_is_valid(self) -> None:
+        self.assertEqual(self.errors(self.BODY, self.CHAINED), [])
+        # Two groups joined last, and a part used twice: every result is used, in any shape of tree.
+        pairs = [union("torso", "head", id="up"), union("arm-l", "arm-r", id="arms"), union("arms", "up")]
+        self.assertEqual(self.errors(self.BODY, pairs), [])
+        twice = [cut("torso", "head", id="a"), union("arm-l", "head", id="b"), union("a", "b", id="c"), union("c", "arm-r")]
+        self.assertEqual(self.errors(self.BODY, twice), [])
+        self.assertEqual(self.errors(self.BODY, [*self.CHAINED[:2], cut("arm-r", "b")]), [])
+
+    def test_without_operations_no_part_can_be_left_out(self) -> None:
+        self.assertEqual(self.errors(self.BODY), [])
+        self.assertEqual(self.errors(self.BODY, []), [])
+
+    def test_limbs_each_joined_to_the_torso_are_all_named_at_once(self) -> None:
+        star = [union("torso", "head"), union("torso", "arm-l", id="left"), union("torso", "arm-r")]
+        self.assertEqual(self.unused(star), {"head", "arm-l", "operation-0", "left"})
+
+    def test_a_hole_cut_from_the_uncut_body_is_named(self) -> None:
+        self.assertEqual(
+            self.unused([cut("torso", "head"), cut("torso", "arm-l")], self.BODY[:3]), {"head", "operation-0"}
+        )
+        self.assertEqual(self.errors(self.BODY[:3], [cut("torso", "head", id="a"), cut("a", "arm-l")]), [])
+
+    def test_a_group_that_is_never_joined_and_a_part_in_no_operation_are_named(self) -> None:
+        pairs = [union("torso", "head", id="upper"), union("arm-l", "arm-r", id="arms")]
+        self.assertEqual(self.unused(pairs), {"torso", "head", "upper"})
+        self.assertEqual(self.unused(self.CHAINED[:2]), {"arm-r"})
+
+    def test_a_broken_reference_is_reported_alone(self) -> None:
+        errors = self.errors(self.BODY, [union("torso", "haed")])
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("unknown SDF id 'haed'", errors[0])
+
+    def test_an_sdf_outside_the_implicit_class_is_refused_at_every_schema_version(self) -> None:
+        for topology, schema in (
+            ("continuous-sculpt", "2.1"), ("Implicit", "2.1"), (None, "2.1"), (None, "2.0"), ("open-shell", "2.0"),
+        ):
+            with self.subTest(topology=topology, schema=schema):
+                errors = [item for item in self.errors(self.BODY, self.CHAINED, topology, schema) if "ignored" in item]
+                self.assertEqual(len(errors), 1)
+                self.assertIn(f"topologyClass={topology!r}", errors[0])
+                self.assertIn("set topologyClass to 'implicit'", errors[0])
+        self.assertEqual(self.errors(self.BODY, self.CHAINED, schema="2.0"), [])
+        # A zero-thickness shell keeps the one message that does not send it to `implicit`.
+        self.assertFalse([item for item in self.errors(self.BODY, self.CHAINED, "open-shell") if "ignored" in item])
+
+    def test_the_documented_example_builds_every_part(self) -> None:
+        text = (ROOT.parent / "grimoire" / "build" / "implicit_sdf_modeling.md").read_text(encoding="utf-8")
+        example = json.loads(text.split("```json\n", 1)[1].split("```", 1)[0])
+        self.assertEqual(self.errors(example["primitives"], example["operations"]), [])
+        field = self.sample({key: example[key] for key in ("primitives", "operations", "resolution")},
+                            [part.get("center", [0, 0, 0]) for part in example["primitives"]])
+        self.assertTrue(all(value < 0 for value in field), field)
+
+    def sample(self, sdf, points) -> list[float]:
+        """Run the emitted field function. The stub has only the vector maths it needs and no rotation."""
+        node = shutil.which("node")
+        if node is None:
+            self.fail("node is required to execute the emitted field")
+        source = generate(load_fixture(), "blockout")
+        helper = source[source.index("type SdfVector"):source.index("function polygonizeSdf")]
+        stub = """
+class Vector3 {
+  x: number; y: number; z: number;
+  constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; }
+  set(x: number, y: number, z: number) { this.x = x; this.y = y; this.z = z; return this; }
+  clone() { return new Vector3(this.x, this.y, this.z); }
+  sub(v: Vector3) { return this.set(this.x - v.x, this.y - v.y, this.z - v.z); }
+  length() { return Math.hypot(this.x, this.y, this.z); }
+  distanceTo(v: Vector3) { return this.clone().sub(v).length(); }
+  applyQuaternion() { return this; }
+}
+class Quaternion { setFromEuler() { return this; } invert() { return this; } }
+const THREE: any = { Vector3, Quaternion, Euler: class {} };
+"""
+        script = (
+            f"{stub}{helper}\nconst field = sdfSample({json.dumps(sdf)} as any);\n"
+            f"console.log(JSON.stringify({json.dumps(points)}.map((p: any) => field(new Vector3(...p)))));\n"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "field.ts"
+            path.write_text(script, encoding="utf-8")
+            result = subprocess.run(
+                [node, "--experimental-strip-types", "--no-warnings", str(path)], capture_output=True, text=True,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def test_the_emitted_field_contains_every_primitive_when_there_are_no_operations(self) -> None:
+        centres = [[0, 0, 0], [0, 0.65, 0], [0.36, 0.05, 0], [-0.36, 0.05, 0]]
+        outside = [[0.9, 0.9, 0.9], [0, 0.65, 0.3]]
+        for operations in ({}, {"operations": []}):
+            field = self.sample({"primitives": self.BODY, "resolution": 32, **operations}, centres + outside)
+            self.assertTrue(all(value < 0 for value in field[:4]), field)
+            self.assertTrue(all(value > 0 for value in field[4:]), field)
+
+    def test_the_emitted_field_of_one_primitive_and_of_a_cut_is_unchanged(self) -> None:
+        ball = {"id": "ball", "type": "sphere", "radius": 0.5}
+        hole = {"id": "hole", "type": "sphere", "center": [0, 0, 0.5], "radius": 0.2}
+        points = [[0, 0, 0], [0, 0, 0.45], [0, 0, 1]]
+        for value, expected in zip(self.sample({"primitives": [ball], "resolution": 32}, points), (-0.5, -0.05, 0.5)):
+            self.assertAlmostEqual(value, expected)
+        cut_ball = {"primitives": [ball, hole], "operations": [cut("ball", "hole")], "resolution": 32}
+        for value, expected in zip(self.sample(cut_ball, points), (-0.3, 0.15, 0.5)):
+            self.assertAlmostEqual(value, expected)
 
 
 class ImplicitSurfaceIsSmooth(unittest.TestCase):

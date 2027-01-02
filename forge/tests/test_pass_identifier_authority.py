@@ -12,6 +12,7 @@ sys.path.insert(0, str(ROOT / "forge" / "_shared"))
 sys.path.insert(0, str(ROOT / "forge" / "stage2_spec"))
 sys.path.insert(0, str(ROOT / "forge" / "stage3_build"))
 
+import generate_threejs_factory as factory  # noqa: E402
 import validate_sculpt_spec as vss  # noqa: E402
 
 
@@ -142,6 +143,35 @@ class TheBaseCharacterTemplateIsLegal(unittest.TestCase):
             spec = json.loads(out.read_text())
         errors, _warnings = vss.validate_spec(spec)
         self.assertEqual(errors, [])
+
+
+class EveryLegalPassHasItsLevels(unittest.TestCase):
+    """A pass that is legal but not in PASS_LEVELS fell back to macro parts without saying so."""
+
+    SPEC = {"buildPasses": [], "componentTree": [
+        {"id": "torso", "level": "macro"}, {"id": "hand", "level": "meso"}, {"id": "eye", "level": "micro"},
+    ]}
+
+    def built(self, pass_id: str) -> list[str]:
+        return [item["id"] for item in factory.filter_components_for_pass(self.SPEC, self.SPEC["componentTree"], pass_id)]
+
+    def test_the_generator_knows_every_pass_the_validator_accepts(self):
+        self.assertEqual(set(factory.PASS_LEVELS), vss.VALID_PIPELINE_PASS_IDS)
+
+    def test_character_passes_build_the_levels_they_are_about(self):
+        self.assertEqual(self.built("proportion-lock"), ["torso", "hand"])
+        self.assertEqual(self.built("feature-placement"), ["torso", "hand", "eye"])
+        # Unchanged neighbours.
+        self.assertEqual(self.built("blockout"), ["torso"])
+        self.assertEqual(self.built("structural-pass"), ["torso", "hand"])
+        self.assertEqual(self.built("material-pass"), ["torso", "hand", "eye"])
+
+    def test_a_repeated_detail_is_built_in_the_same_passes(self):
+        spec = json.loads((ROOT / "forge" / "tests" / "fixtures" / "implicit_character_torso_limb.json").read_text())
+        spec["repetitionSystems"] = [{"id": "buttons", "level": "meso", "primitive": "sphere", "count": 4}]
+        for pass_id, expected in (("blockout", False), ("proportion-lock", True), ("feature-placement", True)):
+            with self.subTest(pass_id=pass_id):
+                self.assertEqual("new THREE.InstancedMesh(" in factory.generate(spec, pass_id), expected)
 
 
 if __name__ == "__main__":

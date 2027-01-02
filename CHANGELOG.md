@@ -129,6 +129,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `geometryDescriptor.subdivide` on such a part is now a validation error, as it already was on an
   unattached curve; before, it subdivided the cylinder. Remove `subdivide` there. Parts without an
   authored path are unchanged.
+- Stop three silent ways to lose parts that passed strict validation (#126).
+  - An implicit (SDF) component meshes its last operation. Without `operations` only the first primitive
+    was built; now all of them are, joined without a blend. With operations, whatever the last one did not
+    use was dropped: every limb joined to `torso` left the last limb only. Validation now refuses this,
+    names each unused primitive and result, and says how to chain. It does not join them by itself,
+    because that would refill cut holes.
+  - An `sdf` on a component whose `topologyClass` is not `implicit` was ignored and the plain primitive
+    built. Validation now refuses it, at every schema version.
+  - The character passes `proportion-lock` and `feature-placement` built `macro` parts only, so a `meso` or
+    `micro` part that no pass listed went missing there. They now build `macro` and `meso`, and all levels.
+  - A chained `sdf` keeps its mesh, and the character template builds the same parts at every pass.
 - Print on a console or pipe that is not UTF-8 (#107, #139). On a default Windows pipe the mandatory spec
   search ended with `UnicodeEncodeError` on its own Vietnamese and Chinese snippets, other scripts could
   not even print `--help`, and most of the pipeline stopped when a name or the folder was not Latin, such

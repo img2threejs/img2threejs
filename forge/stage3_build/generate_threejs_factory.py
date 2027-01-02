@@ -71,6 +71,8 @@ DEFAULT_PASS_ORDER = [
 VISUAL_PASS_IDS = set(DEFAULT_PASS_ORDER) - {"optimization-pass"}
 PASS_LEVELS = {
     "blockout": {"macro"},
+    "proportion-lock": {"macro", "meso"},
+    "feature-placement": {"macro", "meso", "micro"},
     "structural-pass": {"macro", "meso"},
     "form-refinement": {"macro", "meso", "micro"},
     "material-pass": {"macro", "meso", "micro"},
@@ -854,7 +856,10 @@ function sdfPrimitive(point: THREE.Vector3, primitive: SdfPrimitive): number {
 function sdfSample(descriptor: SdfDescriptor): SdfFunction {
   const nodes = new Map<string, SdfFunction>();
   for (const primitive of descriptor.primitives) nodes.set(primitive.id, (point) => sdfPrimitive(point, primitive));
-  let result = descriptor.primitives.length > 0 ? nodes.get(descriptor.primitives[0].id) : undefined;
+  // Without operations nothing says how the primitives combine, so build the union of all of them.
+  let result: SdfFunction = (point) => descriptor.primitives.reduce(
+    (nearest, primitive) => Math.min(nearest, sdfPrimitive(point, primitive)), Infinity,
+  );
   for (let index = 0; index < (descriptor.operations?.length ?? 0); index += 1) {
     const operation = descriptor.operations?.[index];
     if (!operation) continue;
@@ -876,7 +881,7 @@ function sdfSample(descriptor: SdfDescriptor): SdfFunction {
     nodes.set(operation.id ?? operation.output ?? `operation-${index}`, combined);
     result = combined;
   }
-  return result ?? (() => Infinity);
+  return result;
 }
 
 function polygonizeSdf(descriptor: SdfDescriptor): THREE.BufferGeometry {

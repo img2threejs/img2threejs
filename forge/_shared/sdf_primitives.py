@@ -96,6 +96,38 @@ def _validate_primitive(primitive: Any, index: int, ids: set[str], errors: list[
     _validate_finite(primitive, label, errors)
 
 
+def _operation_output(operation: dict[str, Any], index: int) -> Any:
+    """The name an operation's result is stored under; sdfSample in the generated factory uses the same rule."""
+    return operation.get("id", operation.get("output", f"operation-{index}"))
+
+
+def _validate_every_part_is_built(
+    label: str, primitives: list[Any], operations: list[dict[str, Any]], errors: list[str]
+) -> None:
+    """The factory meshes the last operation and nothing else, so what that one does not build on is lost."""
+    outputs = [_operation_output(operation, index) for index, operation in enumerate(operations)]
+    inputs = {output: (operation["left"], operation["right"]) for output, operation in zip(outputs, operations)}
+    reached: set[str] = set()
+    pending = [outputs[-1]]
+    while pending:
+        current = pending.pop()
+        if current not in reached:
+            reached.add(current)
+            pending.extend(inputs.get(current, ()))
+    primitive_ids = [item.get("id") for item in primitives if isinstance(item, dict)]
+    unused = [f"primitive {item!r}" for item in primitive_ids if isinstance(item, str) and item not in reached]
+    unused += [f"operations[{index}] (result {item!r})" for index, item in enumerate(outputs) if item not in reached]
+    if unused:
+        errors.append(
+            f"{label}.operations: only what the last operation uses is built, and operations[{len(operations) - 1}] "
+            f"does not use {', '.join(unused)}. Chain the operations: pass the result of each one to the next as "
+            "left or right, for example torso + head -> 'a', then 'a' (not torso) + arm -> 'b', and cut a second "
+            "hole from the result of the first. Groups that share no primitive can be joined by a final "
+            "smooth-union; two versions of the same body cannot, because that fills its holes. Remove anything "
+            "that should not be built"
+        )
+
+
 def _validate_operation(operation: Any, index: int, known_ids: set[str], errors: list[str]) -> None:
     label = f"geometryDescriptor.sdf.operations[{index}]"
     if not isinstance(operation, dict):
@@ -117,7 +149,7 @@ def _validate_operation(operation: Any, index: int, known_ids: set[str], errors:
         _validate_positive(operation.get("radius"), f"{label}.radius", errors)
     if "id" in operation and "output" in operation:
         errors.append(f"{label}.id and output cannot both be set")
-    output = operation.get("id", operation.get("output", f"operation-{index}"))
+    output = _operation_output(operation, index)
     if not isinstance(output, str) or not output.strip():
         errors.append(f"{label}.id/output must be a non-empty string when present")
     elif output in known_ids:
@@ -149,8 +181,11 @@ def validate_sdf_descriptor(component_id: str, descriptor: Any, errors: list[str
     else:
         if len(operations) > MAX_SDF_OPERATIONS:
             errors.append(f"{label}.operations must not contain more than {MAX_SDF_OPERATIONS} entries")
+        errors_before = len(errors)
         for index, operation in enumerate(operations):
             _validate_operation(operation, index, ids, errors)
+        if operations and len(errors) == errors_before:
+            _validate_every_part_is_built(label, primitives, operations, errors)
     resolution = descriptor.get("resolution")
     if not isinstance(resolution, int) or isinstance(resolution, bool) or resolution < 4:
         errors.append(f"{label}.resolution must be an integer from 4 to 64")
