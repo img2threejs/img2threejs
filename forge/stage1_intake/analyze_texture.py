@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from extract_pbr_evidence import build_foreground_mask, load_image  # noqa: E402
+from extract_pbr_evidence import build_foreground_mask, load_image, review_mask  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
 from console import use_utf8_output  # noqa: E402
 
@@ -86,17 +86,22 @@ def _sample(pixels, w, h, mask):
         for i in range(N):
             sx = min(w - 1, minx + i * bw // N)
             p = pixels[sy * w + sx]
-            grid.append((p[0], p[1], p[2]))
-    return grid
+            grid.append((p[0], p[1], p[2]) if p[3] > 24 else None)
+    # A cut-out pixel has no colour, and the statistics below need a full grid: use the average of the rest.
+    seen = [p for p in grid if p is not None] or [p for p, keep in zip(pixels, mask) if keep]
+    if not seen:
+        raise ValueError("the image has no visible pixels to analyze")
+    fill = tuple(round(sum(p[c] for p in seen) / len(seen)) for c in range(3))
+    return [fill if p is None else p for p in grid]
 
 
 def _lum(p):
     return (p[0] * 30 + p[1] * 59 + p[2] * 11) / 100.0
 
 
-def analyze(path: str | Path) -> dict[str, Any]:
+def analyze(path: str | Path, interior_crop: bool = False, region: bool = False) -> dict[str, Any]:
     w, h, pixels, _ = load_image(Path(path))
-    mask, _diag, _warn = build_foreground_mask(w, h, pixels)
+    mask, diagnostics, _warn = build_foreground_mask(w, h, pixels, interior_crop, region)
     g = _sample(pixels, w, h, mask)
     n = len(g)
     lums = [_lum(p) for p in g]
@@ -217,6 +222,7 @@ def analyze(path: str | Path) -> dict[str, Any]:
             "hueSpread": round(hue_spread, 3),
             "specularFraction": round(spec_frac, 3),
         },
+        "maskNote": review_mask(w, h, pixels, mask, diagnostics)[0],
     }
 
 
@@ -324,6 +330,13 @@ def apply_to_material(material: dict[str, Any], result: dict[str, Any]) -> dict[
     return material
 
 
+def _analyze_and_warn(args) -> dict[str, Any]:
+    result = analyze(args.image, args.interior_crop)
+    if result["maskNote"]:
+        print(f"mask: {result['maskNote']}", file=sys.stderr)
+    return result
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Analyze a reference crop → finishClass + PBR recipe")
     ap.add_argument("image")
@@ -333,6 +346,7 @@ def main(argv=None) -> int:
     ap.add_argument("--in-place", action="store_true", help="write the spec back")
     ap.add_argument("--family", help="material family of the crop, e.g. fabric, leather, metal, coating; "
                     "overrides the one the spec material declares or its name states")
+    ap.add_argument("--interior-crop", action="store_true", help="the image is a crop of one material with no background in it")
     args = ap.parse_args(argv)
     has_patch_target = args.spec is not None and args.material_id is not None
     if (args.spec is None) != (args.material_id is None):
@@ -359,7 +373,7 @@ def main(argv=None) -> int:
                 print(f"an earlier run wrote its {earlier.get('finishClass')} recipe here; restore the authored values "
                       f"from finishAnalysis.replaced: {json.dumps(earlier.get('replaced') or {})}", file=sys.stderr)
             return 2
-        result = analyze(args.image)
+        result = _analyze_and_warn(args)
         apply_to_material(mats[0], result)
         replaced = mats[0]["finishAnalysis"]["replaced"]
         if replaced:
@@ -379,7 +393,7 @@ def main(argv=None) -> int:
             print(json.dumps(mats[0], indent=2))
         return 0
 
-    result = analyze(args.image)
+    result = _analyze_and_warn(args)
     refusal = finish_refusal(family)
     if refusal:
         result.update(finishClass=None, recipe=None, finishRefusal=refusal)

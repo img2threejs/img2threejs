@@ -259,11 +259,40 @@ are `beauty`, `alpha-silhouette`, `semantic-id`, `depth`, `normal`, and
 ## stage1_intake/extract_pbr_evidence.py
 `stage1_intake/extract_pbr_evidence.py <crop> --out-dir DIR --material-id ID [--target-threshold 0.7] [--size N]
 [--palette-size N] [--spec spec.json --in-place | --out-spec p.json] [--report r.json]
-[--allow-low-confidence] [--multi-view-reference]`
+[--allow-low-confidence] [--multi-view-reference] [--interior-crop]`
 Extracts reference-derived evidence: albedo palette, de-lit albedo, roughness estimate, height,
 normal, AO. **Inference, not inverse rendering** — pixels include baked lighting. Exits non-zero
 and refuses to patch the spec when confidence < `--target-threshold` (default 0.7) unless
 `--allow-low-confidence`. Treat sub-threshold as `request-input`/`refine-spec`, not a pass.
+An opaque image is separated from its background by its corner colour. A crop from inside a material has
+no background, so pass `--interior-crop` and every opaque pixel counts (`analyze_texture.py` takes the
+same flag). When that mask drops over 10% of the image, both commands print the dropped share and its
+average colour to stderr and put the line in their JSON report as `maskNote`; check that colour, because a
+crop that lost its own material can still pass. When the corner colour is close to the image's average
+colour, and at least half the image was dropped, `extract_pbr_evidence.py` also lists the line under
+`warnings`. It does not lower confidence: a small subject on a plain backdrop looks the same. With
+`--interior-crop`, `maskNote` says when one even colour runs round the edge and the middle differs, which
+usually means a backdrop was left in: keep the flag and crop fully inside the material. It can also be a panel with a large mark in the middle, and a
+backdrop with a gradient goes unnoticed.
+An image with no visible pixels is an error. When under 3.5% of an image is visible, as in a small cut-out,
+both commands say so in `maskNote`; that lowers nothing either. A region like that is capped at 0.60.
+When the subject of an opaque image is that small, it is measured together with its background; `maskNote`
+then gives the average colour of both. That too stops a region and only warns about an image. Fine grain
+does not count as a subject.
+`stage1_intake/material_region_analysis.py` masks each region the same way. When a region shows only the
+material, set `"interiorCrop": true` on it. Without that, a region whose mask dropped over 10% of its
+solid pixels (of all visible ones when under a quarter are solid, as with a wide soft shadow) is capped at
+0.60 with a warning: mark it, or draw a tighter bbox. So is one where an even
+colour runs round its visible edge and a mark of a clearly different colour lies within. A thin even
+margin all round a tight bbox is passed over and what lies inside it is judged: its colour may make up a tenth
+of the region, and all that is set aside, soft edges and further margins included, a fifth. A margin that is
+slanted or close to the material in colour, or one pixel round a grey or dark material, can still stop a region.
+A subject that is itself a thin frame or a strip along one side looks like a margin and goes unnoticed, and so
+does a second, coloured backdrop that is only a pixel or a few wide between the margin and the subject. Not every
+backdrop is noticed, so check the palette: a box split between two greys, a coloured backdrop that is
+uneven, and a subject that touches more than a tenth of the edge when its backdrop is coloured or the
+picture has rounded see-through corners can still pass. Each region's `maskNote` is in its `pbrReport` and
+on stderr.
 
 ## _shared/feature_acceptance_policy.py
 Internal helper imported by the orchestrator/validator (`feature_gate_failures`,

@@ -269,15 +269,16 @@ Flags: `grimoire/scripts.md`. Never let a script *score* visuals — that is the
    [3D/PBR terms](grimoire/glossary/3d_vocabulary.md), not “nice/smooth/shiny”.
    Classify each component's `topologyClass`/`topologyRationale` per `grimoire/intake/surface_topology.md`
    before picking a `primitive`; don't replace continuous organic forms with boxes.
-4. When material fidelity matters and a source image exists, analyze each material's **finish** then
-   extract reference PBR evidence, both per crop (verify the crop is on the intended part):
+4. When material fidelity matters and a source exists, analyze each material's **finish** then
+   extract reference PBR evidence, per crop (verify it shows the intended part; add `--interior-crop`
+   if no background shows):
    - `forge/stage1_intake/analyze_texture.py <crop> --spec spec.json --material-id <id> --family <family> --in-place`
      (refuses fabric, leather, wood, skin: keep authored values) classifies the finish, extracts the
      gradient palette and writes MeshPhysicalMaterial scalars. Recipes:
      `grimoire/build/threejs_texture_reference.md`. **Solid albedo for flat paint,
      real reference crop for patterned finishes**.
    - `forge/stage1_intake/extract_pbr_evidence.py <crop> --out-dir <dir> --material-id <id> --target-threshold 0.7`.
-     Confidence < 0.7 is a stop/refine-input signal, not a pass. It is inference, not inverse rendering.
+     Confidence < 0.7 is a stop/refine-input signal, not a pass. Inference, not inverse rendering.
    - For multiple named regions: `forge/stage1_intake/material_region_analysis.py --manifest regions.json --out-dir material-evidence --out material-analysis.json`,
      resolve each assignment from `docs/materials/material-reference.json`, wire it in with
      `forge/stage2_spec/apply_material_analysis.py`.

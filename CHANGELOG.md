@@ -209,6 +209,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   runs included. A material with no declared family, or with a declared word the command does not
   know, is still patched, with a warning. Region analysis reports no finish class for the refused
   families.
+- Measure a crop taken from inside a material instead of masking the material away (#136).
+  `extract_pbr_evidence.py` and `analyze_texture.py` accept `--interior-crop`, and a region in a
+  `material_region_analysis.py` manifest accepts `"interiorCrop": true`; every opaque pixel then counts.
+  Without it an image is masked as before. When it drops over 10% of the picture, the commands now print the share
+  and the average colour of what was dropped and report the line as `maskNote`. For a whole image this is
+  a message and never stops it, so a crop that lost its colour can still pass: check the colour. It is also
+  listed under `warnings` when at least half was dropped and the corner colour is close to the average colour.
+  A region that lost over 10% is capped at confidence 0.60, below the default 0.70 target, so a loose region
+  box that used to pass now needs a tighter box or the mark. With the flag, `maskNote` says when the picture looks as if it has
+  a backdrop after all, and asks for a box or crop fully inside the material. An image or region with no visible pixels is an error.
+  When under 3.5% of it is visible, as in a small cut-out, an image is warned about and a region is capped
+  the same way. So is an opaque region whose subject is too small to be told from its background (under
+  3.5%), and one with an even colour round its edge and a mark of another colour within, such as a subject
+  on a coloured backdrop: the two were measured together. A thin even margin all round a tight box, under
+  a tenth of the region (a fifth with its soft edge), is passed over and what lies inside it is judged. Region crops keep their transparency (RGBA), so
+  a cut-out pixel no longer counts as black material, in `analyze_texture.py` too.
 
 ### Earlier changes
 

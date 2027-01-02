@@ -10,6 +10,10 @@ Input manifest example::
      "materialSpecId":"armor-paint"}
   ]}
 
+A region is masked by its own corners, which is right for a box with background in it and wrong for one
+that shows only material. Set ``"interiorCrop": true`` on the second kind. Without it, a region whose
+mask dropped over 10% is capped below a pass, because the two look the same from here.
+
 The command creates verified crops, runs the existing pixel/PBR evidence
 extractor, resolves the canonical material profile, and emits one durable
 ``material-analysis.json`` artifact.  It never silently promotes a low
@@ -22,13 +26,15 @@ import argparse
 import json
 import sys
 from argparse import Namespace
+from itertools import chain
 from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "forge" / "stage1_intake"))
 from analyze_texture import analyze, finish_refusal  # noqa: E402
-from extract_pbr_evidence import extract, load_image, write_png_rgb  # noqa: E402
+from delight_albedo import write_png_rgba  # noqa: E402
+from extract_pbr_evidence import extract, load_image  # noqa: E402
 
 sys.path.insert(0, str(ROOT / "forge"))
 from _shared.artifact_names import safe_file_part  # noqa: E402
@@ -59,14 +65,10 @@ def _bounded_bbox(raw: Any, width: int, height: int) -> tuple[int, int, int, int
 def crop_region(source: Path, bbox: dict[str, Any], output: Path) -> dict[str, Any]:
     width, height, pixels, warnings = load_image(source)
     x0, y0, crop_width, crop_height = _bounded_bbox(bbox, width, height)
-    rgb = bytearray()
-    for y in range(y0, y0 + crop_height):
-        for x in range(x0, x0 + crop_width):
-            red, green, blue, alpha = pixels[y * width + x]
-            if alpha < 16:
-                red = green = blue = 0
-            rgb.extend((red, green, blue))
-    write_png_rgb(output, crop_width, crop_height, bytes(rgb))
+    crop = [pixels[y * width + x] for y in range(y0, y0 + crop_height) for x in range(x0, x0 + crop_width)]
+    if not any(pixel[3] > 16 for pixel in crop):
+        raise ValueError("material crop has no visible pixels; move the bbox onto the material")
+    write_png_rgba(output, crop_width, crop_height, bytes(chain.from_iterable(crop)))
     return {
         "path": str(output.resolve()),
         "bbox": {"x": x0, "y": y0, "width": crop_width, "height": crop_height},
@@ -122,8 +124,12 @@ def analyze_manifest(
             raise ValueError(f"region {region_id!r} source image does not exist: {source}")
         region_name = safe_file_part(region_id.replace("/", "-").replace(" ", "-"))
         crop_path = out_dir / f"{index:02d}-{region_name}.png"
+        interior_crop = region.get("interiorCrop", False)
+        if not isinstance(interior_crop, bool):
+            raise ValueError(f"region {region_id!r} interiorCrop must be true or false")
         crop_info = crop_region(source, region.get("bbox"), crop_path)
-        texture_report = analyze(crop_path)
+        texture_report = analyze(crop_path, interior_crop=interior_crop, region=True)
+        del texture_report["maskNote"]  # worded for a whole image; pbrReport holds the one for a region
         refusal = finish_refusal(region.get("family"))
         if refusal:
             texture_report.update(finishClass=None, recipe=None, finishRefusal=refusal)
@@ -137,6 +143,8 @@ def analyze_manifest(
             target_threshold=target_threshold,
             url_prefix="",
             multi_view_reference=multi_view_reference,
+            interior_crop=interior_crop,
+            mask_scope="region",
         )
         pbr_report, pbr_patch = extract(args)
         hypothesis = {
@@ -220,6 +228,9 @@ def main(argv: list[str]) -> int:
             max(0.0, min(1.0, args.target_threshold)),
             args.multi_view_reference,
         )
+        for item in result["regions"]:
+            if item["pbrReport"]["maskNote"]:
+                print(f"region {item['regionId']!r} mask: {item['pbrReport']['maskNote']}", file=sys.stderr)
         result["artifact"] = str(args.out.resolve())
         args.out.parent.mkdir(parents=True, exist_ok=True)
         # Encode before opening: an id UTF-8 cannot hold must not leave an existing report truncated.
