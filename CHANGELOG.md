@@ -97,6 +97,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `scripts/capture_threejs_playwright.py` keeps the views it finished when a later one fails (#165). It
+  wrote the manifest only at the very end, so a timeout at view 3 of 7 left all seven `pending`, and the
+  page's own errors were lost. Each view is now saved with its hash when it is done. A failure names the view,
+  or says that the page did not become ready, and prints the page and console errors. The new `--missing`
+  flag captures only the views that are not recorded or whose file changed. It is for the same build of the
+  model: the manifest cannot tell a changed one. Without the flag every view is captured again as before, and
+  once the page has opened the views it asks for read `pending` until they are done, where a failed run used
+  to leave older records in place. Exit codes and the manifest format are unchanged.
 - `blockout` can be credited by following the documentation. `SKILL.md`, `grimoire/scripts.md` and the
   checklist rows that `forge/next.py` prints now name `--map-stripped-render`, which `diagnose_render.py` and
   `append_review.py` already required, and `grimoire/feedback/render_capture.md` says how to capture it. The

@@ -8,6 +8,8 @@ The target page must expose:
 
 The adapter captures the actual browser canvas/viewport. It never renders a
 replacement scene in Python and fails closed when the runtime contract is absent.
+
+Each finished view is saved in the manifest at once, so a later failure keeps it.
 """
 
 from __future__ import annotations
@@ -21,8 +23,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from forge._shared.console import use_utf8_output  # noqa: E402
 from forge.stage4_review.render_bridge import (  # noqa: E402
+    clear_capture,
     find_capture,
     manifest_path,
+    needs_capture,
     read_manifest,
     record_capture,
     record_capture_pass,
@@ -32,7 +36,28 @@ from forge.stage4_review.render_bridge import (  # noqa: E402
 )
 
 
-def capture(manifest_path_value: Path, capture_ids: list[str], headed: bool, timeout_ms: int, mode: str) -> dict:
+def page_text(text: str, limit: int = 300) -> str:
+    """One printable line of bounded length: the page can write anything here, terminal codes included."""
+    line = " ".join("".join(char if char.isprintable() else " " for char in text).split())
+    return line if len(line) <= limit else f"{line[: limit // 2]} ... {line[-(limit // 2) :]}"
+
+
+def storable(text: str) -> str:
+    """A page can log half a surrogate pair, which no UTF-8 file can hold."""
+    return text.encode("utf-8", "replace").decode("utf-8")
+
+
+def describe_errors(label: str, errors: list[str], limit: int = 5) -> list[str]:
+    distinct = list(dict.fromkeys(page_text(error) for error in errors))
+    lines = [f"{label} (text from the page): {error}" for error in distinct[:limit]]
+    if len(distinct) > limit:
+        lines.append(f"{label}: {len(distinct) - limit} more in the manifest under evidence.consoleErrors")
+    return lines
+
+
+def capture(
+    manifest_path_value: Path, capture_ids: list[str], headed: bool, timeout_ms: int, mode: str, missing: bool = False
+) -> dict:
     try:
         from playwright.sync_api import Error as PlaywrightError  # type: ignore[import-not-found]
         from playwright.sync_api import sync_playwright  # type: ignore[import-not-found]
@@ -61,6 +86,24 @@ def capture(manifest_path_value: Path, capture_ids: list[str], headed: bool, tim
     console_errors: list[str] = []
     page_errors: list[str] = []
     browser_info: dict = {}
+    is_reference = mode == "reference"
+    chosen = selected
+    if missing:
+        selected = [
+            item for item in chosen if needs_capture(manifest_path_value, manifest, item, reference=is_reference)
+        ]
+        if not selected:
+            return {"captured": [], "kept": chosen, "mode": mode, "browser": browser_info, "consoleErrors": []}
+    for capture_id in selected:
+        find_capture(manifest, capture_id)
+    done: list[str] = []
+    opened = False
+    step = "while starting the browser"
+
+    def save() -> None:
+        manifest.setdefault("evidence", {})["browser"] = browser_info
+        manifest["evidence"]["consoleErrors"] = console_errors + page_errors
+        write_manifest(manifest_path_value, manifest)
 
     try:
         with sync_playwright() as playwright:
@@ -71,11 +114,23 @@ def capture(manifest_path_value: Path, capture_ids: list[str], headed: bool, tim
                 device_scale_factor=dpr,
             )
             page = context.new_page()
-            page.on("pageerror", lambda error: page_errors.append(str(error)))
-            page.on("console", lambda message: console_errors.append(message.text) if message.type == "error" else None)
+            page.on("pageerror", lambda error: page_errors.append(storable(str(error))))
+            page.on(
+                "console",
+                lambda message: console_errors.append(storable(message.text)) if message.type == "error" else None,
+            )
+            step = "while opening the page"
             page.goto(url, wait_until="domcontentloaded", timeout=timeout_ms)
+            opened = True
+            # These views are wanted anew. If the run stops half way, what an older build left behind must
+            # not stand as recorded: validate would accept the mix and --missing would skip it.
+            for capture_id in selected:
+                clear_capture(manifest, capture_id, reference=is_reference)
+            save()
+            step = "before the first view: the page did not become ready (window.__IMG2THREEJS_READY__)"
             page.wait_for_function("() => Boolean(window.__IMG2THREEJS_READY__)", timeout=timeout_ms)
 
+            step = "before the first view, at the capture contract of the page"
             if fidelity_v2:
                 pass_contract = page.evaluate(
                     "() => ({capturePass: typeof window.__IMG2THREEJS_CAPTURE__?.capturePass === 'function'})"
@@ -104,6 +159,7 @@ def capture(manifest_path_value: Path, capture_ids: list[str], headed: bool, tim
                 raise RuntimeError(str(mode_result.get("reason", "reference mode contract failed")))
 
             for capture_id in selected:
+                step = f"at view {capture_id}"
                 capture_spec = find_capture(manifest, capture_id)
                 result = page.evaluate(
                     """
@@ -148,27 +204,42 @@ def capture(manifest_path_value: Path, capture_ids: list[str], headed: bool, tim
                 else:
                     screenshot = manifest_path(manifest_path_value, str(capture_spec["path"]))
                 screenshot.parent.mkdir(parents=True, exist_ok=True)
+                pass_paths: dict[str, Path] = {}
                 if fidelity_v2:
-                    # The capture contract may return a selector when the route has a
-                    # dedicated pass canvas; default to the target Three.js canvas.
-                    pass_result = page.evaluate(
-                        """
-                        async ({passId, mode}) => {
-                          const api = window.__IMG2THREEJS_CAPTURE__;
-                          const result = await api.capturePass({passId, mode});
-                          return result || {ok: true};
-                        }
-                        """,
-                        {"passId": "beauty", "mode": mode},
-                    )
-                    if pass_result.get("ok") is False:
-                        raise RuntimeError(str(pass_result.get("reason", "beauty pass failed")))
-                    selector = str(pass_result.get("selector", "canvas"))
-                    page.locator(selector).screenshot(path=str(screenshot))
+                    target = capture_spec["reference"] if is_reference else capture_spec
+                    for pass_id in PASS_IDS:
+                        step = f"at view {capture_id}, pass {pass_id}"
+                        pass_path = screenshot
+                        if pass_id != "beauty":
+                            pass_path = manifest_path(manifest_path_value, str(target["passes"][pass_id]["path"]))
+                            pass_path.parent.mkdir(parents=True, exist_ok=True)
+                        pass_result = page.evaluate(
+                            """
+                            async ({passId, mode}) => {
+                              const api = window.__IMG2THREEJS_CAPTURE__;
+                              const result = await api.capturePass({passId, mode});
+                              return result || {ok: true};
+                            }
+                            """,
+                            {"passId": pass_id, "mode": mode},
+                        )
+                        if pass_result.get("ok") is False:
+                            raise RuntimeError(str(pass_result.get("reason", f"{pass_id} pass failed")))
+                        # The capture contract may return a selector when the route has a
+                        # dedicated pass canvas; default to the target Three.js canvas.
+                        selector = str(pass_result.get("selector", "canvas"))
+                        page.locator(selector).screenshot(path=str(pass_path))
+                        pass_paths[pass_id] = pass_path
                 else:
                     page.screenshot(path=str(screenshot), full_page=False)
                 ready_value = page.evaluate("() => window.__IMG2THREEJS_READY__")
-                if mode == "reference":
+
+                # Passes first: the view itself only counts as recorded when all of them are.
+                for pass_id, pass_path in pass_paths.items():
+                    record_capture_pass(
+                        manifest_path_value, manifest, capture_id, pass_id, pass_path, reference=is_reference
+                    )
+                if is_reference:
                     record_reference_capture(
                         manifest_path_value,
                         manifest,
@@ -187,58 +258,53 @@ def capture(manifest_path_value: Path, capture_ids: list[str], headed: bool, tim
                         console_errors=console_errors + page_errors,
                         browser_snapshot={"canvas": canvas},
                     )
+                save()
+                done.append(capture_id)
 
-                if fidelity_v2:
-                    for pass_id in PASS_IDS:
-                        if pass_id == "beauty":
-                            pass_path = screenshot
-                        else:
-                            target = capture_spec.get("reference") if mode == "reference" else capture_spec
-                            pass_path = manifest_path(manifest_path_value, str(target["passes"][pass_id]["path"]))
-                            pass_path.parent.mkdir(parents=True, exist_ok=True)
-                            pass_result = page.evaluate(
-                                """
-                                async ({passId, mode}) => {
-                                  const api = window.__IMG2THREEJS_CAPTURE__;
-                                  const result = await api.capturePass({passId, mode});
-                                  return result || {ok: true};
-                                }
-                                """,
-                                {"passId": pass_id, "mode": mode},
-                            )
-                            if pass_result.get("ok") is False:
-                                raise RuntimeError(str(pass_result.get("reason", "diagnostic pass failed")))
-                            selector = str(pass_result.get("selector", "canvas"))
-                            page.locator(selector).screenshot(path=str(pass_path))
-                        record_capture_pass(
-                            manifest_path_value,
-                            manifest,
-                            capture_id,
-                            pass_id,
-                            pass_path,
-                            reference=mode == "reference",
-                        )
-
+            step = "after the last view, while closing the browser"
             browser.close()
-    except PlaywrightError as exc:
-        raise RuntimeError(f"Playwright capture failed: {exc}") from exc
+    except Exception as exc:
+        cause = str(exc) or type(exc).__name__
+        # Before the page is open the text is the browser's own: its reason can stand at the end of a long log.
+        cause = page_text(cause, 1000) if opened else cause
+        prefix = "Playwright capture failed: " if isinstance(exc, PlaywrightError) else ""
+        lines = [f"capture stopped {step}: {prefix}{cause}"]
+        if browser_info:
+            try:
+                save()
+            except (OSError, ValueError) as unsaved:
+                lines.append(f"the manifest could not be saved: {unsaved}")
+            lines += describe_errors("page error", page_errors) + describe_errors("console error", console_errors)
+            lines.append(f"recorded in this run: {', '.join(done) or 'none'} ({len(done)} of {len(selected)})")
+            if 0 < len(done) < len(selected):
+                lines.append("add --missing to capture only the rest, if the model has not changed since")
+        raise RuntimeError("\n".join(lines)) from exc
 
-    manifest.setdefault("evidence", {})["browser"] = browser_info
-    manifest["evidence"]["consoleErrors"] = console_errors + page_errors
-    write_manifest(manifest_path_value, manifest)
-    return {"captured": selected, "mode": mode, "browser": browser_info, "consoleErrors": console_errors + page_errors}
+    save()
+    errors = console_errors + page_errors
+    result = {"captured": selected, "mode": mode, "browser": browser_info, "consoleErrors": errors}
+    if missing:
+        result["kept"] = [item for item in chosen if item not in selected]
+    return result
 
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--capture-id", action="append", default=[], help="capture only this id; repeatable")
+    parser.add_argument(
+        "--missing",
+        action="store_true",
+        help="capture only the views that are not recorded or whose file changed; for the same build of the model only",
+    )
     parser.add_argument("--headed", action="store_true")
     parser.add_argument("--timeout-ms", type=int, default=30000)
     parser.add_argument("--mode", choices=("procedural", "reference"), default="procedural")
     args = parser.parse_args(argv)
     try:
-        result = capture(args.manifest.expanduser().resolve(), args.capture_id, args.headed, args.timeout_ms, args.mode)
+        result = capture(
+            args.manifest.expanduser().resolve(), args.capture_id, args.headed, args.timeout_ms, args.mode, args.missing
+        )
         print(json.dumps(result, indent=2, ensure_ascii=False))
         return 0 if not result["consoleErrors"] else 1
     except Exception as exc:

@@ -21,6 +21,10 @@ writes `comparison.ring.png` with the same place of both pictures. Do not cut su
 
 The script only aligns and packages evidence. It must not calculate the acceptance score. your agent's vision must inspect `comparison.png`.
 
+If `scripts/capture_threejs_playwright.py` stops half way, the finished views are kept. Read the page errors
+it prints, then add `--missing` to capture only the rest. Do that only for the same build: after any change to
+the model, capture every view again. Details: [render bridge](../build/python_threejs_render_bridge.md#when-a-capture-stops-half-way).
+
 ## Map-stripped blockout render
 
 `blockout` is judged on form alone. Besides the normal shot it needs a second one of the same view, at the

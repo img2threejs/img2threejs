@@ -283,6 +283,43 @@ def record_capture_pass(
     return result
 
 
+def _capture_record(manifest: dict[str, Any], capture_id: str, reference: bool) -> dict[str, Any]:
+    capture = find_capture(manifest, capture_id)
+    record = capture.get("reference") if reference else capture
+    return record if isinstance(record, dict) else {}
+
+
+def needs_capture(
+    manifest_path_value: Path, manifest: dict[str, Any], capture_id: str, *, reference: bool = False
+) -> bool:
+    """True unless the view, and in v2 each of its passes, is recorded and its file still has the recorded hash."""
+    record = _capture_record(manifest, capture_id, reference)
+    if record.get("status") != "recorded" or not record.get("path"):
+        return True
+    screenshot = manifest_path(manifest_path_value, str(record["path"]))
+    if not screenshot.is_file() or record.get("screenshotSha256") != sha256(screenshot):
+        return True
+    if manifest.get("fidelityTrack") != "glb-mediated-v2":
+        return False
+    return bool(
+        validate_pass_records(manifest_path_value, record.get("passes"), probe, require_complete=True, label=capture_id)
+    )
+
+
+def clear_capture(manifest: dict[str, Any], capture_id: str, *, reference: bool = False) -> None:
+    """Put a view, and in v2 its passes, back to pending. The files stay on disk."""
+    record = _capture_record(manifest, capture_id, reference)
+    stale = [record] if record else []
+    if manifest.get("fidelityTrack") == "glb-mediated-v2" and isinstance(record.get("passes"), dict):
+        stale += [item for item in record["passes"].values() if isinstance(item, dict)]
+    for item in stale:
+        item["status"] = "pending"
+        for key in (
+            "recordedAt", "readySignal", "screenshotSha256", "sha256", "image", "consoleErrors", "browserSnapshot",
+        ):
+            item.pop(key, None)
+
+
 def validate_manifest(path: Path, require_complete: bool = False) -> dict[str, Any]:
     manifest = read_manifest(path)
     errors: list[str] = []
