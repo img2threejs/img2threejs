@@ -27,10 +27,15 @@ close-up details, changing sections and mixed hard/soft forms.
   `[radius, y]`; for a hollow sleeve trace the outer wall toward +Y, cross the far rim to the bore,
   return on the inner wall and cross the near rim. Repeat the start point to close the profile;
   the emitter does not cap it for you and clamps radii below `0.0001`.
+  An outline written the other way round is turned over, so the part still faces outwards. A single
+  wall meant to be seen from inside needs a double-sided material.
 - **Asymmetric plate or aperture:** keep the observed offsets. Use `profile2D.points` and `holes`
   for shape and through-cut, extruded from local Z=0 to `depth`. Different planar corner radii shape
   the outline, not the front and back rims (`bevelEnabled: false`). Model the liner or pocket floor
   at its real seat depth; darkness alone is not a reveal.
+- **A drawn part needs its drawing:** `lathe`, `extrude`, `ground-blade` and `tapered-sweep` read only
+  `latheProfile`, `profile2D`, `bladeSpec` and `taperedSweep` of `geometryDescriptor`. Under another key
+  the factory builds a stock shape, which strict validation reports; a block it cannot build is an error.
 - **Housing that changes section, or whose opening turns a corner:** use `tapered-sweep` with
   `geometryDescriptor.taperedSweep.stations` for a genuinely tapering elliptical loft. For a
   barely tapered or non-elliptical section, keep the real contour in TypeScript instead of forcing

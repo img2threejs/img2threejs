@@ -286,6 +286,29 @@ def scale_vector(component: dict[str, Any], transform: dict[str, Any]) -> str:
     return vector(list(scale_triple(component, transform)), [1, 1, 1])
 
 
+def is_mirrored(component: dict[str, Any]) -> bool:
+    """Whether the baked scale has one or three negative factors, which turns every triangle around."""
+    transform = component.get("transform")
+    return math.prod(scale_triple(component, transform if isinstance(transform, dict) else {})) < 0
+
+
+def bake_scale(geometry: str, component: dict[str, Any], transform: dict[str, Any]) -> str:
+    call = f"{geometry}.scale({scale_vector(component, transform)})"
+    return f"reverseFaces({call});" if is_mirrored(component) else f"{call};"
+
+
+def outward_lathe_profile(profile: dict[str, Any]) -> dict[str, Any]:
+    """The profile in the order that makes LatheGeometry face outwards.
+
+    LatheGeometry takes the left of the path as the inside, so a profile written from top to bottom gives a
+    part that is seen from within. The volume it sweeps out is then negative, for open and closed profiles.
+    """
+    points = profile["points"]
+    path = [(max(0.0001, point[0]), point[1]) for point in points]
+    volume = sum((y2 - y1) * (r1 * r1 + r1 * r2 + r2 * r2) for (r1, y1), (r2, y2) in zip(path, path[1:]))
+    return {**profile, "points": points[::-1]} if volume < -1e-12 else profile
+
+
 def hinge_frame_quaternion(hinge: dict[str, Any]) -> tuple[float, float, float, float]:
     """Unit quaternion (x, y, z, w) turning local +Y onto the axisStart -> axisEnd direction."""
     start, end = hinge["axisStart"], hinge["axisEnd"]
@@ -384,6 +407,17 @@ _DEFAULT_TAPERED_SWEEP = {
     "radialSegments": 10,
     "capEnds": True,
 }
+
+
+# three.js flips the front face for a mirrored object, but not for a scale baked into the vertices. Its
+# `scale()` does mirror the normals correctly, so only the triangle order is left to turn round.
+_REVERSE_FACES_HELPER_SOURCE = """function reverseFaces(geometry: THREE.BufferGeometry): void {
+  const index = geometry.getIndex();
+  const count = index ? index.count : geometry.getAttribute('position').count;
+  const order = Array.from({ length: count }, (_, i) => (index ? index.getX(i) : i));
+  for (let i = 0; i < count; i += 3) [order[i + 1], order[i + 2]] = [order[i + 2], order[i + 1]];
+  geometry.setIndex(order);
+}"""
 
 
 _VISUAL_HULL_HELPER_SOURCE = """type VisualHullVector = readonly [number, number, number];
@@ -1870,7 +1904,7 @@ def geometry_for(
         return f"buildGroundBladeGeometry({json_literal(spec)})"
     if primitive == "lathe":
         profile = descriptor.get("latheProfile") if isinstance(descriptor.get("latheProfile"), dict) else _DEFAULT_LATHE_PROFILE
-        return f"buildLatheGeometry({json_literal(profile)})"
+        return f"buildLatheGeometry({json_literal(outward_lathe_profile(profile))})"
     if primitive == "tube":
         path = descriptor.get("tubePath") if isinstance(descriptor.get("tubePath"), dict) else _DEFAULT_TUBE_PATH
         return f"buildTubeGeometry({json_literal(path)})"
@@ -2594,6 +2628,9 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
         lines.append("")
     if any(vertex_paint(component) for component in components):
         lines.extend(_VERTEX_PAINT_HELPER_SOURCE.splitlines())
+        lines.append("")
+    if any(is_mirrored(component) for component in components):
+        lines.extend(_REVERSE_FACES_HELPER_SOURCE.splitlines())
         lines.append("")
 
     has_subdivision = any(subdivision_iterations(component) > 0 for component in components)
@@ -3797,7 +3834,7 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
                 # Every other primitive is authored unit-sized in geometry_for(); its real
                 # dimensions are applied to the vertex data now, not to the pivot's .scale.
                 f"  if (!{endpoint_var}) {{",
-                f"    {component_var}Geometry.scale({scale_vector(component, transform)});",
+                f"    {bake_scale(component_var + 'Geometry', component, transform)}",
                 "  }",
                 # After the scale, so the ramp spans the mass's real extent rather than its unit
                 # extent, and before the mesh, so the colour attribute exists when the material

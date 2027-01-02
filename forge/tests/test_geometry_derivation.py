@@ -56,13 +56,13 @@ class LatheProfileTest(unittest.TestCase):
         self.assertTrue(mids)
         self.assertLess(max(mids) - min(mids), 0.03, mids)
 
-    def test_triangle_radius_increases_top_to_bottom(self):
+    def test_triangle_radius_decreases_bottom_to_top(self):
         w, h = 60, 80
         mask = triangle_mask(w, h)
         prof = derive_lathe_profile(mask, w, h, samples=15)
         radii = [p[0] for p in prof["points"]]
-        # top (axisPos -0.5) narrow → bottom (+0.5) wide
-        self.assertLess(radii[0], radii[-1])
+        # LatheGeometry's Y points up: bottom (axisPos -0.5) wide → top (+0.5) narrow
+        self.assertGreater(radii[0], radii[-1])
         self.assertEqual(prof["axis"], "vertical")
 
     def test_axis_picks_longer_dimension(self):

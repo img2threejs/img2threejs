@@ -12,6 +12,7 @@ Pure Python stdlib (reuses extract_pbr_evidence's mask primitives). No PIL/numpy
 Output profile is a list of [radius, axisPos] pairs in object-relative units
 (axisPos in [-0.5, 0.5], radius normalized by the object's long dimension),
 directly consumable as LatheGeometry points (x = radius ≥ 0, revolved around Y).
+An upright subject runs from its bottom (-0.5) to its top, a horizontal one from left to right.
 """
 
 from __future__ import annotations
@@ -71,9 +72,10 @@ def derive_lathe_profile(
     for i in range(samples):
         t = i / (samples - 1)
         if vertical:
-            y = int(round(y0 + t * (y1 - y0)))
+            # Image rows count downwards and the lathe's Y upwards, so start at the lowest row.
+            y = int(round(y1 - t * (y1 - y0)))
             span = _row_span(mask, width, y, x0, x1)
-            pos = y - y0
+            pos = y1 - y
         else:
             x = int(round(x0 + t * (x1 - x0)))
             span = _col_span(mask, width, height, x, y0, y1)

@@ -9,7 +9,7 @@ import math
 import re
 import sys
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Callable, Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "stage3_build"))
@@ -1177,6 +1177,104 @@ def validate_geometry_descriptor(component_id: str, descriptor: Any, errors: lis
         errors.append(f"component {component_id!r} geometryDescriptor.visualHull cannot combine with subdivide")
 
 
+# The descriptor block these primitives are drawn from, and what it needs. A tube or a curve-sweep has its own
+# check, validate_authored_attachment_path: strict quality wants it attached, and without a path it is straight.
+DRAWN_BLOCKS = {
+    "extrude": ("profile2D", "at least three [x, y] points and a depth"),
+    "ground-blade": ("bladeSpec", "at least two [x, spineY, edgeY] stations"),
+    "lathe": ("latheProfile", "at least two [radius, y] points"),
+    "tapered-sweep": ("taperedSweep", "at least two stations of position [x, y, z], rx and rz"),
+}
+
+
+def drawn_block_problem(primitive: str, block: Any) -> str | None:
+    """Why this block would crash the factory, or build NaN vertices or nothing; None when it is usable."""
+    need = f"it needs {DRAWN_BLOCKS[primitive][1]}"
+    if not isinstance(block, dict):
+        return need
+
+    def finite(value: Any) -> bool:
+        return is_number(value) and math.isfinite(value)
+
+    def fault(value: Any, minimum: int, usable: Callable[[Any], bool]) -> str | None:
+        if not isinstance(value, list) or len(value) < minimum:
+            return need
+        bad = next((index for index, row in enumerate(value) if not usable(row)), None)
+        return None if bad is None else f"entry {bad} is {json.dumps(value[bad], default=str)[:60]}; {need}"
+
+    def numbers(size: int) -> Callable[[Any], bool]:
+        return lambda row: isinstance(row, list) and len(row) >= size and all(map(finite, row[:size]))
+
+    if primitive == "tapered-sweep":
+        stations = block.get("stations")
+        wrong = fault(stations, 2, lambda station: (
+            isinstance(station, dict) and numbers(3)(station.get("position"))
+            and finite(station.get("rx")) and finite(station.get("rz"))
+        ))
+        if wrong:
+            return wrong
+        points = [station["position"] for station in stations]
+        if all(max(station["rx"], station["rz"]) <= DEGENERATE_EXTENT for station in stations):
+            return "rx and rz are 0 at every station"
+    else:
+        name, minimum, size = {
+            "extrude": ("points", 3, 2), "lathe": ("points", 2, 2), "ground-blade": ("stations", 2, 3),
+        }[primitive]
+        points = block.get(name)
+        wrong = fault(points, minimum, numbers(size))
+        if wrong:
+            return wrong
+        for field in ("depth", "thickness"):
+            if block.get(field) is not None and not finite(block[field]):
+                return f"its {field} is not a number"
+        if primitive == "lathe" and max(point[0] for point in points) <= 0:
+            return "no point has a radius above 0"
+        if primitive == "extrude" and section_is_flat([point[:2] for point in points]):
+            return "its points lie on one line and enclose no area"
+        if primitive == "ground-blade":
+            points = [point[:1] for point in points]
+    if all(math.dist(point, points[0]) <= DEGENERATE_EXTENT for point in points):
+        return "every entry is at the same place"
+    return None
+
+
+def validate_drawn_shape(
+    component_id: str, component: dict[str, Any], errors: list[str], warnings: list[str]
+) -> None:
+    """Say so when a drawn part has no drawing the factory can read, instead of shipping a stand-in."""
+    descriptor, primitive = _descriptor_and_primitive(component)
+    if primitive not in DRAWN_BLOCKS or _has_own_surface(component, descriptor):
+        return
+    block_name, need = DRAWN_BLOCKS[primitive]
+    block = descriptor.get(block_name)
+    label = f"component {component_id!r} geometryDescriptor.{block_name}"
+    if block is None:
+        fields = {"points", "stations"}
+        names = fields | {"profile"} | {name for name, _ in DRAWN_BLOCKS.values()}
+        unread = [
+            f"geometryDescriptor.{key}" for key, value in descriptor.items()
+            if value and (key in names or isinstance(value, dict) and fields & value.keys())
+        ] + [f"{key} beside geometryDescriptor" for key in component if key in names]
+        found = f" (found {', '.join(unread)}, which the factory does not read)" if unread else ""
+        warnings.append(
+            f"quality: {label} is missing{found}, so a built-in default {primitive} is built; it needs {need}"
+        )
+        return
+    problem = drawn_block_problem(primitive, block)
+    if problem:
+        field = "points" if primitive in ("extrude", "lathe") else "stations"
+        if isinstance(block, dict) and field not in block:
+            problem += f" (found {', '.join(block) or 'nothing'} instead of {field})"
+        errors.append(f"{label} cannot be built: {problem}")
+    elif primitive == "extrude" and "depth" not in block:
+        warnings.append(f"quality: {label} has no depth, so the part is built 1 unit thick")
+    elif primitive == "extrude" and (block["depth"] or 0) < 0:
+        warnings.append(
+            f"quality: {label}.depth is negative, which builds the part inside out; "
+            "make it positive and move the part back by that much"
+        )
+
+
 # Where each attachment primitive that can carry an authored centreline keeps it.
 AUTHORED_PATH_FIELDS = {"curve-sweep": ("curveSweep", "spine"), "tube": ("tubePath", "points")}
 # Below this, in spec units, a path or a section has no extent and the mesh collapses.
@@ -1935,6 +2033,7 @@ def validate_components(
         if material and material not in material_ids:
             errors.append(f"component {component_id!r} references unknown material {material!r}")
         validate_geometry_descriptor(component_id, component.get("geometryDescriptor"), errors)
+        validate_drawn_shape(component_id, component, errors, warnings)
         validate_stand_proud(component_id, component, errors, warnings, proud_refs)
         # three's Material.side defaults to FrontSide, which culls backfaces, so a garment opening
         # renders as a HOLE rather than as the inside of the sleeve -- indistinguishable at a glance

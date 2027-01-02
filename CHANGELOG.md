@@ -184,6 +184,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `humanoid_proportions.py` writes `shoulderWidth` and `hipWidth` in head units, as the character
   contract and the template read them (2.0 and 1.5 at 8 heads). They were fractions of height, so
   a character authored from that canon had a chest a sixth of a head wide.
+- Say so when a drawn part has no usable drawing. A `lathe`, `extrude`, `ground-blade` or `tapered-sweep`
+  whose drawing is missing, or stands under another key or beside `geometryDescriptor`, was built as a
+  stock shape and passed `--strict-quality`; it now gets a `quality:` warning that names the key found
+  and the key expected. A drawing that is there but would crash the page or give no surface (wrong point
+  format, too few points, an outline on one line) is now an error, in plain validation too. An `extrude`
+  without `depth` (built 1 unit thick) or with a negative one (built inside out) gets a `quality:` warning.
+- Keep faces outwards. A part with one or three negative factors in `transform.scale`, or a `lathe`
+  whose profile runs from top to bottom, came out with every triangle facing inwards, so it looked
+  hollow or dark. Such parts change when regenerated; the texture of a turned-over lathe runs the other
+  way along its height. A single open wall drawn downwards to be seen from inside, such as a dish, and a
+  flat card with a negative Z factor, now face the other way: give their material `doubleSided: true`.
+  All other parts are emitted as before.
+- `derive_geometry.py` returns the profile of an upright subject with its bottom at -0.5 and its top at
+  +0.5. It counted image rows, so a bottle came out of `LatheGeometry` standing on its neck. Derive such
+  a profile again, or stop turning it over by hand. Horizontal subjects are unchanged.
 - Keep files named after an id inside the output directory (#103). A `build_detail_inventory.py`
   `--components` name such as `../../x` or `/tmp/x` wrote its crop elsewhere on any system; a material
   `regionId` with backslashes could do so on Windows only. Unsafe characters (path separators, `:`,
