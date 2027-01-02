@@ -20,6 +20,7 @@ import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+from exif_orientation import read_orientation, turn_upright  # noqa: E402
 from jpeg import UnsupportedJpeg, decode_jpeg, is_jpeg  # noqa: E402
 from console import use_utf8_output  # noqa: E402
 
@@ -103,7 +104,7 @@ def read_png(path: Path) -> tuple[int, int, list[tuple[int, int, int, int]]]:
                 pixels.append((gray, gray, gray, row[base + 1]))
             elif color_type == 6:
                 pixels.append((row[base], row[base + 1], row[base + 2], row[base + 3]))
-    return width, height, pixels
+    return turn_upright(width, height, pixels, read_orientation(data))
 
 
 def write_png_rgb(path: Path, width: int, height: int, pixels: list[tuple[int, int, int]]) -> None:

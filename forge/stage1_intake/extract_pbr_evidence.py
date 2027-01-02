@@ -26,6 +26,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
 from artifact_names import safe_file_part  # noqa: E402
+from exif_orientation import read_orientation, turn_upright  # noqa: E402
 from jpeg import UnsupportedJpeg, decode_jpeg, is_jpeg  # noqa: E402
 from console import use_utf8_output  # noqa: E402
 
@@ -152,7 +153,7 @@ def read_png(path: Path) -> tuple[int, int, list[tuple[int, int, int, int]]]:
                 pixels.append((gray, gray, gray, row[base + 1]))
             elif color_type == 6:
                 pixels.append((row[base], row[base + 1], row[base + 2], row[base + 3]))
-    return width, height, pixels
+    return turn_upright(width, height, pixels, read_orientation(data))
 
 
 def paeth_predictor(a: int, b: int, c: int) -> int:

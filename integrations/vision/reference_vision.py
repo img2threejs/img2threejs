@@ -145,7 +145,17 @@ def command_prefetch(args: argparse.Namespace) -> int:
 def _load_image(path: Path) -> Any:
     from PIL import Image
 
-    return Image.open(path).convert("RGB")
+    shared = str(ROOT / "forge" / "_shared")
+    if shared not in sys.path:
+        sys.path.insert(0, shared)
+    from exif_orientation import read_orientation
+
+    # Turned by forge's own reading of the tag, so masks and boxes share forge's pixel grid.
+    # Pillow's exif_transpose also obeys tags that forge ignores.
+    turn = {2: "FLIP_LEFT_RIGHT", 3: "ROTATE_180", 4: "FLIP_TOP_BOTTOM", 5: "TRANSPOSE",
+            6: "ROTATE_270", 7: "TRANSVERSE", 8: "ROTATE_90"}.get(read_orientation(path.read_bytes()))
+    image = Image.open(path).convert("RGB")
+    return image.transpose(getattr(Image.Transpose, turn)) if turn else image
 
 
 def command_segment(args: argparse.Namespace) -> int:

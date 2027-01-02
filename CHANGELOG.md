@@ -104,6 +104,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   same rule as `orchestrate_passes.py`, so a run whose `blockout` was reviewed before the flag existed goes on
   instead of being told two different current passes. A new `blockout` review still needs the flag, and
   `--require-screenshot-files` now checks that file too (#33).
+- A phone photo stored sideways with an EXIF orientation tag is read upright by the core scripts, as a
+  viewer shows it and as the route stage already did. Admission, landmarks, palettes, detail crops, comparison
+  sheets and the review gates used the stored pixels, so a correct upright render was rejected and a
+  sideways one passed. All eight orientations work, in JPEG and in the PNG `eXIf` chunk, and
+  `probe_image.py` and `solve_camera_pose.py` report the upright width and height. Malformed EXIF counts as no
+  orientation. Nothing changes for other pictures. For a run already started from a tagged photo, redo
+  admission (its `pHash` changes) and the boxes, crops, landmarks and hand-made masks that follow the sideways
+  picture. A colour recipe cached by older readers is made again.
 - Build parts at the size in `dimensions` (#108). `new_sculpt_spec.py` writes `transform.scale: [1, 1, 1]`
   into every component, and that key won over `dimensions` by being there: every box, sphere or cylinder
   came out one unit wide, and `--strict-quality` passed. `[1, 1, 1]` now gives way to usable

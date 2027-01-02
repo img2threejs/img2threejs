@@ -20,6 +20,8 @@ from __future__ import annotations
 import struct
 from math import cos, pi
 
+from exif_orientation import read_orientation, turn_upright
+
 __all__ = ["decode_jpeg", "is_jpeg", "UnsupportedJpeg"]
 
 
@@ -228,8 +230,11 @@ def _clamp(value: float) -> int:
     return int(value + 0.5)
 
 
-def decode_jpeg(data: bytes) -> tuple[int, int, list[tuple[int, int, int, int]]]:
-    """Decode baseline JPEG bytes to (width, height, RGBA pixel list)."""
+def decode_jpeg(data: bytes, *, upright: bool = True) -> tuple[int, int, list[tuple[int, int, int, int]]]:
+    """Decode baseline JPEG bytes to (width, height, RGBA pixel list).
+
+    The EXIF orientation is applied. `upright=False` returns the pixels as stored,
+    for a caller that turns them itself."""
     if not is_jpeg(data):
         raise ValueError("not a JPEG file")
 
@@ -412,7 +417,7 @@ def decode_jpeg(data: bytes) -> tuple[int, int, list[tuple[int, int, int, int]]]
             for x in range(width):
                 grey = _clamp(plane[base + x])
                 out.append((grey, grey, grey, 255))
-        return width, height, out
+        return turn_upright(width, height, out, read_orientation(data) if upright else 1)
 
     y_c, cb_c, cr_c = components[0], components[1], components[2]
     for comp in (y_c, cb_c, cr_c):
@@ -445,4 +450,4 @@ def decode_jpeg(data: bytes) -> tuple[int, int, list[tuple[int, int, int, int]]]
                 _clamp(luma + 1.772 * cb),
                 255,
             ))
-    return width, height, out
+    return turn_upright(width, height, out, read_orientation(data) if upright else 1)

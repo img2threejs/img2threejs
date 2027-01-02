@@ -23,7 +23,10 @@ def file_sha256(path: Path) -> str:
 
 
 def cache_key(crop_path: Path, script_path: Path) -> str:
-    return f"{file_sha256(crop_path)}:{file_sha256(script_path)[:12]}"
+    """Key of a result read from a picture: the picture, the script, and the shared readers that decode it."""
+    sources = [script_path, *sorted(Path(__file__).resolve().parent.glob("*.py"))]
+    code = hashlib.sha256("".join(file_sha256(source) for source in sources).encode()).hexdigest()
+    return f"{file_sha256(crop_path)}:{code[:12]}"
 
 
 def manifest_path_for(directory: Path, name: str) -> Path:

@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import argparse
 import struct
+import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TypeAlias
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+from exif_orientation import upright_size  # noqa: E402
 
 JsonValue: TypeAlias = str | int | float | bool | None | Sequence["JsonValue"] | Mapping[str, "JsonValue"]
 
@@ -72,7 +76,8 @@ def bmp_size(data: bytes) -> tuple[int, int] | None:
 
 
 def detect_size(data: bytes) -> tuple[int, int] | None:
-    return png_size(data) or jpeg_size(data) or gif_size(data) or webp_size(data) or bmp_size(data)
+    stored = png_size(data) or jpeg_size(data) or gif_size(data) or webp_size(data) or bmp_size(data)
+    return upright_size(data, stored)
 
 
 def clamp(value: float, minimum: float, maximum: float) -> float:

@@ -11,6 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
 from console import use_utf8_output  # noqa: E402
+from exif_orientation import upright_size  # noqa: E402
 
 
 def png_size(data: bytes) -> tuple[int, int] | None:
@@ -122,7 +123,9 @@ def detect_image_type(data: bytes) -> str | None:
 
 
 def detect_size(data: bytes) -> tuple[int, int] | None:
-    return png_size(data) or jpeg_size(data) or gif_size(data) or webp_size(data) or bmp_size(data) or tiff_size(data)
+    stored = (png_size(data) or jpeg_size(data) or gif_size(data) or webp_size(data) or bmp_size(data)
+              or tiff_size(data))
+    return upright_size(data, stored)
 
 
 def probe(path: Path) -> dict:

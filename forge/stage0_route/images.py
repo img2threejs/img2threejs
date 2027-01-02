@@ -119,31 +119,11 @@ def crop(workspace, decoded, bounds):
 
 
 def _exif_orientation(payload):
-    tiff = payload[6:]
-    if len(tiff) < 8 or tiff[:2] not in {b"II", b"MM"}:
-        raise RouteError("invalid-reference-exif")
-    endian = "<" if tiff[:2] == b"II" else ">"
-    def number(offset, kind):
-        size = struct.calcsize(kind)
-        if offset < 0 or offset + size > len(tiff):
-            raise RouteError("invalid-reference-exif")
-        return struct.unpack(endian + kind, tiff[offset:offset + size])[0]
-    if number(2, "H") != 42:
-        raise RouteError("invalid-reference-exif")
-    offset = number(4, "I")
-    count = number(offset, "H")
-    if offset < 8 or offset + 2 + 12 * count + 4 > len(tiff):
-        raise RouteError("invalid-reference-exif")
-    orientation = None
-    for index in range(count):
-        entry = offset + 2 + 12 * index
-        if number(entry, "H") == 274:
-            if orientation is not None or number(entry + 2, "H") != 3 or number(entry + 4, "I") != 1:
-                raise RouteError("invalid-reference-exif")
-            orientation = number(entry + 8, "H")
-            if orientation not in range(1, 9):
-                raise RouteError("unsupported-reference-orientation")
-    return orientation or 1
+    from exif_orientation import parse_orientation
+    try:
+        return parse_orientation(payload[6:])
+    except ValueError as exc:
+        raise RouteError(str(exc)) from exc
 
 
 def _jpeg_header(data):
@@ -202,38 +182,29 @@ def prepare_reference(data):
     """Return upright pixels and an explicit original-to-upright pixel-centre transform."""
     if data.startswith(_SIGNATURE):
         decoded, orientation = _decode_png(data), 1
+        width, height = decoded[:2]
     elif data.startswith(b"\xff\xd8"):
+        from exif_orientation import turn_upright
         from jpeg import decode_jpeg, UnsupportedJpeg
         size, orientation = _jpeg_header(data)
         try:
-            width, height, pixels = decode_jpeg(data)
+            width, height, pixels = decode_jpeg(data, upright=False)
         except UnsupportedJpeg as exc:
             raise RouteError("jpeg-conversion-required") from exc
         except (ValueError, IndexError, KeyError, ZeroDivisionError, struct.error) as exc:
             raise RouteError("invalid-reference-jpeg") from exc
         if (width, height) != size:
             raise RouteError("invalid-reference-jpeg")
-        decoded = (width, height, 4, bytearray(channel for pixel in pixels for channel in pixel))
+        *upright_size, pixels = turn_upright(width, height, pixels, orientation)
+        decoded = (*upright_size, 4, bytearray(channel for pixel in pixels for channel in pixel))
     else:
         raise RouteError("reference-conversion-required")
-    width, height, channels, pixels = decoded
     transforms = {
         1: [[1, 0, 0], [0, 1, 0]], 2: [[-1, 0, width - 1], [0, 1, 0]],
         3: [[-1, 0, width - 1], [0, -1, height - 1]], 4: [[1, 0, 0], [0, -1, height - 1]],
         5: [[0, 1, 0], [1, 0, 0]], 6: [[0, -1, height - 1], [1, 0, 0]],
         7: [[0, -1, height - 1], [-1, 0, width - 1]], 8: [[0, 1, 0], [-1, 0, width - 1]]}
-    upright_width, upright_height = (height, width) if orientation >= 5 else (width, height)
-    if orientation != 1:
-        output = bytearray(len(pixels))
-        matrix = transforms[orientation]
-        for y in range(height):
-            for x in range(width):
-                nx = matrix[0][0] * x + matrix[0][1] * y + matrix[0][2]
-                ny = matrix[1][0] * x + matrix[1][1] * y + matrix[1][2]
-                source, target = (y * width + x) * channels, (ny * upright_width + nx) * channels
-                output[target:target + channels] = pixels[source:source + channels]
-        decoded = upright_width, upright_height, channels, output
-    return decoded, {"sourceSize": [width, height], "uprightSize": [upright_width, upright_height],
+    return decoded, {"sourceSize": [width, height], "uprightSize": list(decoded[:2]),
         "exifOrientation": orientation, "sourceToUpright": transforms[orientation],
         "transformCoordinates": "pixel-centres", "boxCoordinates": "upright-normalized"}
 

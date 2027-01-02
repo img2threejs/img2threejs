@@ -16,6 +16,10 @@ The acceptance score always comes from the agent's own vision inspecting the com
   unusable evidence. Re-capture the reference/render with the subject filling the frame.
 - `vlm_gate.py --samples` requires a non-empty JSON list whose entries are objects. `analyze_texture.py`
   requires `--spec` and `--material-id` together, and `--in-place` requires both.
+- The core scripts read a JPEG or PNG the way a viewer shows it: the EXIF orientation tag is applied, and
+  the sizes that `probe_image.py` and the camera helper report are the upright ones. Give boxes, crops and
+  landmarks in upright pixels. Malformed EXIF is ignored here; stage zero refuses it. The MediaPipe
+  face and pose commands of the optional vision adapter read the file themselves.
 ## state.py and next.py
 
 - `state.py init --state .img2threejs/state.json --reference IMG [--profile textured|generic|<installed-domain>|procedural-<name>] [--domain <id>] [--max-generations N]`
