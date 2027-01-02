@@ -97,6 +97,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fit reference and render images inside comparison-sheet panels without cropping, preserving their full framing.
 - `blockout` can be credited by following the documentation. `SKILL.md`, `grimoire/scripts.md` and the
   checklist rows that `forge/next.py` prints now name `--map-stripped-render`, which `diagnose_render.py` and
   `append_review.py` already required, and `grimoire/feedback/render_capture.md` says how to capture it. The

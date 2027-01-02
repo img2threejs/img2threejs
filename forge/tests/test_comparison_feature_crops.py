@@ -77,9 +77,17 @@ class ComparisonFeatureCropsTest(unittest.TestCase):
                                         for y in range(box[1], box[1] + box[3])})
                 self.assertTrue(seen & set(on_sheet))
 
-    def test_feature_the_sheet_cuts_off_can_still_be_cropped(self):
+    def test_feature_near_the_end_of_a_wide_image_can_be_cropped(self):
         crop = self.crop((240, 60), (120, 30), "tip=220,20,20,10")
         self.assertEqual(crop["renderBox"], [110.0, 10.0, 10.0, 5.0])
+        self.assertEqual(crop["renderCoverage"], 1.0)
+
+    def test_feature_mapping_uses_the_rounded_fitted_raster(self):
+        # The reference starts at panel y=52 and the render starts at y=69,
+        # so reference y=17 aligns with the render's first row.
+        crop = self.crop((240, 135), (239, 101), "edge=40,17,20,10")
+        self.assertEqual(crop["referenceBox"], [40.0, 17.0, 20.0, 10.0])
+        self.assertEqual(crop["renderBox"], [39.83, 0.0, 19.92, 10.0])
         self.assertEqual(crop["renderCoverage"], 1.0)
 
     def test_fractions_name_the_same_box_as_pixels(self):
@@ -89,7 +97,7 @@ class ComparisonFeatureCropsTest(unittest.TestCase):
         self.assertEqual(fractions, pixels)
 
     def test_part_missing_from_the_render_is_grey_and_reported(self):
-        crop = self.crop((240, 120), (120, 120), "end=50,40,20,20")
+        crop = self.crop((240, 240), (120, 60), "end=50,50,20,20")
         self.assertEqual(crop["renderCoverage"], 0.5)
         renders = {render for _, render in self.halves(Path(crop["image"]), GUTTER)}
         self.assertIn(GREY, renders)
@@ -110,7 +118,7 @@ class ComparisonFeatureCropsTest(unittest.TestCase):
             (["a=0,0,2,2", "a=4,4,2,2"], "its own ID"), (["a=0,0,20,20"], "outside the render"),
         ):
             with self.subTest(features=features):
-                result = self.sheet((240, 120), (120, 120), *features)
+                result = self.sheet((240, 240), (120, 60), *features)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(message, result.stderr)
                 self.assertEqual(list(self.dir.glob("cmp.*.png")), [])
