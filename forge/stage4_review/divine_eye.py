@@ -38,12 +38,15 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from diagnose_render import (  # noqa: E402
+    UNSEPARATED_ADVICE,
     bbox_of,
     bilateral_symmetry_error,
+    frame_shape_warning,
     load_mask,
     mask_is_inverted,
     proportion_delta,
     silhouette_iou,
+    unseparated_pictures,
 )
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "stage1_intake"))
@@ -296,7 +299,7 @@ def evaluate(reference_png: Path, render_png: Path) -> dict[str, Any]:
     vw, vh, vpx, _ = load_image(render_png)
 
     iou = silhouette_iou(ref_mask, ren_mask)
-    prop = proportion_delta(bbox_of(ref_mask), bbox_of(ren_mask))
+    prop = proportion_delta(bbox_of(ref_mask), bbox_of(ren_mask), (rw, rh), (vw, vh))
     # proportion_delta returns snake_case keys; reading camelCase here silently defaulted both
     # to 0.0, which dead-coded the scale HARD gate and pinned the proportion soft signal at 1.0.
     scale_delta = prop.get("scale_delta", 0.0)
@@ -413,6 +416,16 @@ def evaluate(reference_png: Path, render_png: Path) -> dict[str, Any]:
         if verdict == "pass":
             verdict, action = "low-confidence", "probe"
 
+    # Every signal above compares whole frames on square grids. When the background was taken for the subject, or
+    # the frames have different shapes, high agreement is no reason to accept; such a pair may fail here too.
+    unseparated = unseparated_pictures(ref_mask_warnings, ren_mask_warnings)
+    evidence_warning = "; ".join(filter(None, (
+        unseparated and f"{unseparated}; {UNSEPARATED_ADVICE}",
+        frame_shape_warning((rw, rh), (vw, vh)),
+    ))) or None
+    if evidence_warning and verdict == "pass":
+        verdict, action = "low-confidence", "probe"
+
     return {
         "verdict": verdict,
         "action": action,
@@ -424,6 +437,7 @@ def evaluate(reference_png: Path, render_png: Path) -> dict[str, Any]:
             + [f"render: {w}" for w in ren_mask_warnings]
         ),
         "resolutionWarning": resolution_warning,
+        "evidenceWarning": evidence_warning,
         "disagreementSpread": round(spread, 4),
         "signals": {
             "silhouetteIoU": round(iou, 4),
@@ -471,6 +485,8 @@ def main(argv: list[str]) -> int:
             print(f"  HARD: {f}")
         if result["resolutionWarning"]:
             print(f"  NOTE: {result['resolutionWarning']}")
+        if result["evidenceWarning"]:
+            print(f"  NOTE: {result['evidenceWarning']}")
     # exit 0 only on a clean pass; non-zero otherwise so a pipeline can gate on it.
     return 0 if result["verdict"] == "pass" else 1
 

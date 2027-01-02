@@ -19,6 +19,16 @@ Create a side-by-side review image after capture:
 To look closer at one feature, add `--feature ring=1410,749,230,230` (its box in the reference). It
 writes `comparison.ring.png` with the same place of both pictures. Do not cut such crops by hand.
 
+Tier 1, the multi-angle check and the Divine Eye find the subject by its background, so they need:
+
+- an even white or neutral grey backdrop, or a transparent one, with a small margin round the subject. Dark corners
+  (a vignette) can count as the subject without a message. A clear
+  colour tint, even in a very dark colour such as `#0a0a0e`, makes the whole frame count as the subject, and the
+  gates then fail with "the background was counted as part of the subject". A reference photo on a coloured
+  wall or a table does the same, and intake rejects most of these as "no background to segment against":
+  cut the subject out to a transparent PNG and use that as the reference. Do not change the render to match the wall.
+- the reference's width-to-height ratio, within 2%. Set the viewport from the reference's size.
+
 The script only aligns and packages evidence. It must not calculate the acceptance score. your agent's vision must inspect `comparison.png`.
 
 ## Map-stripped blockout render
@@ -79,7 +89,8 @@ function loop() {
 - Align the model's bounding box to the reference's object extent
 - Use a "match" view that scales/positions the camera to approximate the reference framing
 - Set the camera position so the object occupies ~98% of the reference width
-- If framing cannot match exactly (different aspect ratios, backgrounds), state this in review notes
+- If framing cannot match exactly, state this in review notes. A picture shape that differs by more than 2%
+  or a tinted background cannot pass: see the Capture Rule
 - Never rely on Divine Eye gates when framing is intentionally different from reference
 
 **Implementation pattern:**

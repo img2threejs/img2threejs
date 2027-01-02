@@ -17,7 +17,8 @@ only the executable order and one-line summary; this file defines the mandatory 
   soft near-threshold reject but never grant past a hard geometric failure.
 - **Multi-angle or it didn't happen**: a non-planar form must hold from ≥2 camera angles.
   `forge/stage4_review/diagnose_render_multi_angle.py` flags `degenerate-view` when an orbited
-  silhouette collapses (a flat plane faking a volume). Orbit angles use reference-free
+  silhouette collapses (a flat plane faking a volume), and fails with `unsegmentedViews` when a view's
+  backdrop was counted as the subject, because then no area was measured. Orbit angles use reference-free
   self-consistency — never scored against a reference angle the photo doesn't cover.
 - **A domain review contract** (ships with the serving plugin): its review tool consumes the manifest and
   versioned scene fixture, then blocks wrong family identity, missing projection coverage,

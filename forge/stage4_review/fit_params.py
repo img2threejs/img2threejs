@@ -182,6 +182,10 @@ def fit_against_divine_eye(
         return _divine_eye_objective_score(result)
 
     fit_result = fit(initial, bounds, objective, config)
+    evidence_warnings = [result.get("evidenceWarning") for result in results]
+    if all(evidence_warnings):
+        # One candidate that fills the frame is only a bad candidate. When all have it, the pictures are at fault.
+        raise FitInputError("images", str(evidence_warnings[0]))
     history = divine_eye_correction_history(results)
     best_raw_fidelity = _selected_raw_fidelity(fit_result.parameters, results)
     return DivineEyeFitResult(fit_result, best_raw_fidelity, tuple(deepcopy(dict(result)) for result in results), tuple(history))

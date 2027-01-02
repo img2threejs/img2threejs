@@ -201,6 +201,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pass there. A right one comes back as `low-confidence` at best, with the reason in
   `resolutionWarning`, and `fit_against_divine_eye()` stops with that reason. Capture renders at 96 px
   or more. With a reference of 64 to 95 px no render can pass: compare by eye or use a larger image.
+- The review gates no longer pass pictures they could not measure. On a backdrop with a clear colour tint
+  (beige, wood, sky, dark navy, `#0a0a0e`) the whole frame counted as the subject, so a flat plane seen
+  edge-on passed `diagnose_render_multi_angle.py` and a wrong shape or an empty scene passed Tier 1. Both
+  now fail and say which picture is at fault, and so does `render_bridge.py diagnose`. `divine_eye.py`
+  returns at best `low-confidence`, with the reason in the new `evidenceWarning`, and
+  `fit_against_divine_eye()` stops when that holds for every candidate. Render on plain white, neutral
+  grey or transparency, and cut a reference with a coloured background out to a transparent PNG, which
+  reference admission already asks for. A picture with no background round the subject fails as well; a
+  subject that fills over 90% of a plain or transparent frame does not.
+- Tier 1 and the Divine Eye compare proportions in the pictures' own shape. Both stretch the two pictures
+  onto one square, so a 2:1 ellipse in a 512x256 frame passed against a circle in 256x256. The aspect-ratio
+  delta now undoes the stretch. When the width-to-height ratios differ by more than 2%, Tier 1 adds
+  `frameShapeWarning` and the Divine Eye returns at best `low-confidence`. Results for frames of one shape are unchanged.
 - `analyze_texture.py` no longer gives cloth, leather, wood, skin, hair, fur, stone or ceramic a metal,
   coating or plastic finish (#137). It has no class for them, so it exits 2 and leaves the spec
   untouched. The family comes from the new `--family` flag, the material's `materialFamily`, or an

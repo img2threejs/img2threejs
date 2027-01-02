@@ -14,6 +14,16 @@ The acceptance score always comes from the agent's own vision inspecting the com
   pixels.
 - `diagnose_render.py` and `divine_eye.py` treat tiny/inverted foreground masks and empty unions as
   unusable evidence. Re-capture the reference/render with the subject filling the frame.
+- The same two scripts and `diagnose_render_multi_angle.py` refuse to pass a picture whose background was
+  counted as the subject. A backdrop with a clear colour tint does this (beige, wood, sky, dark navy): the
+  mask then covers the whole frame and every shape matches. Tier 1 and the multi-angle check fail,
+  `divine_eye.py` returns at best `low-confidence` with the reason in `evidenceWarning`, and
+  `fit_against_divine_eye()` stops when that holds for every candidate. A subject that fills over 90%
+  of a plain or transparent frame is still measured. A photo that is only partly tinted, such as
+  a large light table before a coloured wall, can go unnoticed when the mask covers under 90% of it.
+- Reference and render need the same width-to-height ratio. Above 2% difference Tier 1 reports
+  `frameShapeWarning` and `divine_eye.py` cannot pass the pair. Both measure the aspect-ratio delta in
+  the pictures' own proportions, so a stretched subject in an equally stretched frame is found.
 - `vlm_gate.py --samples` requires a non-empty JSON list whose entries are objects. `analyze_texture.py`
   requires `--spec` and `--material-id` together, and `--in-place` requires both.
 ## state.py and next.py

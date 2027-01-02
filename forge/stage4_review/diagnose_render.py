@@ -27,7 +27,10 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "stage1_intake"))
-from extract_pbr_evidence import build_foreground_mask, load_image  # noqa: E402
+from check_reference_admission import MAX_FOREGROUND_COVERAGE  # noqa: E402
+from extract_pbr_evidence import (  # noqa: E402
+    build_foreground_mask, color_distance, hex_to_rgb, load_image, median_color,
+)
 from extract_part_color_recipe import lab_distance, lab_kmeans_palette, srgb_to_lab  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "stage3_build"))
@@ -59,15 +62,76 @@ def color_is_gated(pass_id: str | None) -> bool:
 
 SILHOUETTE_IOU_THRESHOLD = 0.85
 ASPECT_RATIO_DELTA_THRESHOLD = 0.05
+FRAME_SHAPE_TOLERANCE = 0.02
 SCALE_DELTA_THRESHOLD = 0.08
 SYMMETRY_ERROR_THRESHOLD = 0.10
 COLOR_DELTA_E_THRESHOLD = 20.0  # generous vs. the JND (~2-3) to tolerate render/photo lighting gaps
 MASK_GRID_SIZE = 224
+UNSEPARATED = "the background was counted as part of the subject"
+UNSEPARATED_ADVICE = (
+    "render on plain white or neutral grey (no colour tint) or on a transparent background, with a margin round "
+    "the subject; cut a reference with a coloured or uneven background out to a transparent PNG"
+)
 
 
 def mask_is_inverted(warnings: list[str]) -> bool:
     """Return whether foreground extraction fell back to whole-frame coverage."""
     return any("tiny" in str(warning).lower() for warning in warnings)
+
+
+def background_is_unseparated(
+    width: int,
+    height: int,
+    pixels: list[tuple[int, int, int, int]],
+    mask: list[bool],
+    diagnostics: dict[str, Any],
+    warnings: list[str],
+) -> bool:
+    """Whether the mask took the background for the subject, so that it says nothing about the silhouette.
+
+    Coverage alone cannot tell: a box framed at 98% of the width also covers over 90%. An opaque picture is
+    unseparated when the mask is nearly full and runs along most of the edge, or when the background colour
+    along the edge came out as foreground, which is what `build_foreground_mask` does with a tinted backdrop.
+    The second only counts when both upper corners have that colour: a bust that fills the two lower corners of
+    a dark picture gives its own colour as the background, and is still masked correctly. A transparent
+    background is always separated, unless hardly anything is transparent.
+    """
+    if mask_is_inverted(warnings):
+        return False
+    coverage = diagnostics["foregroundCoverage"]
+    if diagnostics["transparentPixelFraction"] > 0.03:  # where build_foreground_mask masks by transparency
+        return coverage > MAX_FOREGROUND_COVERAGE
+    total = width * height
+    edge = [*range(width), *range(total - width, total), *range(0, total, width), *range(width - 1, total, width)]
+    if coverage > 0.9 and sum(mask[i] for i in edge) > 0.5 * len(edge):
+        return True
+    background = hex_to_rgb(diagnostics["backgroundColor"])
+    for left in (0, max(0, width - 3)):  # a few pixels each, so that one noisy pixel does not decide
+        corner = [pixels[y * width + x][:3] for y in range(min(3, height)) for x in range(left, min(width, left + 3))]
+        if color_distance(median_color(corner), background) > 24.0:
+            return False
+    backdrop = [i for i in edge if pixels[i][3] > 16 and color_distance(pixels[i][:3], background) <= 24.0]
+    return sum(mask[i] for i in backdrop) > 0.5 * len(backdrop)
+
+
+def unseparated_pictures(reference_warnings: list[str], render_warnings: list[str]) -> str | None:
+    """Say in which of the two pictures the background was counted as the subject, if in any."""
+    named = [
+        name for name, warnings in (("reference", reference_warnings), ("render", render_warnings))
+        if UNSEPARATED in warnings
+    ]
+    return f"in the {' and the '.join(named)} {UNSEPARATED}" if named else None
+
+
+def frame_shape_warning(reference: tuple[int, int], render: tuple[int, int]) -> str | None:
+    """Both pictures are stretched onto one square grid, so frames of another shape distort the comparison."""
+    ratio = (reference[0] / reference[1]) / (render[0] / render[1])
+    if max(ratio, 1 / ratio) - 1 <= FRAME_SHAPE_TOLERANCE:
+        return None
+    return (
+        f"reference {reference[0]}x{reference[1]} and render {render[0]}x{render[1]} have different shapes, so the "
+        "silhouettes are compared stretched; capture the render with the reference's width-to-height ratio"
+    )
 
 
 def largest_component(mask: list[bool], size: int) -> tuple[list[bool], float]:
@@ -113,8 +177,17 @@ def largest_component(mask: list[bool], size: int) -> tuple[list[bool], float]:
 
 def load_mask(png_path: Path, size: int = MASK_GRID_SIZE) -> tuple[list[bool], list[str]]:
     """Return the resized foreground mask and extraction warnings."""
+    return load_mask_and_frame(png_path, size)[:2]
+
+
+def load_mask_and_frame(
+    png_path: Path, size: int = MASK_GRID_SIZE
+) -> tuple[list[bool], list[str], tuple[int, int]]:
+    """`load_mask` and the picture's own width and height, which the square grid loses."""
     width, height, pixels, _warnings = load_image(png_path)
-    mask, _diag, mask_warnings = build_foreground_mask(width, height, pixels)
+    mask, diagnostics, mask_warnings = build_foreground_mask(width, height, pixels)
+    if background_is_unseparated(width, height, pixels, mask, diagnostics, mask_warnings):
+        mask_warnings = [*mask_warnings, UNSEPARATED]
     resized: list[bool] = []
     for y in range(size):
         sy = min(height - 1, int(y * height / size))
@@ -128,7 +201,7 @@ def load_mask(png_path: Path, size: int = MASK_GRID_SIZE) -> tuple[list[bool], l
             "excluded from the bounding box; if the subject really has separated parts in this "
             "projection, they are not being measured"
         ]
-    return filtered, mask_warnings
+    return filtered, mask_warnings, (width, height)
 
 
 def silhouette_iou(reference_mask: list[bool], render_mask: list[bool]) -> float:
@@ -159,11 +232,14 @@ def bbox_of(mask: list[bool], size: int = MASK_GRID_SIZE) -> tuple[int, int, int
 def proportion_delta(
     reference_bbox: tuple[int, int, int, int],
     render_bbox: tuple[int, int, int, int],
+    reference_frame: tuple[int, int] = (1, 1),
+    render_frame: tuple[int, int] = (1, 1),
 ) -> dict[str, float]:
+    """Compare two boxes on the square grid. The frames turn their width-to-height ratios back into the pictures'."""
     _rx, _ry, rw, rh = reference_bbox
     _dx, _dy, dw, dh = render_bbox
-    ref_ar = rw / rh if rh else 0.0
-    render_ar = dw / dh if dh else 0.0
+    ref_ar = rw / rh * (reference_frame[0] / reference_frame[1]) if rh else 0.0
+    render_ar = dw / dh * (render_frame[0] / render_frame[1]) if dh else 0.0
     aspect_ratio_delta = abs(ref_ar - render_ar) / ref_ar if ref_ar else (0.0 if render_ar == 0 else 1.0)
     ref_area = rw * rh
     render_area = dw * dh
@@ -233,8 +309,8 @@ def run_tier1(
     spec_path: Path | None = None,
     pass_id: str | None = None,
 ) -> dict[str, Any]:
-    reference_mask, reference_mask_warnings = load_mask(reference_path)
-    render_mask, render_mask_warnings = load_mask(render_path)
+    reference_mask, reference_mask_warnings, reference_frame = load_mask_and_frame(reference_path)
+    render_mask, render_mask_warnings, render_frame = load_mask_and_frame(render_path)
     mask_warnings = (
         [f"reference: {w}" for w in reference_mask_warnings]
         + [f"render: {w}" for w in render_mask_warnings]
@@ -243,7 +319,7 @@ def run_tier1(
     iou = silhouette_iou(reference_mask, render_mask)
     reference_bbox = bbox_of(reference_mask)
     render_bbox = bbox_of(render_mask)
-    proportions = proportion_delta(reference_bbox, render_bbox)
+    proportions = proportion_delta(reference_bbox, render_bbox, reference_frame, render_frame)
     symmetry = bilateral_symmetry_error(render_mask)
 
     checks: dict[str, Any] = {
@@ -258,6 +334,12 @@ def run_tier1(
             "silhouette evidence is unusable: the foreground mask fell back to whole-frame "
             "coverage (subject under 3.5% of the frame), so IoU and proportion are not "
             "measuring the subject; re-capture with the subject filling more of the frame"
+        )
+    unseparated = unseparated_pictures(reference_mask_warnings, render_mask_warnings)
+    if unseparated:
+        failures.append(
+            f"silhouette evidence is unusable: {unseparated}, so IoU and proportion are not measuring the "
+            f"subject; {UNSEPARATED_ADVICE}"
         )
     if iou < SILHOUETTE_IOU_THRESHOLD:
         failures.append(f"silhouette IoU {iou:.3f} is below threshold {SILHOUETTE_IOU_THRESHOLD}")
@@ -296,6 +378,7 @@ def run_tier1(
         "checks": checks,
         "failures": failures,
         "maskWarnings": mask_warnings,
+        "frameShapeWarning": frame_shape_warning(reference_frame, render_frame),
         "renderHash": render_hash(render_path),
         "passId": pass_id,
     }

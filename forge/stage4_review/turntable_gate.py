@@ -47,6 +47,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "stage1_intake")
 from extract_pbr_evidence import load_image, build_foreground_mask  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from diagnose_render import UNSEPARATED_ADVICE  # noqa: E402
 from diagnose_render_multi_angle import analyze_angles, silhouette_area_fraction  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
 from console import use_utf8_output  # noqa: E402
@@ -340,8 +341,7 @@ def _format_summary(result: dict[str, Any]) -> str:
         lines.append(
             f"UNSEGMENTED azimuths {result['unsegmentedAzimuths']}: the subject could not be "
             "isolated from its background, so area and hole numbers on those frames are "
-            "meaningless. Re-render the turntable against a high-contrast or transparent "
-            "background before reading this gate's verdict."
+            f"meaningless; {UNSEPARATED_ADVICE}"
         )
     for angle in result["angles"]:
         flags = []

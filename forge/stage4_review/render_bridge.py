@@ -547,7 +547,7 @@ def main(argv: list[str]) -> int:
         if args.command == "diagnose":
             result = diagnose(manifest_path_value, args.out.expanduser().resolve())
             print(json.dumps(result, indent=2, ensure_ascii=False))
-            return 0 if result["hero"]["passed"] and not result["multiAngle"]["degenerate"] else 1
+            return 0 if result["hero"]["passed"] and result["multiAngle"]["passed"] else 1
         raise ValueError(f"unknown command: {args.command}")
     except Exception as exc:
         print(f"error: {exc}", file=sys.stderr)

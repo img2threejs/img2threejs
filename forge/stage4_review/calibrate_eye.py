@@ -43,6 +43,7 @@ def run_corpus(pairs: list[dict]) -> dict[str, Any]:
             "verdict": result["verdict"],
             "hardGateFailures": result["hardGateFailures"],
             "resolutionWarning": result["resolutionWarning"],
+            "evidenceWarning": result["evidenceWarning"],
             "signals": result["signals"],
             "reference": pair["reference"],
             "render": pair["render"],
