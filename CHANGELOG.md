@@ -191,6 +191,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instead of failing; both get a short hash of the original id. JSON keeps the original id. Ordinary
   names, including spaces and non-ASCII text, keep the same files. A zone name containing `/` now makes
   one file instead of a subdirectory.
+- A cut-off JPEG is refused instead of being measured. The missing part used to be read as zeros, so a
+  reference without its lower half was admitted and then used for comparison. The error says how many rows
+  are there. Files without an end marker, with bytes after it or with fill bytes still load; a missing part
+  that was filled with zeros is not always noticed. A colour recipe cached by older readers is made again. Three kinds of valid
+  baseline JPEG that came out in wrong colours now decode correctly: RGB stored without conversion, one scan per
+  colour channel, and greyscale with sampling factors above 1. When a progressive or CMYK JPEG cannot
+  be read, the error gives that reason and asks for PNG or baseline JPEG; it used to say "not a PNG file".
+  Pixels of other JPEGs are unchanged.
 - Stop the pHash and the Divine Eye luma grids from inventing black cells for small images (#171).
   An axis shorter than the grid now spreads each pixel over the cells it covers, weighted by overlap;
   a longer axis is still averaged. Hashes of images with both sides at least 32 px are bit-identical,

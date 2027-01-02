@@ -157,11 +157,15 @@ def load_image(path: Path) -> tuple[int, int, list[tuple[int, int, int, int]]]:
         if is_jpeg(jpeg_bytes):
             try:
                 return decode_jpeg(jpeg_bytes)[:3]
-            except UnsupportedJpeg:
-                pass
+            except UnsupportedJpeg as unsupported:
+                direct_error = unsupported
+            except ValueError as damaged:
+                raise ValueError(f"could not decode {path.name}: {damaged}") from damaged
         sips = shutil.which("sips")
         if not sips:
-            raise ValueError(f"could not decode {path.name} as PNG and sips is unavailable: {direct_error}") from direct_error
+            raise ValueError(
+                f"could not decode {path.name}: {direct_error}; re-save it as PNG or baseline JPEG"
+            ) from direct_error
         with tempfile.TemporaryDirectory() as tmpdir:
             converted = Path(tmpdir) / "converted.png"
             result = subprocess.run(

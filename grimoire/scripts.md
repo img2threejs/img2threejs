@@ -11,7 +11,9 @@ The acceptance score always comes from the agent's own vision inspecting the com
 
 - PNG and baseline 8-bit JPEG references are decoded in-process by the stdlib core. Unsupported
   progressive/12-bit/CMYK JPEGs must take an explicit external-converter fallback; never guess at
-  pixels.
+  pixels. Without macOS `sips` the error names the reason: re-save the picture as PNG or baseline JPEG.
+  A JPEG whose picture data stops early is refused, with the number of rows that are there. Get a
+  complete copy.
 - `diagnose_render.py` and `divine_eye.py` treat tiny/inverted foreground masks and empty unions as
   unusable evidence. Re-capture the reference/render with the subject filling the frame.
 - `vlm_gate.py --samples` requires a non-empty JSON list whose entries are objects. `analyze_texture.py`
