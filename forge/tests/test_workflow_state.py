@@ -195,6 +195,165 @@ class WorkflowStateTest(unittest.TestCase):
         )
         self.assertIn("--force", status_payload(state)["nextCommand"])
 
+    def test_stop_review_hard_stops_local_state(self):
+        state = new_state("reference.png")
+        set_current_pass(state, "blockout")
+        sync_from_spec(
+            state,
+            {"reviewHistory": [{"passId": "blockout", "action": "stop"}]},
+            "blockout",
+        )
+        payload = status_payload(state)
+        self.assertEqual(payload["status"], "stopped")
+        self.assertEqual(payload["currentStep"], "stopped")
+        self.assertEqual(payload["stopReason"], "review-action-stop:blockout")
+        self.assertIsNone(payload["nextCommand"])
+
+    def test_old_cursor_does_not_hide_stop_review(self):
+        state = new_state("reference.png")
+        set_current_pass(state, "blockout")
+        # Simulate a state file that already consumed this review before the fix.
+        state["reviewCursor"] = 1
+        sync_from_spec(
+            state,
+            {"reviewHistory": [{"passId": "blockout", "action": "stop"}]},
+            "blockout",
+        )
+        payload = status_payload(state)
+        self.assertEqual(payload["status"], "stopped")
+        self.assertEqual(payload["stopReason"], "review-action-stop:blockout")
+
+    def test_out_of_sequence_stop_does_not_stop_active_pass(self):
+        state = new_state("reference.png")
+        set_current_pass(state, "blockout")
+        sync_from_spec(
+            state,
+            {"reviewHistory": [{"passId": "blockout", "action": "stop", "outOfSequence": True}]},
+            "blockout",
+        )
+        payload = status_payload(state)
+        self.assertEqual(payload["status"], "active")
+        self.assertIsNone(payload["stopReason"])
+
+    def test_later_continue_supersedes_stop_for_a_state_that_never_saw_the_stop(self):
+        state = new_state("reference.png")
+        set_current_pass(state, "blockout")
+        history = [
+            {"passId": "blockout", "action": "stop"},
+            {"passId": "blockout", "action": "continue"},
+            {"passId": "blockout", "action": "stop", "outOfSequence": True},
+        ]
+        state["reviewCursor"] = len(history)
+        sync_from_spec(state, {"reviewHistory": history}, "blockout")
+        payload = status_payload(state)
+        self.assertEqual(payload["status"], "active")
+        self.assertIsNone(payload["stopReason"])
+
+    def test_synced_stop_stays_stopped_even_if_later_continue_appended(self):
+        state = new_state("reference.png")
+        set_current_pass(state, "blockout")
+        history = [{"passId": "blockout", "action": "stop"}]
+        sync_from_spec(state, {"reviewHistory": history}, "blockout")
+        self.assertEqual(status_payload(state)["status"], "stopped")
+        history.append({"passId": "blockout", "action": "continue"})
+        sync_from_spec(state, {"reviewHistory": history}, "blockout")
+        payload = status_payload(state)
+        self.assertEqual(payload["status"], "stopped")
+        self.assertEqual(payload["stopReason"], "review-action-stop:blockout")
+
+    def test_refine_followed_by_out_of_sequence_stop_or_request_input_still_resets_pass(self):
+        for trailing in (
+            {"passId": "blockout", "action": "stop", "outOfSequence": True},
+            {"passId": "blockout", "action": "request-input"},
+        ):
+            with self.subTest(trailing=trailing):
+                state = new_state("reference.png")
+                set_current_pass(state, "blockout")
+                for entry in state["checklist"]:
+                    if entry["scope"] == "pass":
+                        entry["status"] = "completed"
+                history = [
+                    {"passId": "blockout", "action": "refine-spec"},
+                    trailing,
+                ]
+                sync_from_spec(state, {"reviewHistory": history}, "blockout")
+                payload = status_payload(state)
+                self.assertEqual(payload["status"], "active")
+                self.assertEqual(state["iterationAction"], "refine-spec")
+                self.assertEqual(payload["loop"]["passCount"], 1)
+                self.assertTrue(
+                    all(e["status"] == "pending" for e in state["checklist"] if e["scope"] == "pass")
+                )
+
+    def test_next_cli_returns_stopped_for_stop_review(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state_path = Path(directory) / "state.json"
+            spec_path = Path(directory) / "spec.json"
+            state = new_state("reference.png", spec=str(spec_path))
+            state_path.write_text(json.dumps(state), encoding="utf-8")
+            spec_path.write_text(
+                json.dumps(
+                    {
+                        "buildPasses": [{"id": "blockout", "acceptance": []}],
+                        "reviewHistory": [{"passId": "blockout", "action": "stop"}],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            result = subprocess.run(
+                [sys.executable, str(ROOT / "forge" / "next.py"), "--state", str(state_path)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 3, result.stderr)
+            self.assertIn("STOP: review-action-stop:blockout", result.stdout)
+
+    def test_next_cli_does_not_let_out_of_sequence_continue_bypass_stop(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state_path = Path(directory) / "state.json"
+            spec_path = Path(directory) / "spec.json"
+            state = new_state("reference.png", spec=str(spec_path))
+            set_current_pass(state, "blockout")
+            # Simulate an active state whose cursor already consumed the stop under an older workflow.
+            state["reviewCursor"] = 1
+            state_path.write_text(json.dumps(state), encoding="utf-8")
+            spec_path.write_text(
+                json.dumps(
+                    {
+                        "buildPasses": [
+                            {"id": "blockout", "acceptance": []},
+                            {"id": "structural-pass", "acceptance": []},
+                        ],
+                        "reviewHistory": [
+                            {"passId": "blockout", "action": "stop"},
+                            {
+                                "passId": "blockout",
+                                "action": "continue",
+                                "outOfSequence": True,
+                                "aiVisionScore": 0.9,
+                                "visualAcceptanceThreshold": 0.7,
+                                "visualEvidence": {
+                                    "renderScreenshot": "blockout.png",
+                                    "comparisonImage": "comparison.png",
+                                },
+                            },
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            result = subprocess.run(
+                [sys.executable, str(ROOT / "forge" / "next.py"), "--state", str(state_path)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 3, result.stderr)
+            self.assertIn("STOP: review-action-stop:blockout", result.stdout)
+            saved = json.loads(state_path.read_text(encoding="utf-8"))
+            self.assertEqual(saved["status"], "stopped")
+            self.assertEqual(saved["currentPass"], "blockout")
+            self.assertEqual(saved["stopReason"], "review-action-stop:blockout")
+
     def test_per_pass_refine_limit_is_a_hard_stop(self):
         state = new_state("reference.png", max_per_pass=3, max_total=6)
         spec = {
